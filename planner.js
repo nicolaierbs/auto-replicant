@@ -7,8 +7,8 @@ import { replicate, readyToClone, waitsFor } from './replicate.js';
 import { runScouting, tourStatus } from './scout.js';
 import { nextStep, moveHub, swapBack } from './hub-move.js';
 import { deposits } from './sites.js';
-import { buildFoothold, nextStep as nextFootholdStep, earmark, footholdList, stillToPrint } from './foothold.js';
-import { deliver, nextDelivery, assignedDevices, orders, toGoText } from './delivery.js';
+import { buildFoothold, nextStep as nextFootholdStep, earmark, boarding, footholdList, stillToPrint } from './foothold.js';
+import { deliver, nextDelivery, assignedDevices, boards, orders, toGoText } from './delivery.js';
 import { hubs, learnUpkeep, upkeepStatus, maintain, upkeepTips } from './upkeep.js';
 import { runPrinters, printer, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
 import { full, explore, clearSites, maintainWorn, salvage, bringHome, supply, remoteSearch, remoteMining, release, learnScans, findGaps, dropSites, printSearchers, shortName, AUTO } from './automation.js';
@@ -95,7 +95,7 @@ export class Planner {
   async state() {
     // The plan belongs to one replicant: its vessel prints and flies. The devices of the others work along while they are in range.
     const L = await this.sp.situation(), p = this.p, E = L.units.find(e => e.code === p.replicant) || L.units[0], place = E.rep.location, here = p.place || place; if (!p.replicant) p.replicant = E.code;
-    const all = [E, ...L.units.filter(e => e !== E)], everything = [...new Map(all.flatMap(e => e.devices).reverse().map(d => [d.device_code, d])).values()].reverse(), reservedFor = assignedDevices(p, everything.filter(d => d.in_control_range !== false)), raw = everything.map(d => reservedFor.has(d.device_code) ? { ...d, delivery: reservedFor.get(d.device_code), status: d.status === 'idle' ? 'reserved' : d.status } : d), earmarked = earmark(p, E, raw.filter(d => d.in_control_range !== false)), sight = raw.map(d => earmarked.has(d.device_code) ? { ...d, reserved: true, status: d.status === 'idle' ? 'reserved' : d.status } : d), devices = sight.filter(d => d.in_control_range !== false), star = M.starOf(here);
+    const all = [E, ...L.units.filter(e => e !== E)], everything = [...new Map(all.flatMap(e => e.devices).reverse().map(d => [d.device_code, d])).values()].reverse(), reservedFor = assignedDevices(p, everything.filter(d => d.in_control_range !== false)), raw = everything.map(d => reservedFor.has(d.device_code) ? { ...d, delivery: reservedFor.get(d.device_code), status: d.status === 'idle' && boards(p, everything, d, reservedFor.get(d.device_code)) ? 'reserved' : d.status } : d), inReach = raw.filter(d => d.in_control_range !== false), earmarked = earmark(p, E, inReach), marked = raw.map(d => earmarked.has(d.device_code) ? { ...d, reserved: true } : d), leaving = !earmarked.size || boarding(p, { E, devices: marked.filter(d => d.in_control_range !== false), running: ongoing(marked, ...all.map(e => e.rep)) }), sight = marked.map(d => d.reserved && d.status === 'idle' && (d.device_type !== 'mining_drone' || leaving) ? { ...d, status: 'reserved' } : d), devices = sight.filter(d => d.in_control_range !== false), star = M.starOf(here);
     // If no replicant is in the system of the base, control over FTL Relays is enough: the server reports which devices are in range
     const near = all.some(e => star && M.starOf(e.rep.location) === star), present = near || devices.some(d => d.location === here && d.in_control_range === true), own = all.find(e => e.system && e.star === star);
     const system = own ? own.system : (present && await this.sp.get('/locations/' + star).catch(() => null)) || E.system, unitOf = c => all.find(e => e.code === c);
@@ -191,7 +191,8 @@ export class Planner {
     const b2 = demand(p.prints, s.costs, s.stock), needless = r => !(b2[r] > 0 || z3[r] > 0) && M.RES.some(x => s.rest[x] > 0 && (s.stock[x] || 0) * 2 < (s.stock[r] || 0));
     // First the prints, then the salvage, then everything else at the belt
     const leftover = () => dr1.filter(d => !moves.some(z => z.code === d.code) && !(p.salvage && p.salvage.codes.includes(d.code)));
-    if (p.auto.salvaging && s.placeInfo) salvage(this, s, leftover());
+    const staysHere = c => s.devices.some(d => d.device_code === c && (d.delivery || d.reserved)); // someone comes to pick it up
+    if (p.auto.salvaging && s.placeInfo) salvage(this, s, leftover().filter(d => !staysHere(d.code)));
     if (p.auto.clearSites && s.placeInfo) await this.attempt('Finishing sites', 10 * MIN, () => clearSites(this, s, now, leftover().filter(d => !d.pinned && (!d.r || p.clearing[d.code] || needless(d.r))), isIdle, !!clearFirst), 'finish sites');
   }
   // If the vessel is not at the base, it prints its own list there from the stock of that place. Its printer only ever takes one job.

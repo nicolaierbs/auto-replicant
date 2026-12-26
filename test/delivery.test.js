@@ -24,7 +24,7 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
     if (p.startsWith('/inventory')) return { locations: Object.entries(w.storage).map(([location, items]) => ({ location, items: { ...items } })) };
     if (p === '/tutorials') return { tutorials: [] };
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]);
-    if (p === '/locations/HOME-9') throw new Error('Location not found'); if (p.startsWith('/locations/')) return { resource_sites: [] };
+    if (p === '/locations/HOME-9') throw new Error('Location not found'); if (p.startsWith('/locations/')) return { resource_sites: structuredClone((w.sites || {})[p.slice(11)] || []) };
     if (p.startsWith('/accounts/events')) { w.asked = (w.asked || 0) + 1; return { events: w.requests || [] }; }
     if (p.startsWith('/devices?')) return { devices: structuredClone(w.dev.map(d => d.features.includes('attach') ? { ...d, attached_devices: attachedNow(d).map(x => ({ device_code: x.device_code, device_type: x.device_type })) } : d)) };
     return { name: 'T-1', location: B, travel: null, hosted_device_code: SHIP, printing: w.print, print_queue: w.waiting ? [{ device_type: w.waiting }] : [] };
@@ -42,7 +42,7 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
       if (b.command === 'deactivate') Object.assign(d, { status: 'idle', mining: null });
       if (b.command === 'set_directive') Object.assign(d, { status: 'coordinating', ami_directive: { name: b.directive } });
       if (b.command === 'search') Object.assign(d, { status: 'searching', search: { completes_at: iso(w.t + 6e6) } });
-      if (b.command === 'start_mining') throw new Error('no active resource sites');
+      if (b.command === 'start_mining') { if (!(w.sites || {})[d.location]) throw new Error('no active resource sites'); Object.assign(d, { status: 'mining (' + b.resource_type + ')', mining: { resource_type: b.resource_type } }); }
     }
     return {};
   };
@@ -105,6 +105,12 @@ test('beacons go first, share the plate with a running delivery, and the hauler 
 test('with a second Surge Plate the hauler flies on during a delivery', async () => {
   const u = world(), { w, planner, tell, run, moves, on: at, dev } = u; await tell('deliver 2 survey drones to ANNA'); await run(36); assert.equal(dev(HAUL).attached_to_device_code, null); const two = device('surge_plate', B, { features: ['surge', 'cruise', 'attach'], attach_capacity: 1 }); w.dev.push(two); await run(3);
   assert.equal(dev(HAUL).attached_to_device_code, two.device_code); assert.equal(planner.p.delivery.borrowed.length, 0); await run(120); assert.equal(at(Z).length, 2); assert.equal(planner.p.delivery, null); assert.equal(dev(HAUL).attached_to_device_code, two.device_code); assert.equal(dev(PLATE).location, B); assert.deepEqual(complaints(u), []); assert.equal(moves().filter(x => x === 'surge_plate attach transport_hauler').length, 1);
+});
+test('Mining Drones go on mining until the Surge Plate has come for them', async () => {
+  const site = o => [{ designation: o + '-SITE-1', name: 'Site 1', site_index: 1, resources_remaining_pct: { structural: 100, conductive: 100, silicates: 100 } }], u = world({ dev: [device('mining_drone', 'CARLA-BELT-1'), device('ftl_relay', 'CARLA-2-L4', { status: 'relaying' })] }), { w, planner, tell, run, on: at, dev } = u; w.sites = { [B]: site(B), 'CARLA-BELT-1': site('CARLA-BELT-1') };
+  planner.p.auto = { clearSites: true, supply: true, salvaging: true }; Object.assign(dev(PLATE), { location: null, status: 'travelling', travel: { destination: B, arrives_at: iso(T0 + 2e6) } }); dev(HAUL).attached_to_device_code = null; await tell('deliver 1 mining drone to ANNA'); await tell('deliver 1 mining drone from CARLA to ANNA');
+  await run(100); const miners = w.dev.filter(d => d.device_type === 'mining_drone'); assert.deepEqual(miners.map(d => [d.location, !!d.mining]).sort(), [['CARLA-BELT-1', true], [B, true]], 'both work while the plate is away'); assert.equal((await planner.state()).devices.filter(d => d.delivery === 'ANNA').length, 2);
+  await run(300); assert.deepEqual(at(Z), ['mining_drone', 'mining_drone']); assert.equal(planner.p.delivery, null); assert.deepEqual(complaints(u), []); assert.equal(w.post.filter(x => x[1] === 'deactivate').length, 2);
 });
 test('two deliveries at once: only what is missing is printed, and one can be cancelled alone', async () => {
   const { planner, tell, run, on: at } = world({ dev: [device('ftl_relay', 'CARLA-2-L4', { status: 'relaying' })] }); await tell('deliver 2 survey drones to ANNA'); assert.match((await tell('deliver 1 survey drone to CARLA')).text, /delivery to ANNA shares the Surge Plate/); assert.equal(planner.p.prints.length, 3); await tell('deliver 1 survey drone to CARLA'); assert.equal(planner.p.prints.length, 4); assert.equal(planner.p.deliveries.length, 1);

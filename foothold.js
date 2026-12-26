@@ -2,7 +2,7 @@
 // It prints what is missing first. Otherwise it takes drones with nothing to do, from other systems on the way too. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
-import { orders } from './delivery.js';
+import { orders, owed, footholdWaits } from './delivery.js';
 
 export const KIT = { ftl_relay: 1, survey_drone: 3, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
 const TYPES = Object.keys(KIT), PATIENCE = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
@@ -32,16 +32,20 @@ export function earmark(p, E, devices) {
   for (const t of TYPES) {
     const w = devices.filter(d => d.device_type === t && free(p, d, E.code)), n = (k.kit[t] || 0) - devices.filter(d => d.device_type === t && d.stowed_in_device_code === E.rep.hosted_device_code).length; if (n <= 0) continue;
     const flying = devices.filter(d => d.device_type === t && incoming(p, d, E.code)).length, pinned = w.filter(d => (k.fetch || []).includes(code(d))).slice(0, n), rest = w.filter(d => !pinned.includes(d)), here = rest.filter(d => d.location === place), idleOnes = here.filter(isIdle).slice(0, Math.max(0, n - pinned.length - flying)), elsewhere = rest.filter(d => isIdle(d) && open(k, d, place)).length;
-    for (const d of pinned) if (d.location === place || (t === 'survey_drone' && isIdle(d))) out.add(code(d)); for (const d of [...idleOnes, ...here.filter(d => !isIdle(d)).slice(0, Math.max(0, n - pinned.length - flying - idleOnes.length - elsewhere))]) out.add(code(d));
+    for (const d of pinned) if (d.location === place || (t === 'survey_drone' && isIdle(d))) out.add(code(d)); for (const d of [...idleOnes, ...here.filter(d => !isIdle(d)).slice(0, Math.max(0, n - pinned.length - flying - idleOnes.length - elsewhere - footholdWaits(p, devices, t)))]) out.add(code(d));
   }
   return out;
 }
 const open = (k, d, place) => d.location !== place && (!k.visited.includes(d.location) || d.device_type === 'ftl_relay' || (k.fetch || []).includes(code(d))) && M.starOf(d.location) !== k.star; // a stop that is still worth it
 // Prints the order is still waiting for. What was picked counts, otherwise prints the user ordered for something else would hold it up too. Only for these does the vessel's printer keep running.
 const present = (p, s, t) => s.devices.filter(d => d.device_type === t && (d.reserved || (chosen(p, code(d)) && (free(p, d, s.E.code) || incoming(p, d, s.E.code))))).length, stillRunning = (s, t) => s.running.filter(x => x.type === t).length;
-export const isPrinting = (p, s) => TYPES.filter(t => missing(p.foothold, s, t) > present(p, s, t) && (p.prints.includes(t) || stillRunning(s, t)));
+const expected = (p, s, t) => p.prints.filter(x => x === t).length + stillRunning(s, t) - owed(p, s.devices, t); // what is printed for a delivery does not count
+export const isPrinting = (p, s) => TYPES.filter(t => missing(p.foothold, s, t) > present(p, s, t) && expected(p, s, t) > 0);
 // What the vessel's printer may still start for it, each kind as often as it is missing. Everything else waits until it is back.
 export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(s, t))).fill(t));
+
+// Mining Drones come aboard last: until the vessel has finished printing they go on mining
+export const boarding = (p, s) => !(s.E.rep.printing || (s.E.rep.print_queue || []).length || isPrinting(p, s).length);
 
 // What comes next: { text, act: [[path, command, message], …] }, or only { text } while waiting
 export function nextStep(p, s, now) {
@@ -58,7 +62,7 @@ export function nextStep(p, s, now) {
     const connected = s.devices.some(d => d.location && M.starOf(d.location) !== k.star); if (!connected && now - (k.present || now) < PATIENCE) return { present: true, text: 'waits until the FTL Relay is linked to your other systems' };
     return { present: true, finished: true, connected, text: 'is set up' };
   }
-  const ship = s.devices.find(d => code(d) === rep.hosted_device_code) || {}, room = ship.stow_capacity ? ship.stow_capacity - (ship.stow_used || 0) : Infinity, here = s.devices.filter(d => d.reserved && d.location === place).sort((a, b) => TYPES.indexOf(a.device_type) - TYPES.indexOf(b.device_type));
+  const ship = s.devices.find(d => code(d) === rep.hosted_device_code) || {}, room = ship.stow_capacity ? ship.stow_capacity - (ship.stow_used || 0) : Infinity, here = s.devices.filter(d => d.reserved && d.location === place && (d.device_type !== 'mining_drone' || boarding(p, s))).sort((a, b) => TYPES.indexOf(a.device_type) - TYPES.indexOf(b.device_type));
   if (here.length && room > 0) return { text: 'next: take ' + here.slice(0, room).map(name).join(', ') + ' on board', act: here.slice(0, room).map(d => d.mining ? device(d, { command: 'deactivate' }, code(d) + ' stops mining, it moves to ' + k.star) : device(d, { command: 'stow' }, name(d) + ' is on board for ' + k.star)) };
   const printJob = isPrinting(p, s); if (printJob.length && room > 0) return place === k.home ? { text: 'waits until the ' + printJob.map(M.typeName).join(' and the ') + (printJob.length > 1 ? ' are' : ' is') + ' printed' } : flight(k.home, ' to pick up what is being printed');
   if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once your vessel has finished printing' };

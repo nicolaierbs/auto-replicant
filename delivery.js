@@ -10,16 +10,24 @@ export const toGoText = open => Object.entries(open).filter(([, n]) => n > 0).ma
 // What goes along: what hangs on a carrier of the order already, what the order picked elsewhere (fetch: code and type), then what was printed at the base since the order and has nothing to do yet. Never more than ordered.
 // Several orders share one carrier: p.delivery is being worked on, p.deliveries wait. Result: device code and the place it is meant for.
 export const orders = p => [p.delivery, ...(p.deliveries || [])].filter(Boolean);
+// Prints that go along with the vessel to a foothold: the first ones of a kind since that order, as many as it counts on. So a delivery and a foothold never wait for the same drone.
+const forFoothold = (p, devices, t) => { const k = p.foothold, n = (k && k.print && k.print[t]) || 0; return n ? devices.filter(d => d.device_type === t && Date.parse(d.created_at) >= k.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at)).slice(0, n) : []; };
+export const footholdWaits = (p, devices, t) => ((p.foothold && p.foothold.print) || {})[t] ? p.foothold.print[t] - forFoothold(p, devices, t).length : 0;
+// Prints of a kind that the deliveries still wait for: without what is assigned, picked or hanging on a carrier already
+export const owed = (p, devices, t) => orders(p).reduce((n, a) => n + Math.max(0, (a.open[t] || 0) - new Set([...Object.keys(a.fetch || {}).filter(c => a.fetch[c] === t), ...devices.filter(d => d.device_type === t && (d.delivery === a.star || (a.carrier && d.attached_to_device_code === a.carrier))).map(code)]).size), 0);
 export function assignedDevices(p, devices) {
   const out = new Map(); for (const a of orders(p)) for (const t in a.open) {
-    const toFetch = a.fetch || {};
+    const toFetch = a.fetch || {}, promised = new Set(forFoothold(p, devices, t).map(code));
     const w = devices.filter(d => d.device_type === t && !out.has(code(d)) && !d.stowed_in_device_code && !d.controller_device_code && !d.travel), attached = w.filter(d => a.carrier && d.attached_to_device_code === a.carrier);
     const choice = w.filter(d => toFetch[code(d)] && !d.attached_to_device_code && d.location), open = Object.keys(toFetch).filter(c => toFetch[c] === t && !attached.some(d => code(d) === c)).length;
-    const fresh = w.filter(d => !toFetch[code(d)] && !d.attached_to_device_code && d.location === a.home && (d.status === 'idle' || a.beacon) && !d.tracking_site && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && Date.parse(d.created_at) >= a.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
+    const fresh = w.filter(d => !toFetch[code(d)] && !promised.has(code(d)) && !d.attached_to_device_code && d.location === a.home && (d.status === 'idle' || d.mining || a.beacon) && !d.tracking_site && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && Date.parse(d.created_at) >= a.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
     for (const d of [...attached, ...choice, ...fresh.slice(0, Math.max(0, a.open[t] - attached.length - open))]) out.set(code(d), a.star);
   }
   return out;
 }
+
+// Mining Drones never stand idle: while they wait for a delivery they go on mining where they are, until the carrier has come for them. Everything else stays ready.
+export const boards = (p, devices, d, star) => d.device_type !== 'mining_drone' || !!(p.delivery && p.delivery.star === star && devices.some(x => code(x) === p.delivery.carrier && !x.travel && x.location === d.location));
 
 // What comes next: { text, act: [device, command, message] }, or only { text } while waiting
 export function nextDelivery(p, s) {
