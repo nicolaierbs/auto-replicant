@@ -8,7 +8,7 @@ import { Speicher } from '../store.js';
 import { Planer } from '../planner.js';
 import { befehl } from '../commands.js';
 import { istFrei } from '../advisor.js';
-import { leseLieferung, nochZu } from '../delivery.js';
+import { leseLieferung, nochZu, naechsteLieferung } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), stern = o => String(o || '').split('-')[0];
 const KOST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
@@ -73,6 +73,12 @@ test('Abbrechen bringt den Transporter zurück an die Plate, eigenes Steuern bee
 test('eine Maintenance Drone kommt mit, repariert vorher nichts an der Basis und geht am Ziel auf Streife', async () => {
   const u = welt({ dev: [geraet('mining_drone', B, { operational_capacity: 70 })] }), { w, planer, sag, lauf, zuege, dev } = u; assert.match((await sag('Build a maintenance drone and deliver it to Anna')).text, /takes 1 Maintenance Drone from HOME-BELT-1 to ANNA-BELT-1/); planer.p.auto = { reparieren: true }; assert.equal((await planer.bild()).stuetzpunkte.find(x => x.stern === 'ANNA').zugang, '1 Maintenance Drone');
   await lauf(180); const m = w.dev.find(d => d.device_type === 'maintenance_drone'); assert.equal(m.location, Z); assert.equal(m.ami_directive.name, 'patrol'); assert.equal(zuege().filter(x => /^maintenance_drone/.test(x)).length, 1); assert.equal(planer.p.lieferung, null); assert.equal(dev(HAUL).attached_to_device_code, PLATE); assert.deepEqual(klage(u), []);
+});
+test('ein Transporter, der gerade laden will, wird nicht leer nach Hause geholt', () => {
+  const plate = { device_code: PLATE, device_type: 'surge_plate', status: 'idle', location: Z, features: ['surge', 'attach'], attach_capacity: 1, attached_devices: [{ device_code: HAUL }] }, haul = { device_code: HAUL, device_type: 'transport_hauler', status: 'idle', location: Z, features: ['cruise', 'transport'], cargo_used: 0, attached_to_device_code: PLATE }, neu = { device_code: 'E1', device_type: 'mining_drone', status: 'reserved', location: B, features: [], lieferung: true };
+  const p = { lieferung: { stern: 'ANNA', ziel: Z, heim: B, offen: { mining_drone: 1 }, geliefert: {}, traeger: null, leihe: [] }, fest: {}, reparaturen: [], fracht: { [HAUL]: { job: 1, l: null } } }, s = { geraete: [plate, haul, neu], fern: [] };
+  const n = naechsteLieferung(p, s); assert.equal(n.tun, undefined); assert.match(n.text, /waits until Surge Plate CCCCCCCC is free/); assert.equal(n.traeger, PLATE, 'vorgemerkt');
+  p.fracht = {}; assert.deepEqual(naechsteLieferung(p, s).tun.slice(0, 2), [PLATE, { command: 'travel', destination: B }], 'ohne Auftrag kommt er gleich');
 });
 test('Verstehen und Rückfragen', async () => {
   assert.deepEqual(leseLieferung('At Alubiana, print 3 survey drones and 5 mining dreones'), { was: { survey_drone: 3, mining_drone: 5 }, stern: 'ALUBIANA', druck: true }); assert.deepEqual(leseLieferung('deliver two more survey drones to ANNA').was, { survey_drone: 2 }); assert.deepEqual(leseLieferung('Build a maintenance drone and deliver it to Alubiana'), { was: { maintenance_drone: 1 }, stern: 'ALUBIANA', druck: false }); for (const t of ['print 3 mining drones', 'bring 40 conductive to ANNA', 'print 2 mining drones on the vessel', 'deliver hub to ANNA']) assert.equal(leseLieferung(t), null, t); assert.equal(istFrei('deliver 3 survey drones and 5 mining drones to ALUBIANA'), false);

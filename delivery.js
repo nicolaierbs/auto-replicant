@@ -42,7 +42,7 @@ export function naechsteLieferung(p, s) {
   // Der Träger mit den meisten Plätzen, der leer ist oder nur Transporter trägt, die solange stehen bleiben können. Was der Nutzer selbst gestellt hat oder der System Hub braucht, bleibt unberührt.
   t ||= s.geraete.filter(x => kann(x, 'surge', 'attach') && !x.stowed_in_device_code && !p.fest[code(x)] && code(x) !== u.traeger && code(x) !== (u.leihe || {}).traeger && last(x).every(d => istTransporter(d) && !p.fest[code(d)])).sort((x, y) => (y.attach_capacity || 1) - (x.attach_capacity || 1) || (y.location === a.heim) - (x.location === a.heim) || last(x).length - last(y).length)[0];
   if (!t) return { text: 'waits for a free Surge Plate, ' + offen + ' to go' }; const mit = { traeger: code(t) }, dran = last(t);
-  if (t.travel || t.status !== 'idle' || dran.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle')) return { text: 'waits until ' + name(t) + ' is free, ' + offen + ' to go', ...mit };
+  if (t.travel || t.status !== 'idle' || dran.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || (p.fracht[code(d)] && t.location !== a.heim))) return { text: 'waits until ' + name(t) + ' is free, ' + offen + ' to go', ...mit };
   if (code(t) === u.traeger || dran.some(d => !istTransporter(d))) return { text: 'waits until ' + name(t) + ' is free, ' + offen + ' to go' }; // etwa für den System Hub
   if (t.location !== a.heim) return los(t, { command: 'travel', destination: a.heim }, 'bring ' + name(t) + ' to ' + a.heim, mit);
   if (dran.length) return los(t, { command: 'detach' }, dran.map(name).join(', ') + ' makes room on ' + name(t), { ...mit, leihen: dran.map(code) });
