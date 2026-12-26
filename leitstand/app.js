@@ -224,7 +224,7 @@ function drawHolds() {
     return html`<button class="hold" data-a="view" data-v="${x.stern}" aria-pressed="${(S.view || starOf(here())) === x.stern}" title="Show ${x.stern} on the map"><span><b>${x.stern}</b> <small>${[x.geplant ? 'being set up' : x.basis ? 'home base' : 'foothold', x.wer.length ? x.wer.join(', ') + (x.wer.length > 1 ? ' are here' : ' is here') : '', x.kontakt ? '' : 'out of control range'].filter(Boolean).join(', ')}</small></span>
       ${x.geplant ? html`<span>${x.geplant.replace(/^next: /, 'Next: ').replace(/^./, c => c.toUpperCase())}</span>` : ''}
       ${x.miner ? html`<span><b>${x.miner.zahl}</b> ${x.miner.zahl === 1 ? 'Mining Drone' : 'Mining Drones'} <small>${[x.miner.zahl ? (x.miner.baut === x.miner.zahl ? 'all' : x.miner.baut || 'none') + ' mining' : '', x.miner.kommt ? x.miner.kommt + ' to come' : ''].filter(Boolean).join(', ')}</small></span>` : ''}
-      ${x.geraete.length || x.anzahl ? html`<span>${x.geraete.join(', ')}${x.anzahl ? html` <small title="${x.mehr.join(', ')}">and ${x.anzahl} more</small>` : ''}${x.zugang ? html` <small>${x.zugang} to come</small>` : ''}</span>` : ''}
+      ${x.geraete.length || x.anzahl ? html`<span>${x.geraete.join(', ')}${x.anzahl ? html` <small title="${x.mehr.join(', ')}">and ${x.anzahl} more</small>` : ''}</span>` : ''}${x.zugang ? html`<span><small>${x.zugang} to come</small></span>` : ''}
       ${x.netz.length || n || sucht ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.geraete.length ? 'no open site' : '', sucht ? sucht + ' searching' : ''].filter(Boolean).join(', ')}${x.netz.map((q, i) => html`${i || x.geraete.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
 }
 function drawLine() {

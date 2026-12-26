@@ -5,7 +5,7 @@ import { istTransporter } from './transport.js';
 
 const code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), kann = (d, ...f) => f.every(x => (d.features || []).includes(x));
 const stueck = (t, n) => n + ' ' + M.typeName(t) + (n === 1 ? '' : 's');
-export const nochZu = offen => Object.entries(offen).filter(([, n]) => n > 0).map(([t, n]) => stueck(t, n)).join(' and ');
+export const nochZu = offen => Object.entries(offen).filter(([, n]) => n > 0).map(([t, n]) => stueck(t, n)).join(', ').replace(/, (?!.*, )/, ' and ');
 
 // Was mitsoll: was schon an einem Träger des Auftrags hängt, dann, was seit der Bestellung an der Basis gedruckt wurde und noch nichts zu tun hat. Nie mehr, als bestellt ist.
 export function bestimmt(p, geraete) {

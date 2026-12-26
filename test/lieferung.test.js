@@ -8,7 +8,7 @@ import { Speicher } from '../speicher.js';
 import { Planer } from '../planer.js';
 import { befehl } from '../befehle.js';
 import { istFrei } from '../berater.js';
-import { leseLieferung } from '../lieferung.js';
+import { leseLieferung, nochZu } from '../lieferung.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), stern = o => String(o || '').split('-')[0];
 const KOST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
@@ -76,6 +76,7 @@ test('eine Maintenance Drone kommt mit, repariert vorher nichts an der Basis und
 });
 test('Verstehen und Rückfragen', async () => {
   assert.deepEqual(leseLieferung('At Alubiana, print 3 survey drones and 5 mining dreones'), { was: { survey_drone: 3, mining_drone: 5 }, stern: 'ALUBIANA', druck: true }); assert.deepEqual(leseLieferung('deliver two more survey drones to ANNA').was, { survey_drone: 2 }); assert.deepEqual(leseLieferung('Build a maintenance drone and deliver it to Alubiana'), { was: { maintenance_drone: 1 }, stern: 'ALUBIANA', druck: false }); for (const t of ['print 3 mining drones', 'bring 40 conductive to ANNA', 'print 2 mining drones on the vessel', 'deliver hub to ANNA']) assert.equal(leseLieferung(t), null, t); assert.equal(istFrei('deliver 3 survey drones and 5 mining drones to ALUBIANA'), false);
+  assert.equal(nochZu({ survey_drone: 3, mining_drone: 5, maintenance_drone: 1 }), '3 Survey Drones, 5 Mining Drones and 1 Maintenance Drone'); assert.equal(nochZu({ survey_drone: 1, mining_drone: 0 }), '1 Survey Drone');
   const { sag, planer } = welt(); assert.match((await sag('deliver 2 mining drones to CARLA')).text, /no foothold/); assert.match((await sag('deliver 2 mining drones to HOME')).text, /is your base/); assert.match((await sag('print 2 mining drones and 1 survey drone at HOME')).text, /2 Mining Drones and 1 Survey Drone added/); assert.deepEqual(planer.p.drucke, ['mining_drone', 'mining_drone', 'survey_drone']); assert.equal(planer.p.lieferung, null); assert.match((await welt({ plate: 0 }).sag('deliver 2 mining drones to ANNA')).text, /needs a Surge Plate/);
 });
 test('Nachschub: eine kleine Ladung fliegt, wenn sie den nächsten Druck möglich macht, sonst erst eine lohnende', async () => {
