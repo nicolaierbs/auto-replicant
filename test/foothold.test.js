@@ -168,3 +168,10 @@ test('who stays: busy and older ones, never what is on its way out', () => {
   const p = { minimum: { mining_drone: 2, maintenance_drone: 1 }, foothold: { star: Z, fetch: [] } }, m = (o, more) => device('mining_drone', o, more), busy = { status: 'mining', mining: { resource_type: 'carbon' } }, l = [m(XB), m(XB, busy), m(XB, busy), m(B, busy), m(B, { ...busy, delivery: Z }), m(null, { status: 'travelling', travel: { destination: 'ANNA-1' } }), device('maintenance_drone', B, { status: 'repairing', created_at: iso(9e11) }), device('maintenance_drone', B, { created_at: iso(8e11) }), device('survey_drone', B)];
   const names = () => [...staying(p, l)].map(c => l.findIndex(d => d.device_code === c)).sort(); assert.deepEqual(names(), [1, 2, 3, 7]); p.foothold.fetch = [l[1].device_code]; assert.deepEqual(names(), [2, 3, 5, 7]); p.minimum = {}; assert.deepEqual(names(), []);
 });
+
+test('a Maintenance Drone another system waits for is printed before the vessel leaves, too', () => withBots(async () => {
+  const u = world({ dev: [device('maintenance_drone', B, { created_at: iso(Date.parse('2025-12-01')) }), ...four(XB)], conductive: 2000 }), { w, planner, tell, run, moves } = u; planner.p.place = B; planner.p.on = true;
+  planner.p.delivery = { star: 'ANNA', goal: XB, home: B, open: { maintenance_drone: 1 }, delivered: {}, carrier: null, borrowed: [], since: w.t }; planner.p.prints = ['maintenance_drone', 'mining_drone']; await run(3); await tell('foothold berta', true); await run(500);
+  const l = moves(); assert.equal(l.filter(x => x === 'print maintenance_drone').length, 2); assert.equal(planner.p.foothold, null); assert.ok(w.dev.some(d => d.device_type === 'maintenance_drone' && star(d.location) === Z));
+  assert.ok(l.lastIndexOf('print maintenance_drone') < l.findIndex(x => /ANNA-BELT-1|BERTA/.test(x)), l.join(' | ')); assert.ok(!l.slice(0, l.lastIndexOf('print maintenance_drone')).includes('print mining_drone'));
+}));

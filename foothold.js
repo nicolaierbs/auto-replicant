@@ -53,8 +53,8 @@ const open = (k, d, place) => d.location !== place && (!k.visited.includes(d.loc
 const present = (p, s, t) => s.devices.filter(d => d.device_type === t && (d.reserved || (chosen(p, code(d)) && (free(p, d, s.E.code) || incoming(p, d, s.E.code))))).length, stillRunning = (s, t) => s.running.filter(x => x.type === t).length;
 const expected = (p, s, t) => p.prints.filter(x => x === t).length + stillRunning(s, t) - owed(p, s.devices, t); // what is printed for a delivery does not count
 export const isPrinting = (p, s) => TYPES.filter(t => missing(p.foothold, s, t) > present(p, s, t) && expected(p, s, t) > 0);
-// What the vessel's printer may still start for it, each kind as often as it is missing. Everything else waits until it is back.
-export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(s, t))).fill(t));
+// What the vessel's printer may still start for it, each kind as often as it is missing, and Maintenance Drones for other systems too, because each system should have one. Everything else waits until it is back.
+export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(s, t) + (t === 'maintenance_drone' ? owed(p, s.devices, t) : 0))).fill(t));
 
 // Mining Drones come aboard last: until the vessel has finished printing they go on mining
 export const boarding = (p, s) => !(s.E.rep.printing || (s.E.rep.print_queue || []).length || isPrinting(p, s).length);
