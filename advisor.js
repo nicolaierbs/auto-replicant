@@ -36,6 +36,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - give CODE [CODE ...] to NAME | give all mining drones to NAME | give all devices at belt to NAME: hands devices over to another replicant of the player, who is asked to confirm. NAME is a replicant's name
 - replicate | replicate in CODE: copies the player's replicant into the System Hub, or into another device with a cradle, as soon as an Empty Replicant Matrix and that device are where the vessel is. Both have to be printed or on the print list. The player is asked to confirm. cancel replicate: calls it off
 - move hub to SYSTEM (or PLANET, or an L4/L5 point such as CERKEUS-6-L5): brings the System Hub there and activates it. If a copy of the replicant into the hub is planned, that happens first. Between star systems the hub is folded, carried by a Surge Plate and unfolded, each 30% of its print time, and a System Ward there is switched off just before the hub is activated. The player is asked to confirm. cancel hub move: calls it off
+- move observatory to SYSTEM (or an L4/L5 point): once the Galactic Observatory is printed, it looks for new stars where it stands, a Surge Plate takes it to a system with a foothold, folded and unfolded for 30% of its print time each, and it looks again from there. look for new stars: only searches where it stands. The player is asked to confirm both. cancel observatory: calls it off
 - NAME: travel to PLACE | NAME: scan system | NAME: status: for one certain replicant. Without a name the one that runs the plan is meant
 - activate CODE | pause | resume | goal TYPE`;
 const SCHEMA = { type: 'object', properties: { answer: { type: 'string' }, commands: { type: 'array', items: { type: 'string' }, maxItems: 5 } }, required: ['answer', 'commands'], additionalProperties: false };
@@ -55,6 +56,7 @@ const KNOWLEDGE = `- The plan in the status runs by itself: it starts the prints
 - An active System Ward stops other players from mining or salvaging in the system.
 - Kuiper objects need a vector charge and mining rigs. The Oort cloud holds no resource sites here.
 - An AMI Mining Controller steers many Mining Drones at once.
+- A Galactic Observatory finds stars that nobody knows yet, but only in a direction with few known stars, and each star can be searched from only once. A refused search costs nothing.
 - Replicating needs an Empty Replicant Matrix stowed in a HEAVEN Vessel, Matrix Container or System Hub, at the same place as the replicant that is copied. The clone starts with no devices of its own. The command replicate does the stowing and the copying by itself once everything is ready.
 - Devices belong to one replicant, materials and blueprints to the whole account. Unless the account shares devices between its replicants, a Maintenance Drone only repairs devices of its own replicant, and an AMI Mining Controller only steers those. The plan uses the devices of all replicants at the base and keeps running while any of them is in that system.
 - A System Hub works only at an L4 or L5 point of a planet, written like STAR-3-L5, and can't leave its star system. It has no printer. It needs Carbon and Structural in stock where it stands and a patrolling Maintenance Drone in the system, or it decays after 7 days. A System Ward can't be active in a system with a hub.`;
@@ -73,7 +75,7 @@ ${KNOWLEDGE}`;
 
 export const lookup = () => [join(homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(existsSync) || null;
 // Long sentences go to Claude: otherwise a single keyword triggers the wrong reply. Device codes do not count.
-export const isFreeText = text => !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !/^(goals?|give|hand over|scout|complete|foothold|(set ?up|establish) (an? |the )?(new |next |first )?foothold)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
+export const isFreeText = text => !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|(set ?up|establish) (an? |the )?(new |next |first )?foothold)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
 
 export class Advisor {
   constructor({ path = lookup(), deadline = 90000, model = process.env.CONTROL_ROOM_MODEL || 'sonnet' } = {}) { this.path = path; this.deadline = deadline; this.model = model; this.folder = null; this.running = false; }

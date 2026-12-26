@@ -38,7 +38,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-    if (!res.ok) throw new ApiError(res.status, (data && (data.error || data.message || data.status)) || 'Error ' + res.status);
+    if (!res.ok) throw Object.assign(new ApiError(res.status, (data && (data.error || data.message || data.status)) || 'Error ' + res.status), data && data.detail ? { detail: data.detail } : {});
     return data;
   }
 

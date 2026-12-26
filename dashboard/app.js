@@ -355,6 +355,7 @@ function drawJobs() {
       ${full ? '' : html`<p><small>Nothing to print. Type “print mining drone” to add something.</small></p>`}</div>
     ${p.clone ? order('Copy your replicant into the System Hub', p.clone, 'cancel replicate', 'Cancel') : ''}
     ${p.hubMove ? order('Move the System Hub to ' + p.hubMove.goal + ' and activate it', p.hubMove.text, 'cancel hub move', 'Cancel') : ''}
+    ${p.observatory ? order('Galactic Observatory to ' + p.observatory.goal, html`${p.observatory.text}${p.observatory.until ? html` until ${when(p.observatory.until)}` : ''}`, 'cancel observatory', 'Cancel') : ''}
     ${p.departure ? order('Departure to ' + p.departure, 'once the printer is done', 'stay', 'Stay here') : ''}
     ${p.assist ? order('Complete “' + p.assist.title + '” at ' + p.assist.place, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}
     ${p.scouting ? order('Scouting tour', p.scouting, 'cancel scouting', 'Cancel') : ''}

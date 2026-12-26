@@ -5,6 +5,8 @@ import { taken } from './delivery.js';
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const amount = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
 export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code;
+// Whether a carrier is needed for the System Hub or the Galactic Observatory, and for which. With “later” also while it still has to pick up its own transporter again.
+export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : null;
 // What moves when a transporter travels: itself or the Surge Plate it hangs on. If the carrier holds anything else, it is left alone (null).
 export const move = (d, devices) => { if (!d.attached_to_device_code) return d; const t = devices.find(x => x.device_code === d.attached_to_device_code); return t && (t.attached_devices || []).length < 2 ? t : null; };
 export const interstellar = (d, devices) => ((move(d, devices) || {}).features || []).includes('surge');
@@ -47,7 +49,7 @@ export async function runTransports(planner, s, now, priority) {
       await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null;
     }
     if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; continue; } // a drone is about to be attached to it
-    if ((p.hubMove || {}).carrier === z.device_code && !(a && amount(a.open))) { delete p.freight[c]; continue; } // the carrier is needed for the System Hub
+    if (largeLoad(p, z.device_code) && !(a && amount(a.open))) { delete p.freight[c]; continue; } // the carrier is needed for something large
     const promised = x => all.filter(y => y.device_code !== c && (p.freight[y.device_code] || {}).job === x.id && !(y.cargo_used > 0) && !loaded.has(y.device_code)).reduce((n, y) => n + y.cargo_capacity, 0);
     if (!a || !amount(a.open) || !canReach(d, s.devices, a.from, a.to)) a = p.transports.find(x => amount(x.open) > promised(x) && (!x.codes || x.codes.includes(c)) && canReach(d, s.devices, x.from, x.to));
     if (!a) { delete p.freight[c]; continue; }

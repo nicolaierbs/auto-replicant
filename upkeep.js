@@ -1,7 +1,7 @@
 // Automation “auto upkeep”: keeps active System Hubs in shape. For that the server wants Structural and Carbon at the place of the hub and a Maintenance Drone on patrol in its system.
 // The server sets the cost of a service when the hub is printed. It is learned from the device or from the first report (hub.maintained), until then the example from the docs applies.
 import * as M from './dashboard/model.js';
-import { free, canReach, incoming, amount, amounts, isTransporter, interstellar, move } from './transport.js';
+import { free, canReach, incoming, amount, amounts, isTransporter, interstellar, move, largeLoad } from './transport.js';
 
 const ASSUMED = { structural: 50, carbon: 25 }, TARGET = 4, REFILL_BELOW = 2, LOW = 10, DAY = 86400000, code = d => d.device_code; // Supplies for four services, refilled below two
 // A hub on duty stands unfurled at an L4 or L5 point. One that is about to move only counts at its destination.
@@ -34,7 +34,7 @@ export async function maintain(planner, s, now) {
     const sources = Object.keys(s.L.inv).filter(o => !places.includes(o) && (o === s.here || !p.dropped.includes(o)) && !Object.values(p.helpRequests).some(x => !x.settled && x.place === o)).map(o => { const f = free(p, s.L.inv, o); return { o, m: Object.fromEntries(Object.keys(missing).map(r => [r, Math.min(missing[r], f[r])]).filter(([, n]) => n > 0)) }; })
       .filter(q => amount(q.m) >= (urgent ? Math.min(LOW, amount(missing)) : amount(missing) / 2)).sort((a, b) => amount(b.m) - amount(a.m) || (M.starOf(b.o) === star) - (M.starOf(a.o) === star));
     for (const q of sources) {
-      const w = s.devices.filter(d => { const z = move(d, s.devices); return isTransporter(d) && z && !p.pinned[code(d)] && (p.hubMove || {}).carrier !== code(z) && canReach(d, s.devices, q.o, place); }).sort((a, b) => interstellar(a, s.devices) - interstellar(b, s.devices) || !!p.freight[code(a)] - !!p.freight[code(b)] || b.cargo_capacity - a.cargo_capacity)[0]; if (!w) continue;
+      const w = s.devices.filter(d => { const z = move(d, s.devices); return isTransporter(d) && z && !p.pinned[code(d)] && !largeLoad(p, code(z)) && canReach(d, s.devices, q.o, place); }).sort((a, b) => interstellar(a, s.devices) - interstellar(b, s.devices) || !!p.freight[code(a)] - !!p.freight[code(b)] || b.cargo_capacity - a.cargo_capacity)[0]; if (!w) continue;
       p.transports.push({ id: ++p.lastTransportId, from: q.o, to: place, open: q.m, delivered: {}, codes: [code(w)], upkeep: true });
       planner.decision(amounts(q.m) + ' will be brought from ' + q.o + ' to System Hub ' + code(h), 'Its upkeep stock is below ' + REFILL_BELOW + ' services', 'auto upkeep'); break;
     }

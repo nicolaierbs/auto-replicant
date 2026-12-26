@@ -3,7 +3,7 @@
 import { chosen } from './foothold.js';
 import { taken } from './delivery.js';
 import * as M from './dashboard/model.js';
-import { amount, amounts, free as freeAt, incoming, missing, isTransporter, canReach, interstellar, resupply, move } from './transport.js';
+import { amount, amounts, free as freeAt, incoming, missing, isTransporter, canReach, interstellar, resupply, move, largeLoad } from './transport.js';
 import { hubs, upkeepStatus } from './upkeep.js';
 import { frontIndex, choose } from './printer.js';
 
@@ -124,7 +124,7 @@ export function supply(planner, s) {
   const p = planner.p; if (!p.auto.supply) { for (const a of p.transports) if (a.remote) a.open = {}; return; } // what is loaded still gets delivered
   const places = Object.keys(s.L.inv).filter(o => M.starOf(o) !== M.starOf(s.here) && !hubPlaces.includes(o) && !p.dropped.includes(o) && !Object.values(p.helpRequests).some(h => !h.settled && h.place === o)); if (!places.length) return;
   for (const d of s.devices) {
-    const c = d.device_code; if (!isTransporter(d) || !interstellar(d, s.devices) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.pinned[c] || p.freight[c] || (p.hubMove || {}).carrier === move(d, s.devices).device_code || taken(p, s.devices, move(d, s.devices).device_code)) continue;
+    const c = d.device_code; if (!isTransporter(d) || !interstellar(d, s.devices) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.pinned[c] || p.freight[c] || largeLoad(p, move(d, s.devices).device_code) || taken(p, s.devices, move(d, s.devices).device_code)) continue;
     if (p.transports.some(a => a.remote ? a.codes.includes(c) : amount(a.open) && (!a.codes || a.codes.includes(c)))) continue; // orders by the user come first
     const first = planner.levels(s)[0] || {}, present = incoming(p, s.here), urgent = l => M.RES.reduce((n, r) => n + Math.min(l[r] || 0, Math.max(0, (first[r] || 0) - (present[r] || 0))), 0);
     const x = places.map(o => ({ o, l: resupply(planner, s, o, d.cargo_capacity) })).filter(q => amount(q.l)).sort((a, b) => urgent(b.l) - urgent(a.l) || amount(b.l) - amount(a.l) || (b.o === d.location) - (a.o === d.location))[0]; if (!x) continue;

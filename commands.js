@@ -8,6 +8,7 @@ import { waitsFor } from './replicate.js';
 import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.js';
 import { KIT, RANGE, piece, pickDrones, footholdList, minerText } from './foothold.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
+import { observatory, nextSearch } from './observatory.js';
 import { parseDelivery, parseBeacons, toGoText, starName, orders, owed, footholdWaits } from './delivery.js';
 import { amount, isTransporter, free, parseTransport, missing, canReach, interstellar, handOver } from './transport.js';
 
@@ -27,6 +28,7 @@ export const HELP = [
   'Travel: stay (cancels a planned departure), travel to belt, travel 7FC3A741 to planet 2',
   'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
+  'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), cancel observatory',
   'Plan: pause, resume, goal autofactory'
 ].join('\n');
 const deliveryLines = b => b.deliveries.map(x => (x.beacon ? 'FTL Beacon for ' : 'Drones for ') + x.star + ': ' + x.text);
@@ -61,7 +63,7 @@ export function describe(text, all) {
 }
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && p.scouting.open, p.foothold && [p.foothold.star, p.foothold.kit], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && p.scouting.open, p.foothold && [p.foothold.star, p.foothold.kit], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
@@ -217,6 +219,18 @@ async function execute(raw, { sp, planner, ok = false }) {
     if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.clone = { goal: z ? z.device_code : null, since: sp.now() }; sp.save();
     return { text: E.rep.name + ' will be copied into ' + where + ', ' + waitsFor(p, s) + '. Type “cancel replicate” to call it off.' + pausedNote };
   }
+  if (/^(?:stop|cancel|end) (?:the )?(?:galactic )?observatory(?: move| trip| search)?$/.test(k)) { const u = p.observatory; if (!u || u.finished) return { text: 'No order for a Galactic Observatory is running.' }; if (u.borrowed) Object.assign(u, { finished: true, carrier: null }); else p.observatory = null; sp.save(); return { text: 'The Galactic Observatory stays where it is. Folding, a flight or a search that has started still finishes.' }; }
+  const look = /^(?:prospect|(?:look|search) for (?:new |unknown |undiscovered |more )?stars)$/.test(k); // the Galactic Observatory: from where it stands, or after a flight to another system
+  if (look || (m = text.match(/^(?:move|bring|send|fly|take|relocate)\s+(?:(?:the|my)\s+)?(?:galactic\s+)?observatory\s+(?:to|at|in)\s+(?:the\s+)?(.+?)(?:,?\s+and\s+(?:then\s+)?(?:prospect|look|search)\b.*)?$/i))) {
+    const h = observatory({}, s), incoming = p.prints.includes('galactic_observatory') || s.running.some(x => x.type === 'galactic_observatory'); if (!h && !incoming) return { text: 'You have no Galactic Observatory yet. Type “print galactic observatory” first.' };
+    let goal = look ? (h ? h.location : s.here) : await resolvePoint(sp, s, m[1]); if (!goal) return { text: look ? 'The Galactic Observatory is on its way, wait until it has arrived.' : 'I don’t know an L4 or L5 point at “' + m[1] + '”. Name a scanned system, a planet or the point itself, for example “move observatory to ' + M.starOf(s.here) + '-1-L5”.' };
+    if (!look && !/-L[45]$/i.test(m[1]) && goal === (p.foothold || {}).point) goal = goal.replace(/L\d$/, x => x === 'L4' ? 'L5' : 'L4'); // that one is for the FTL Relay
+    const from = M.starOf(h ? h.location : s.here), star = M.starOf(goal), far = !!from && from !== star, link = [...devices, ...s.remote].some(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && running(d) && M.starOf(d.location) === star) || (p.foothold || {}).star === star;
+    if (far && !link) return { text: star + ' has no foothold of yours, so the Surge Plate could not be reached there. Type “foothold ' + star + '” first.' };
+    const what = (h ? name(h) : 'The Galactic Observatory, once it is printed,') + (far ? ' looks for new stars from ' + from + ' first. Then a Surge Plate takes it to ' + goal + ', where it looks again. For the flight it is folded and unfolded, ' + duration(.3 * (s.duration.galactic_observatory || 28800)) + ' each.' : ' looks for new stars from ' + star + '.') + ' Each star can only be searched from once.'; if (!ok) return { text: what, question: far ? 'Move the Observatory' : 'Start the search' };
+    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.observatory = { ...((p.observatory || {}).borrowed ? { borrowed: p.observatory.borrowed } : {}), kind: 'galactic_observatory', goal, hub: h ? h.device_code : null, searched: {}, since: sp.now() }; sp.save();
+    return { text: what + ' Now: ' + nextSearch(p, s, sp.now()).text.replace(/^next: /, '') + '. Type “cancel observatory” to call it off.' + (p.on ? '' : pausedNote) };
+  }
   if (/^(?:stop|cancel|end) (?:the )?(?:(?:system )?hub(?: move| trip)?|(?:move|moving) (?:of )?(?:the )?(?:system )?hub)$/.test(k)) { const u = p.hubMove; if (!u || u.finished) return { text: 'No move of a System Hub is planned.' }; if (u.borrowed) Object.assign(u, { finished: true, carrier: null }); else p.hubMove = null; sp.save(); return { text: 'The System Hub stays where it is. Folding or a flight that has started still finishes.' }; }
   if ((m = text.match(/^(?:move|bring|send|fly|settle|install|relocate)\s+(?:(?:the|my)\s+)?(?:system\s+)?hub\s+(?:[0-9A-F]{8}\s+)?(?:to|at|in)\s+(?:the\s+)?(.+?)(?:,?\s+and\s+(?:then\s+)?(?:activate|switch|turn)\b.*)?$/i))) {
     const goal = await resolvePoint(sp, s, m[1]); if (!goal) return { text: 'I don’t know an L4 or L5 point at “' + m[1] + '”. Name a scanned system, a planet or the point itself, for example “move hub to ' + M.starOf(s.here) + '-1-L5”.' };
@@ -336,6 +350,7 @@ async function execute(raw, { sp, planner, ok = false }) {
     const b = await planner.snapshot(), z = [...whereTo(b, clock), ...b.prints.map(d => M.typeName(d.type) + (d.from ? ' about ' + clock(d.from) + ' to ' + clock(d.until) : d.onsite ? ', ' + d.reason.replace(/^W/, 'w') : /way/.test(d.reason) ? ', waits for materials on the way' : /hours/.test(d.reason) ? ', more than 5 hours ahead' : ', not enough resources in the known sites') + (d.where ? ', ' + d.where : '')), ...b.transports.map(a => (a.remote ? 'Automatic supply' : a.upkeep ? 'Hub upkeep' : 'Transport') + ' from ' + a.from + ' to ' + a.to + ': ' + (a.open ? a.open + ' still to load' : 'last load on the way') + (a.delivered ? ', delivered ' + a.delivered : ''))];
     const goalList = b.goals || []; if (goalList.length > 1) for (const [i, g] of goalList.entries()) z.push((i ? 'Then: ' : 'Goal: ') + M.typeName(g.type) + (g.isPrinting ? ', being printed until ' + clock(g.isPrinting) : g.missing ? ', still missing' + (i ? ' in total ' : ' ') + g.missing : ', all materials are here'));
     if (p.clone) z.push('Copy of ' + E.rep.name + ' into the ' + (p.clone.goal ? 'device ' + p.clone.goal : 'System Hub') + ', ' + waitsFor(p, s));
+    if (b.observatory) z.push('Galactic Observatory to ' + b.observatory.goal + ': ' + b.observatory.text + (b.observatory.until ? ' until ' + clock(b.observatory.until) : ''));
     if (b.hubMove) z.push('Move of the System Hub to ' + b.hubMove.goal + ': ' + b.hubMove.text);
     if (p.departure) z.push('Departure to ' + p.departure + ' once the printer is done');
     if (b.assist) z.push('“' + b.assist.title + '” at ' + b.assist.place + ': handed over as soon as your vessel and the materials are there');
