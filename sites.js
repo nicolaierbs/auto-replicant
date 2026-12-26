@@ -1,24 +1,24 @@
-// Alle bekannten Vorkommen und Bergungsstellen in allen Sternsystemen, für die Oberfläche.
-// Alles stammt aus dem Speicher. Nachgefragt wird nur nach Orten, an denen eigene Drohnen arbeiten oder ein Vorkommen offen halten, und auch das nur, wenn die Antwort veraltet ist.
+// All known sites and salvage sites in all star systems, for the dashboard.
+// Everything comes from memory. It only asks about places where our own drones work or keep a site open, and only if the answer is out of date.
 import * as M from './dashboard/model.js';
 
-const ortVon = c => c.replace(/-(SITE|SAL)-\d+$/, ''), nr = c => Number((c.match(/-(\d+)$/) || [])[1] || 0);
-export async function vorkommen(planer, s, fehlt = {}) {
-  const p = planer.p, sp = planer.sp, bekannt = [...new Set([...Object.keys(p.gesamt), ...Object.keys(p.funde)])], alle = [...s.geraete, ...s.fern], orte = [], leer = [];
-  const namen = [...new Set([...bekannt.map(ortVon), ...alle.filter(d => /-BELT-\d+$/.test(d.location || '')).map(d => d.location)])];
-  for (const ort of namen) {
-    const hier = alle.filter(d => d.location === ort && !d.travel && !d.stowed_in_device_code), pfad = '/locations/' + ort, aktiv = hier.some(d => d.mining || d.tracking_site);
-    const platz = aktiv ? await sp.get(pfad).catch(() => null) : null, a = sp.d.antworten[pfad] || {}, da = (platz || a.data || {}).resource_sites || [], sites = [];
-    for (const x of da) {
-      const g = p.gesamt[x.designation], pct = x.resources_remaining_pct || {}, rest = Object.fromEntries(M.RES.map(r => [r, Math.round(g ? (pct[r] || 0) / 100 * (g[r] || 0) : pct[r] || 0)]).filter(([, n]) => n > 0));
-      if (Object.keys(rest).length && !(p.funde[x.designation] || {}).leer) sites.push({ code: x.designation, rest, ...(g ? {} : { prozent: true }) });
+const placeFrom = c => c.replace(/-(SITE|SAL)-\d+$/, ''), nr = c => Number((c.match(/-(\d+)$/) || [])[1] || 0);
+export async function deposits(planner, s, missing = {}) {
+  const p = planner.p, sp = planner.sp, known = [...new Set([...Object.keys(p.totals), ...Object.keys(p.finds)])], all = [...s.devices, ...s.remote], places = [], empty = [];
+  const names = [...new Set([...known.map(placeFrom), ...all.filter(d => /-BELT-\d+$/.test(d.location || '')).map(d => d.location)])];
+  for (const place of names) {
+    const here = all.filter(d => d.location === place && !d.travel && !d.stowed_in_device_code), path = '/locations/' + place, active = here.some(d => d.mining || d.tracking_site);
+    const placeInfo = active ? await sp.get(path).catch(() => null) : null, a = sp.d.responses[path] || {}, present = (placeInfo || a.data || {}).resource_sites || [], sites = [];
+    for (const x of present) {
+      const g = p.totals[x.designation], pct = x.resources_remaining_pct || {}, rest = Object.fromEntries(M.RES.map(r => [r, Math.round(g ? (pct[r] || 0) / 100 * (g[r] || 0) : pct[r] || 0)]).filter(([, n]) => n > 0));
+      if (Object.keys(rest).length && !(p.finds[x.designation] || {}).empty) sites.push({ code: x.designation, rest, ...(g ? {} : { percent: true }) });
     }
-    for (const [c, f] of Object.entries(p.funde)) if (f.ort === ort && !f.leer && !sites.some(x => x.code === c)) sites.push({ code: c, rest: Object.fromEntries(M.RES.filter(r => f.mengen[r] > 0).map(r => [r, Math.round(f.mengen[r])])) });
-    for (const x of sites) Object.assign(x, { name: (p.funde[x.code] || {}).name || 'Site ' + nr(x.code), bergung: /-SAL-/.test(x.code) });
-    const abbau = {}; for (const d of hier) if (d.mining) abbau[d.mining.resource_type] = (abbau[d.mining.resource_type] || 0) + 1;
-    const weg = bekannt.filter(c => ortVon(c) === ort && !sites.some(x => x.code === c)).sort((x, y) => nr(x) - nr(y)); if (weg.length) leer.push({ ort, namen: weg.map(c => (p.funde[c] || {}).name || 'Site ' + nr(c)) });
-    if (sites.length || /-BELT-\d+$/.test(ort)) orte.push({ ort, stand: a.t || null, sites: sites.sort((x, y) => nr(x.code) - nr(y.code)), abbau, sucht: hier.filter(d => /^search/.test(d.status || '')).length });
+    for (const [c, f] of Object.entries(p.finds)) if (f.place === place && !f.empty && !sites.some(x => x.code === c)) sites.push({ code: c, rest: Object.fromEntries(M.RES.filter(r => f.amounts[r] > 0).map(r => [r, Math.round(f.amounts[r])])) });
+    for (const x of sites) Object.assign(x, { name: (p.finds[x.code] || {}).name || 'Site ' + nr(x.code), salvage: /-SAL-/.test(x.code) });
+    const minedBy = {}; for (const d of here) if (d.mining) minedBy[d.mining.resource_type] = (minedBy[d.mining.resource_type] || 0) + 1;
+    const goneOnes = known.filter(c => placeFrom(c) === place && !sites.some(x => x.code === c)).sort((x, y) => nr(x) - nr(y)); if (goneOnes.length) empty.push({ place, names: goneOnes.map(c => (p.finds[c] || {}).name || 'Site ' + nr(c)) });
+    if (sites.length || /-BELT-\d+$/.test(place)) places.push({ place, asOf: a.t || null, sites: sites.sort((x, y) => nr(x.code) - nr(y.code)), minedBy, searching: here.filter(d => /^search/.test(d.status || '')).length });
   }
-  const heim = M.starOf(s.hier); orte.sort((a, b) => (M.starOf(b.ort) === heim) - (M.starOf(a.ort) === heim) || a.ort.localeCompare(b.ort));
-  return { orte, leer, fehlt: Object.fromEntries(M.RES.map(r => [r, Math.ceil(fehlt[r] || 0)]).filter(([, n]) => n > 0)) };
+  const home = M.starOf(s.here); places.sort((a, b) => (M.starOf(b.place) === home) - (M.starOf(a.place) === home) || a.place.localeCompare(b.place));
+  return { places, empty, missing: Object.fromEntries(M.RES.map(r => [r, Math.ceil(missing[r] || 0)]).filter(([, n]) => n > 0)) };
 }

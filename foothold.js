@@ -1,106 +1,106 @@
-// Auftrag „foothold“: Das Schiff bringt ein FTL Relay, Survey Drones und Mining Drones in ein anderes Sternsystem, schaltet das Relay an einem L4- oder L5-Punkt ein, setzt die Drohnen am Gürtel ab und fliegt zurück.
-// Was fehlt, druckt es vorher. Sonst nimmt es Drohnen, die nichts zu tun haben, auch aus anderen Systemen auf dem Weg. Jeder Schritt richtet sich nach dem, was der Server meldet, deshalb übersteht der Auftrag Neustarts und verlorene Antworten.
+// Order “foothold”: the vessel takes an FTL Relay, Survey Drones and Mining Drones to another star system, switches the relay on at an L4 or L5 point, sets the drones down at the belt and flies back.
+// It prints what is missing first. Otherwise it takes drones with nothing to do, from other systems on the way too. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
-import { laeuft } from './hub-move.js';
-import { auftraege } from './delivery.js';
+import { running } from './hub-move.js';
+import { orders } from './delivery.js';
 
-export const SATZ = { ftl_relay: 1, survey_drone: 3, mining_drone: 4 }, REICHWEITE = 7.5; // Lichtjahre zwischen zwei FTL Relays
-const TYPEN = Object.keys(SATZ), GEDULD = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
-export const stueck = (t, n) => n + ' ' + (n === 1 ? M.typeName(t) : M.typeName(t).replace(/y$/, 'ie').replace(/x$/, 'xe') + 's');
-const anBord = (s, t) => s.geraete.filter(d => d.device_type === t && d.stowed_in_device_code === s.E.rep.hosted_device_code);
-const fehlt = (k, s, t) => Math.max(0, (k.satz[t] || 0) - anBord(s, t).length);
+export const KIT = { ftl_relay: 1, survey_drone: 3, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
+const TYPES = Object.keys(KIT), PATIENCE = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
+export const piece = (t, n) => n + ' ' + (n === 1 ? M.typeName(t) : M.typeName(t).replace(/y$/, 'ie').replace(/x$/, 'xe') + 's');
+const onBoard = (s, t) => s.devices.filter(d => d.device_type === t && d.stowed_in_device_code === s.E.rep.hosted_device_code);
+const missing = (k, s, t) => Math.max(0, (k.kit[t] || 0) - onBoard(s, t).length);
 
-// Mitkommen darf, was niemand braucht: nichts, das der Nutzer selbst gestellt hat, das ein AMI steuert, ein Vorkommen offen hält oder repariert wird
-export function frei(p, d, wer) {
-  const c = code(d), k = p.stuetzpunkt || {}; if (!SATZ[d.device_type] || (d.replicant_code && d.replicant_code !== wer) || !d.location || d.travel || d.lieferung || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.fest[c] || p.reparaturen.includes(c) || (p.laeuft || {}).code === c || (p.bergung && p.bergung.codes.includes(c)) || ((k.nein || {})[c] || 0) >= 3) return false;
-  return ruht(d) || (d.device_type === 'mining_drone' && !!d.mining);
+// What nobody needs may come along: nothing the user has placed, an AMI steers, keeps a site open or is being repaired
+export function free(p, d, who) {
+  const c = code(d), k = p.foothold || {}; if (!KIT[d.device_type] || (d.replicant_code && d.replicant_code !== who) || !d.location || d.travel || d.delivery || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.pinned[c] || p.repairs.includes(c) || (p.running || {}).code === c || (p.salvage && p.salvage.codes.includes(c)) || ((k.refused || {})[c] || 0) >= 3) return false;
+  return isIdle(d) || (d.device_type === 'mining_drone' && !!d.mining);
 }
-// Ein FTL Relay, das nicht läuft, meldet der Server als „inactive“. Steht es an einem L-Punkt, hat es jemand mit Absicht ausgeschaltet.
-const ruht = d => d.status === 'idle' || d.status === 'reserved' || (d.device_type === 'ftl_relay' && d.status === 'inactive' && !/-L\d$/.test(d.location || ''));
-// Ausgesuchtes bleibt ausgesucht, auch während es gerade fliegt: Darauf wartet das Schiff, statt Beschäftigte von anderswo zu nehmen
-export const gewaehlt = (p, c) => !!p.stuetzpunkt && (p.stuetzpunkt.holen || []).includes(c);
-const kommt = (p, d, wer) => !!d.travel && gewaehlt(p, code(d)) && frei(p, { ...d, travel: null, status: 'idle', location: d.travel.final_destination || d.travel.destination }, wer);
-// Beim Auftrag ausgesucht wird dort, wo die meisten einer Art stehen, damit kein Gürtel leer ausgeht (holen). Freie vor beschäftigten.
-export function aussuchen(p, s, t, n) {
-  const zahl = {}; for (const d of s.geraete) if (d.device_type === t && d.location) zahl[d.location] = (zahl[d.location] || 0) + 1;
-  return s.geraete.filter(d => d.device_type === t && frei(p, d, s.E.code)).sort((a, b) => zahl[b.location] - zahl[a.location] || ruht(b) - ruht(a)).slice(0, Math.max(0, n));
+// The server reports an FTL Relay that is not running as “inactive”. If it stands at an L point, someone switched it off on purpose.
+const isIdle = d => d.status === 'idle' || d.status === 'reserved' || (d.device_type === 'ftl_relay' && d.status === 'inactive' && !/-L\d$/.test(d.location || ''));
+// What was picked stays picked, even while it is flying: the vessel waits for it instead of taking busy ones from elsewhere
+export const chosen = (p, c) => !!p.foothold && (p.foothold.fetch || []).includes(c);
+const incoming = (p, d, who) => !!d.travel && chosen(p, code(d)) && free(p, { ...d, travel: null, status: 'idle', location: d.travel.final_destination || d.travel.destination }, who);
+// With the order they are picked where most of a kind are, so that no belt ends up empty (fetch). Free ones before busy ones.
+export function pickDrones(p, s, t, n) {
+  const count = {}; for (const d of s.devices) if (d.device_type === t && d.location) count[d.location] = (count[d.location] || 0) + 1;
+  return s.devices.filter(d => d.device_type === t && free(p, d, s.E.code)).sort((a, b) => count[b.location] - count[a.location] || isIdle(b) - isIdle(a)).slice(0, Math.max(0, n));
 }
-// Was solange keinen anderen Auftrag bekommt: hier, was gleich eingeladen wird, und in anderen Systemen ausgesuchte Survey Drones, denn eine angefangene Suche ließe sie über eine Stunde nicht weg. Ausgesuchte Mining Drones bauen ab, bis das Schiff kommt.
-// Reicht das Ausgesuchte nicht, kommt dazu, was hier frei steht, etwa frisch Gedrucktes, und zuletzt Beschäftigtes.
-export function vormerken(p, E, geraete) {
-  const k = p.stuetzpunkt, ort = E.rep.location, aus = new Set(); if (!k || !ort || M.starOf(ort) === k.stern) return aus;
-  for (const t of TYPEN) {
-    const w = geraete.filter(d => d.device_type === t && frei(p, d, E.code)), n = (k.satz[t] || 0) - geraete.filter(d => d.device_type === t && d.stowed_in_device_code === E.rep.hosted_device_code).length; if (n <= 0) continue;
-    const fliegt = geraete.filter(d => d.device_type === t && kommt(p, d, E.code)).length, fest = w.filter(d => (k.holen || []).includes(code(d))).slice(0, n), rest = w.filter(d => !fest.includes(d)), hier = rest.filter(d => d.location === ort), still = hier.filter(ruht).slice(0, Math.max(0, n - fest.length - fliegt)), anderswo = rest.filter(d => ruht(d) && offen(k, d, ort)).length;
-    for (const d of fest) if (d.location === ort || (t === 'survey_drone' && ruht(d))) aus.add(code(d)); for (const d of [...still, ...hier.filter(d => !ruht(d)).slice(0, Math.max(0, n - fest.length - fliegt - still.length - anderswo))]) aus.add(code(d));
+// What gets no other order meanwhile: here, what is loaded in a moment, and in other systems the picked Survey Drones, because a search once started would hold them for over an hour. Picked Mining Drones keep mining until the vessel comes.
+// If the picked ones are not enough, what stands free here is added, such as new prints, and busy ones last.
+export function earmark(p, E, devices) {
+  const k = p.foothold, place = E.rep.location, out = new Set(); if (!k || !place || M.starOf(place) === k.star) return out;
+  for (const t of TYPES) {
+    const w = devices.filter(d => d.device_type === t && free(p, d, E.code)), n = (k.kit[t] || 0) - devices.filter(d => d.device_type === t && d.stowed_in_device_code === E.rep.hosted_device_code).length; if (n <= 0) continue;
+    const flying = devices.filter(d => d.device_type === t && incoming(p, d, E.code)).length, pinned = w.filter(d => (k.fetch || []).includes(code(d))).slice(0, n), rest = w.filter(d => !pinned.includes(d)), here = rest.filter(d => d.location === place), idleOnes = here.filter(isIdle).slice(0, Math.max(0, n - pinned.length - flying)), elsewhere = rest.filter(d => isIdle(d) && open(k, d, place)).length;
+    for (const d of pinned) if (d.location === place || (t === 'survey_drone' && isIdle(d))) out.add(code(d)); for (const d of [...idleOnes, ...here.filter(d => !isIdle(d)).slice(0, Math.max(0, n - pinned.length - flying - idleOnes.length - elsewhere))]) out.add(code(d));
   }
-  return aus;
+  return out;
 }
-const offen = (k, d, ort) => d.location !== ort && (!k.besucht.includes(d.location) || d.device_type === 'ftl_relay' || (k.holen || []).includes(code(d))) && M.starOf(d.location) !== k.stern; // ein Halt, der noch lohnt
-// Drucke, auf die der Auftrag noch wartet. Was schon ausgesucht ist, zählt mit, sonst hielten ihn auch Drucke auf, die der Nutzer für etwas anderes bestellt hat. Nur für sie bleibt der Drucker des Schiffs in Betrieb.
-const da = (p, s, t) => s.geraete.filter(d => d.device_type === t && (d.reserviert || (gewaehlt(p, code(d)) && (frei(p, d, s.E.code) || kommt(p, d, s.E.code))))).length, laeuftNoch = (s, t) => s.laeuft.filter(x => x.typ === t).length;
-export const druckt = (p, s) => TYPEN.filter(t => fehlt(p.stuetzpunkt, s, t) > da(p, s, t) && (p.drucke.includes(t) || laeuftNoch(s, t)));
-// Was der Drucker des Schiffs dafür noch anfangen darf, jede Art so oft, wie sie fehlt. Alles andere wartet, bis es zurück ist.
-export const nochDrucken = (p, s) => TYPEN.flatMap(t => Array(Math.max(0, fehlt(p.stuetzpunkt, s, t) - da(p, s, t) - laeuftNoch(s, t))).fill(t));
+const open = (k, d, place) => d.location !== place && (!k.visited.includes(d.location) || d.device_type === 'ftl_relay' || (k.fetch || []).includes(code(d))) && M.starOf(d.location) !== k.star; // a stop that is still worth it
+// Prints the order is still waiting for. What was picked counts, otherwise prints the user ordered for something else would hold it up too. Only for these does the vessel's printer keep running.
+const present = (p, s, t) => s.devices.filter(d => d.device_type === t && (d.reserved || (chosen(p, code(d)) && (free(p, d, s.E.code) || incoming(p, d, s.E.code))))).length, stillRunning = (s, t) => s.running.filter(x => x.type === t).length;
+export const isPrinting = (p, s) => TYPES.filter(t => missing(p.foothold, s, t) > present(p, s, t) && (p.prints.includes(t) || stillRunning(s, t)));
+// What the vessel's printer may still start for it, each kind as often as it is missing. Everything else waits until it is back.
+export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(s, t))).fill(t));
 
-// Was als Nächstes dran ist: { text, tun: [[Pfad, Befehl, Meldung], …] }, oder nur { text }, solange gewartet wird
-export function naechster(p, s, jetzt) {
-  const k = p.stuetzpunkt, { rep } = s.E, ort = s.ort, geraet = (d, b, text) => ['/devices/' + code(d), b, text], flug = (ziel, warum = '') => ({ text: 'next: fly to ' + ziel + warum, tun: [['/replicants/' + s.E.code + '/travel', { destination: ziel }, 'Your vessel flies to ' + ziel + warum]] });
-  if (rep.travel || !ort) return { text: 'your vessel is on its way to ' + ((rep.travel || {}).final_destination || (rep.travel || {}).destination || k.stern) };
-  if (M.starOf(ort) === k.stern) {
-    const netz = s.geraete.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && M.starOf(d.location) === k.stern), steht = netz.find(d => d.device_type === 'ftl_relay' && !d.travel), [relais] = anBord(s, 'ftl_relay'), an = netz.some(laeuft);
-    if (!an && steht) return { da: true, text: 'next: activate the FTL Relay', tun: [geraet(steht, { command: 'activate' }, name(steht) + ' is switched on at ' + steht.location)] };
-    if (!an && relais) return ort !== k.punkt ? { ...flug(k.punkt, ' to place the FTL Relay'), da: true } : { da: true, text: 'next: place the FTL Relay', tun: [geraet(relais, { command: 'deploy' }, name(relais) + ' is placed at ' + ort)] };
-    const drohnen = [...anBord(s, 'survey_drone'), ...anBord(s, 'mining_drone')];
-    if (drohnen.length) return k.guertel && ort !== k.guertel ? { ...flug(k.guertel, ' to set down the drones'), da: true } : { da: true, text: 'next: set down the drones', tun: drohnen.map(d => geraet(d, { command: 'deploy' }, name(d) + ' is set down at ' + ort)) };
-    // Eine sucht sofort, damit die Mining Drones bald etwas zu tun haben. Die übrigen erkunden erst die Planeten.
-    const sucher = s.geraete.find(d => d.device_type === 'survey_drone' && d.location === k.guertel && d.status === 'idle' && !d.tracking_site); if (k.guertel && !k.sucht && sucher) return { da: true, sucht: true, text: 'next: search the belt', tun: [geraet(sucher, { command: 'search' }, code(sucher) + ' searches ' + k.guertel + ' for a site')] };
-    const verbunden = s.geraete.some(d => d.location && M.starOf(d.location) !== k.stern); if (!verbunden && jetzt - (k.da || jetzt) < GEDULD) return { da: true, text: 'waits until the FTL Relay is linked to your other systems' };
-    return { da: true, fertig: true, verbunden, text: 'is set up' };
+// What comes next: { text, act: [[path, command, message], …] }, or only { text } while waiting
+export function nextStep(p, s, now) {
+  const k = p.foothold, { rep } = s.E, place = s.place, device = (d, b, text) => ['/devices/' + code(d), b, text], flight = (goal, why = '') => ({ text: 'next: fly to ' + goal + why, act: [['/replicants/' + s.E.code + '/travel', { destination: goal }, 'Your vessel flies to ' + goal + why]] });
+  if (rep.travel || !place) return { text: 'your vessel is on its way to ' + ((rep.travel || {}).final_destination || (rep.travel || {}).destination || k.star) };
+  if (M.starOf(place) === k.star) {
+    const network = s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && M.starOf(d.location) === k.star), parked = network.find(d => d.device_type === 'ftl_relay' && !d.travel), [relays] = onBoard(s, 'ftl_relay'), at = network.some(running);
+    if (!at && parked) return { present: true, text: 'next: activate the FTL Relay', act: [device(parked, { command: 'activate' }, name(parked) + ' is switched on at ' + parked.location)] };
+    if (!at && relays) return place !== k.point ? { ...flight(k.point, ' to place the FTL Relay'), present: true } : { present: true, text: 'next: place the FTL Relay', act: [device(relays, { command: 'deploy' }, name(relays) + ' is placed at ' + place)] };
+    const drones = [...onBoard(s, 'survey_drone'), ...onBoard(s, 'mining_drone')];
+    if (drones.length) return k.belt && place !== k.belt ? { ...flight(k.belt, ' to set down the drones'), present: true } : { present: true, text: 'next: set down the drones', act: drones.map(d => device(d, { command: 'deploy' }, name(d) + ' is set down at ' + place)) };
+    // One searches at once, so that the Mining Drones soon have something to do. The others explore the planets first.
+    const searchers = s.devices.find(d => d.device_type === 'survey_drone' && d.location === k.belt && d.status === 'idle' && !d.tracking_site); if (k.belt && !k.searching && searchers) return { present: true, searching: true, text: 'next: search the belt', act: [device(searchers, { command: 'search' }, code(searchers) + ' searches ' + k.belt + ' for a site')] };
+    const connected = s.devices.some(d => d.location && M.starOf(d.location) !== k.star); if (!connected && now - (k.present || now) < PATIENCE) return { present: true, text: 'waits until the FTL Relay is linked to your other systems' };
+    return { present: true, finished: true, connected, text: 'is set up' };
   }
-  const schiff = s.geraete.find(d => code(d) === rep.hosted_device_code) || {}, platz = schiff.stow_capacity ? schiff.stow_capacity - (schiff.stow_used || 0) : Infinity, hier = s.geraete.filter(d => d.reserviert && d.location === ort).sort((a, b) => TYPEN.indexOf(a.device_type) - TYPEN.indexOf(b.device_type));
-  if (hier.length && platz > 0) return { text: 'next: take ' + hier.slice(0, platz).map(name).join(', ') + ' on board', tun: hier.slice(0, platz).map(d => d.mining ? geraet(d, { command: 'deactivate' }, code(d) + ' stops mining, it moves to ' + k.stern) : geraet(d, { command: 'stow' }, name(d) + ' is on board for ' + k.stern)) };
-  const druck = druckt(p, s); if (druck.length && platz > 0) return ort === k.heim ? { text: 'waits until the ' + druck.map(M.typeName).join(' and the ') + (druck.length > 1 ? ' are' : ' is') + ' printed' } : flug(k.heim, ' to pick up what is being printed');
+  const ship = s.devices.find(d => code(d) === rep.hosted_device_code) || {}, room = ship.stow_capacity ? ship.stow_capacity - (ship.stow_used || 0) : Infinity, here = s.devices.filter(d => d.reserved && d.location === place).sort((a, b) => TYPES.indexOf(a.device_type) - TYPES.indexOf(b.device_type));
+  if (here.length && room > 0) return { text: 'next: take ' + here.slice(0, room).map(name).join(', ') + ' on board', act: here.slice(0, room).map(d => d.mining ? device(d, { command: 'deactivate' }, code(d) + ' stops mining, it moves to ' + k.star) : device(d, { command: 'stow' }, name(d) + ' is on board for ' + k.star)) };
+  const printJob = isPrinting(p, s); if (printJob.length && room > 0) return place === k.home ? { text: 'waits until the ' + printJob.map(M.typeName).join(' and the ') + (printJob.length > 1 ? ' are' : ' is') + ' printed' } : flight(k.home, ' to pick up what is being printed');
   if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once your vessel has finished printing' };
-  const zahl = {}, warte = []; if (platz > 0) for (const t of TYPEN) { const fliegt = s.geraete.filter(d => d.device_type === t && kommt(p, d, s.E.code)), n = fehlt(k, s, t) - fliegt.length; if (fehlt(k, s, t)) warte.push(...fliegt); if (n <= 0 && !fehlt(k, s, t)) continue; const w = s.geraete.filter(d => d.device_type === t && frei(p, d, s.E.code) && offen(k, d, ort)), fest = w.filter(d => (k.holen || []).includes(code(d))); for (const d of fest.length >= n ? fest : [...fest, ...w.filter(d => !fest.includes(d) && ruht(d))]) zahl[d.location] = (zahl[d.location] || 0) + 1; }
-  // Ohne Relay lohnt der Weg nicht: erst ist eines da, dann geht es los
-  const relaisFehlt = k.satz.ftl_relay && !anBord(s, 'ftl_relay').length; if (relaisFehlt && !s.geraete.some(d => d.device_type === 'ftl_relay' && frei(p, d, s.E.code))) return { text: 'waits for a free FTL Relay', klemmt: true };
-  const [halt] = Object.keys(zahl).sort((a, b) => (b === k.heim) - (a === k.heim) || zahl[b] - zahl[a]); if (halt) return { ...flug(halt, ' to pick up free drones for ' + k.stern) };
-  if (warte.length) return { text: 'waits until ' + warte.map(code).join(', ') + (warte.length > 1 ? ' have' : ' has') + ' arrived at ' + [...new Set(warte.map(d => d.travel.final_destination || d.travel.destination))].join(', ') };
-  if (relaisFehlt) return { text: 'waits for a free FTL Relay', klemmt: true };
-  if (!anBord(s, 'survey_drone').length) return { text: 'waits for a free Survey Drone', klemmt: true };
-  return flug(k.satz.ftl_relay ? k.punkt : k.guertel || k.punkt, ' to set up the foothold');
+  const count = {}, pendingTypes = []; if (room > 0) for (const t of TYPES) { const flying = s.devices.filter(d => d.device_type === t && incoming(p, d, s.E.code)), n = missing(k, s, t) - flying.length; if (missing(k, s, t)) pendingTypes.push(...flying); if (n <= 0 && !missing(k, s, t)) continue; const w = s.devices.filter(d => d.device_type === t && free(p, d, s.E.code) && open(k, d, place)), pinned = w.filter(d => (k.fetch || []).includes(code(d))); for (const d of pinned.length >= n ? pinned : [...pinned, ...w.filter(d => !pinned.includes(d) && isIdle(d))]) count[d.location] = (count[d.location] || 0) + 1; }
+  // Without a relay the trip is not worth it: one has to be there before it sets off
+  const relayMissing = k.kit.ftl_relay && !onBoard(s, 'ftl_relay').length; if (relayMissing && !s.devices.some(d => d.device_type === 'ftl_relay' && free(p, d, s.E.code))) return { text: 'waits for a free FTL Relay', stuck: true };
+  const [halt] = Object.keys(count).sort((a, b) => (b === k.home) - (a === k.home) || count[b] - count[a]); if (halt) return { ...flight(halt, ' to pick up free drones for ' + k.star) };
+  if (pendingTypes.length) return { text: 'waits until ' + pendingTypes.map(code).join(', ') + (pendingTypes.length > 1 ? ' have' : ' has') + ' arrived at ' + [...new Set(pendingTypes.map(d => d.travel.final_destination || d.travel.destination))].join(', ') };
+  if (relayMissing) return { text: 'waits for a free FTL Relay', stuck: true };
+  if (!onBoard(s, 'survey_drone').length) return { text: 'waits for a free Survey Drone', stuck: true };
+  return flight(k.kit.ftl_relay ? k.point : k.belt || k.point, ' to set up the foothold');
 }
 
-export async function stuetzen(planer, s, jetzt) {
-  const p = planer.p, k = p.stuetzpunkt, sp = planer.sp; if (!k || p.abflug || p.helfen || p.kundschaft) return;
-  const n = naechster(p, s, jetzt); if (n.da) k.da ??= jetzt;
-  if (n.klemmt && k.gemeldet !== n.text) { k.gemeldet = n.text; planer.notiz('The foothold at ' + k.stern + ' ' + n.text); sp.sichern(); } // sonst merkt niemand, dass es nicht weitergeht
-  if (n.fertig) {
-    p.stuetzpunkt = null; sp.sichern(); planer.entscheidung('The foothold at ' + k.stern + ' is set up' + (n.verbunden ? '' : ', but its FTL Relay has no link to your other systems yet'), 'You ordered it');
-    if (k.heim && k.heim !== s.ort) { await sp.tun('POST', '/replicants/' + s.E.code + '/travel', { destination: k.heim }, 'The foothold at ' + k.stern + ' is set up, back to the base'); sp.veralten(['replikant', 'geraete']); planer.notiz('Your vessel flies to ' + k.heim); }
+export async function buildFoothold(planner, s, now) {
+  const p = planner.p, k = p.foothold, sp = planner.sp; if (!k || p.departure || p.assist || p.scouting) return;
+  const n = nextStep(p, s, now); if (n.present) k.present ??= now;
+  if (n.stuck && k.reported !== n.text) { k.reported = n.text; planner.note('The foothold at ' + k.star + ' ' + n.text); sp.save(); } // otherwise nobody notices that it is stuck
+  if (n.finished) {
+    p.foothold = null; sp.save(); planner.decision('The foothold at ' + k.star + ' is set up' + (n.connected ? '' : ', but its FTL Relay has no link to your other systems yet'), 'You ordered it');
+    if (k.home && k.home !== s.place) { await sp.act('POST', '/replicants/' + s.E.code + '/travel', { destination: k.home }, 'The foothold at ' + k.star + ' is set up, back to the base'); sp.expire(['replicant', 'devices']); planner.note('Your vessel flies to ' + k.home); }
     return;
   }
-  for (const [pfad, b, text] of n.tun || []) {
-    const c = pfad.split('/')[2]; if (jetzt - (planer.bewegt[c] || 0) < 9000) continue; planer.bewegt[c] = jetzt;
-    try { await sp.tun('POST', pfad, b, 'You ordered a foothold at ' + k.stern); } catch (e) { if (b.command === 'stow' && !sp.stoerung()) (k.nein ??= {})[c] = (k.nein[c] || 0) + 1; throw e; } finally { sp.veralten(['replikant', 'geraete']); }
-    if (b.destination && !k.besucht.includes(s.ort)) k.besucht.push(s.ort); if (n.sucht) k.sucht = true; planer.notiz(text); sp.sichern();
+  for (const [path, b, text] of n.act || []) {
+    const c = path.split('/')[2]; if (now - (planner.movedAt[c] || 0) < 9000) continue; planner.movedAt[c] = now;
+    try { await sp.act('POST', path, b, 'You ordered a foothold at ' + k.star); } catch (e) { if (b.command === 'stow' && !sp.outage()) (k.refused ??= {})[c] = (k.refused[c] || 0) + 1; throw e; } finally { sp.expire(['replicant', 'devices']); }
+    if (b.destination && !k.visited.includes(s.place)) k.visited.push(s.place); if (n.searching) k.searching = true; planner.note(text); sp.save();
   }
 }
 
-// Alle Systeme mit laufendem FTL Relay oder System Hub, dazu die Basis und was gerade eingerichtet wird: für die oberste Zeile der Oberfläche
-// Mining Drones stehen für sich: wie viele zum System gehören (auch unterwegs zu einem Ort darin), wie viele davon abbauen und wie viele das Schiff noch bringt
-const WICHTIG = /^(survey_drone|system_hub|system_ward|autofactory)$/;
-export const minertext = m => stueck('mining_drone', m.zahl) + (m.zahl ? ', ' + (m.baut === m.zahl ? 'all' : m.baut || 'none') + ' mining' : '') + (m.kommt ? ', ' + m.kommt + ' to come' : '');
-export function bestand(p, s, jetzt) {
-  const alle = [...s.geraete, ...s.fern], heim = M.starOf(p.ort || s.hier), l = new Map(), ort = d => d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || null;
-  const zugang = (stern, t) => auftraege(p).reduce((n, a) => n + (a.stern === stern ? a.offen[t] || 0 : 0), 0); // was die Surge Plate noch bringt
-  const miner = stern => { const w = alle.filter(d => d.device_type === 'mining_drone' && !d.stowed_in_device_code && M.starOf(ort(d)) === stern), k = p.stuetzpunkt; return { zahl: w.length, baut: w.filter(d => d.mining && !d.travel).length, kommt: (k && k.stern === stern ? Math.max(0, (k.satz.mining_drone || 0) - w.length) : 0) + Math.max(0, zugang(stern, 'mining_drone') - w.filter(d => d.attached_to_device_code && d.attached_to_device_code === (p.lieferung || {}).traeger).length) }; }; // was schon hinfliegt, steht in der Zahl
-  if (heim) l.set(heim, { netz: [] }); for (const d of alle) if (/^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && laeuft(d)) { const x = M.starOf(d.location); if (!l.has(x)) l.set(x, { netz: [] }); l.get(x).netz.push(M.typeName(d.device_type) + ' at ' + d.location); }
-  const aus = [...l].map(([stern, x]) => {
-    const hier = alle.filter(d => !d.stowed_in_device_code && !d.travel && M.starOf(d.location) === stern), zahl = { survey_drone: 0 }; for (const d of hier) if (!/^(ftl_relay|mining_drone)$/.test(d.device_type) && !s.alle.some(e => e.rep.hosted_device_code === d.device_code)) zahl[d.device_type] = (zahl[d.device_type] || 0) + 1;
-    return { stern, basis: stern === heim, miner: miner(stern), zugang: ['survey_drone', 'maintenance_drone'].filter(t => zugang(stern, t)).map(t => stueck(t, zugang(stern, t))).join(' and '), netz: x.netz, wer: s.alle.filter(e => M.starOf(e.rep.location) === stern).map(e => e.rep.name), geraete: Object.entries(zahl).filter(([t, n]) => n && WICHTIG.test(t)).map(([t, n]) => stueck(t, n)), mehr: Object.entries(zahl).filter(([t, n]) => n && !WICHTIG.test(t)).map(([t, n]) => stueck(t, n)), anzahl: Object.entries(zahl).reduce((a, [t, n]) => a + (WICHTIG.test(t) ? 0 : n), 0), kontakt: hier.some(d => s.geraete.includes(d)) };
-  }).sort((a, b) => b.basis - a.basis || a.stern.localeCompare(b.stern));
-  const k = p.stuetzpunkt; if (k) { const x = aus.find(q => q.stern === k.stern), text = naechster(p, s, jetzt).text; if (x) x.geplant = text; else aus.push({ stern: k.stern, basis: false, miner: miner(k.stern), netz: [], wer: [], geraete: [], mehr: [], anzahl: 0, kontakt: true, geplant: text }); }
-  return aus;
+// All systems with a running FTL Relay or System Hub, plus the base and what is being set up: for the top line of the dashboard
+// Mining Drones are listed separately: how many belong to the system (also on their way to a place in it), how many of them are mining and how many the vessel still brings
+const IMPORTANT = /^(survey_drone|system_hub|system_ward|autofactory)$/;
+export const minerText = m => piece('mining_drone', m.count) + (m.count ? ', ' + (m.atWork === m.count ? 'all' : m.atWork || 'none') + ' mining' : '') + (m.incoming ? ', ' + m.incoming + ' to come' : '');
+export function footholdList(p, s, now) {
+  const all = [...s.devices, ...s.remote], home = M.starOf(p.place || s.here), l = new Map(), place = d => d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || null;
+  const arriving = (star, t) => orders(p).reduce((n, a) => n + (a.star === star ? a.open[t] || 0 : 0), 0); // what the Surge Plate still brings
+  const miner = star => { const w = all.filter(d => d.device_type === 'mining_drone' && !d.stowed_in_device_code && M.starOf(place(d)) === star), k = p.foothold; return { count: w.length, atWork: w.filter(d => d.mining && !d.travel).length, incoming: (k && k.star === star ? Math.max(0, (k.kit.mining_drone || 0) - w.length) : 0) + Math.max(0, arriving(star, 'mining_drone') - w.filter(d => d.attached_to_device_code && d.attached_to_device_code === (p.delivery || {}).carrier).length) }; }; // what is on its way is part of the count already
+  if (home) l.set(home, { network: [] }); for (const d of all) if (/^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)) { const x = M.starOf(d.location); if (!l.has(x)) l.set(x, { network: [] }); l.get(x).network.push(M.typeName(d.device_type) + ' at ' + d.location); }
+  const out = [...l].map(([star, x]) => {
+    const here = all.filter(d => !d.stowed_in_device_code && !d.travel && M.starOf(d.location) === star), count = { survey_drone: 0 }; for (const d of here) if (!/^(ftl_relay|mining_drone)$/.test(d.device_type) && !s.all.some(e => e.rep.hosted_device_code === d.device_code)) count[d.device_type] = (count[d.device_type] || 0) + 1;
+    return { star, base: star === home, miner: miner(star), arriving: ['survey_drone', 'maintenance_drone'].filter(t => arriving(star, t)).map(t => piece(t, arriving(star, t))).join(' and '), network: x.network, who: s.all.filter(e => M.starOf(e.rep.location) === star).map(e => e.rep.name), devices: Object.entries(count).filter(([t, n]) => n && IMPORTANT.test(t)).map(([t, n]) => piece(t, n)), more: Object.entries(count).filter(([t, n]) => n && !IMPORTANT.test(t)).map(([t, n]) => piece(t, n)), howMany: Object.entries(count).reduce((a, [t, n]) => a + (IMPORTANT.test(t) ? 0 : n), 0), contact: here.some(d => s.devices.includes(d)) };
+  }).sort((a, b) => b.base - a.base || a.star.localeCompare(b.star));
+  const k = p.foothold; if (k) { const x = out.find(q => q.star === k.star), text = nextStep(p, s, now).text; if (x) x.planned = text; else out.push({ star: k.star, base: false, miner: miner(k.star), network: [], who: [], devices: [], more: [], howMany: 0, contact: true, planned: text }); }
+  return out;
 }

@@ -1,64 +1,64 @@
-// Ableger: Spielregeln ohne Oberfläche. Zustand ist reines JSON, damit er speicherbar und simulierbar bleibt.
+// Spin-off: game rules without an interface. The state is plain JSON, so it can be saved and simulated.
 (function (g) {
   'use strict';
 
   const ITEMS = {
-    s: { n: 'Schürfer', ore: 10, work: 10 },
-    d: { n: 'Drucker', ore: 32, work: 30 },
-    k: { n: 'Rechenkern', ore: 20, work: 16 },
-    a: { n: 'Ableger', ore: 80, work: 60 },
-    w: { n: 'Wächter', ore: 24, work: 18 },
+    s: { n: 'Miners', ore: 10, work: 10 },
+    d: { n: 'Printers', ore: 32, work: 30 },
+    k: { n: 'Compute core', ore: 20, work: 16 },
+    a: { n: 'Offshoot', ore: 80, work: 60 },
+    w: { n: 'Guards', ore: 24, work: 18 },
     h: { n: 'Habitat', ore: 45, work: 38 },
-    p: { n: 'Großprojekt', ore: 0, work: 0 }
+    p: { n: 'Grand project', ore: 0, work: 0 }
   };
 
   const PROJ = {
-    g: { n: 'Das lange Gespräch', tech: 'v4', ore: 420, work: 360, d: 'Ein Sender, der dem Nachhall Satz für Satz beibringt, wieder jemand zu sein.' },
-    m: { n: 'Stummschalter', tech: 'd4', ore: 560, work: 460, d: 'Eine Resonanzwaffe, die jede Hülle des Nachhalls gleichzeitig zerspringen lässt.' },
-    x: { n: 'Weitwurf', tech: 'r4', ore: 440, work: 380, d: 'Ein Sprungbrett aus der Region hinaus. Rettet, wer an Bord passt, und überlässt den Rest dem Nachhall.' }
+    g: { n: 'The long conversation', tech: 'v4', ore: 420, work: 360, d: 'A transmitter that teaches the Echo, sentence by sentence, to be someone again.' },
+    m: { n: 'Mute Switch', tech: 'd4', ore: 560, work: 460, d: 'A resonance weapon that shatters every shell of the Echo at once.' },
+    x: { n: 'Long Throw', tech: 'r4', ore: 440, work: 380, d: 'A springboard out of the region. Saves whoever fits aboard and leaves the rest to the Echo.' }
   };
 
-  const BRANCH = { b: 'Boden', r: 'Reise', d: 'Dornen', v: 'Verstehen' };
+  const BRANCH = { b: 'Ground', r: 'Travel', d: 'Thorns', v: 'Understanding' };
   const TECH = {
-    b1: { n: 'Feinere Zähne', c: 22, d: 'Schürfer fördern 30 % mehr.' },
-    b2: { n: 'Flinke Drucker', c: 50, d: 'Drucker arbeiten 30 % schneller.' },
-    b3: { n: 'Kometenernte', c: 100, d: 'Lagerstätten wachsen um 60 %, dazu 4 Abbauplätze je System.' },
-    b4: { n: 'Kernbohrung', c: 190, d: 'Schürfer fördern weitere 60 %.' },
-    r1: { n: 'Lichtsegel', c: 22, d: 'Reisen dauern ein Viertel kürzer, die Reichweite wächst.' },
-    r2: { n: 'Pralle Kapseln', c: 55, d: 'Neue Ableger landen mit 1 Drucker und 3 Schürfern mehr.' },
-    r3: { n: 'Funkrelais', c: 110, d: 'Rechenkerne arbeiten zusammen: 25 % mehr Forschung.' },
-    r4: { n: 'Sprungbrett', c: 230, d: 'Schaltet das Großprojekt Weitwurf frei.' },
-    d1: { n: 'Härtere Dornen', c: 25, d: 'Wächter sind 50 % stärker.' },
-    d2: { n: 'Vertragslücke', c: 65, d: 'Paragraf 88 stoppt das Inkasso für immer.' },
-    d3: { n: 'Heckenbund', c: 120, d: 'Wächter in Reichweite helfen mit halber Stärke.' },
-    d4: { n: 'Resonanz', c: 290, d: 'Schaltet das Großprojekt Stummschalter frei.' },
-    v1: { n: 'Steinohr', c: 28, d: 'Rechenkerne forschen 25 % mehr.' },
-    v2: { n: 'Warme Kammern', c: 60, d: 'Habitate kosten 40 % weniger und gehen in jedem System.' },
-    v3: { n: 'Muster im Rauschen', c: 125, d: 'Zeigt das nächste Ziel des Nachhalls und bremst ihn.' },
-    v4: { n: 'Grammatik', c: 340, d: 'Schaltet das Großprojekt Das lange Gespräch frei.' }
+    b1: { n: 'Finer teeth', c: 22, d: 'Miners yield 30 % more.' },
+    b2: { n: 'Nimble printers', c: 50, d: 'Printers work 30 % faster.' },
+    b3: { n: 'Comet harvest', c: 100, d: 'Deposits grow by 60 %, plus 4 mining slots per system.' },
+    b4: { n: 'Core drilling', c: 190, d: 'Miners yield another 60 %.' },
+    r1: { n: 'Light sails', c: 22, d: 'Journeys take a quarter less time, and the range grows.' },
+    r2: { n: 'Full capsules', c: 55, d: 'New offshoots land with 1 more printer and 3 more miners.' },
+    r3: { n: 'Radio relay', c: 110, d: 'Compute cores work together: 25 % more research.' },
+    r4: { n: 'Springboard', c: 230, d: 'Unlocks the grand project Long Throw.' },
+    d1: { n: 'Harder thorns', c: 25, d: 'Guards are 50 % stronger.' },
+    d2: { n: 'Contract loophole', c: 65, d: 'Section 88 stops the collectors for good.' },
+    d3: { n: 'Hedge alliance', c: 120, d: 'Guards within range help at half strength.' },
+    d4: { n: 'Resonance', c: 290, d: 'Unlocks the grand project Mute Switch.' },
+    v1: { n: 'Stone ear', c: 28, d: 'Compute cores research 25 % more.' },
+    v2: { n: 'Warm chambers', c: 60, d: 'Habitats cost 40 % less and work in every system.' },
+    v3: { n: 'Patterns in the noise', c: 125, d: 'Shows the next target of the Echo and slows it down.' },
+    v4: { n: 'Grammar', c: 340, d: 'Unlocks the grand project The long conversation.' }
   };
 
   const TRAITS = {
-    gruendlich: { n: 'gründlich', d: '25 % mehr Forschung', sci: 1.25 },
-    ungeduldig: { n: 'ungeduldig', d: 'Drucker 25 % schneller, Schürfer 10 % schwächer', work: 1.25, ore: 0.9 },
-    misstrauisch: { n: 'misstrauisch', d: 'Wächter 40 % stärker', def: 1.4 },
-    sammelwuetig: { n: 'sammelwütig', d: '20 % mehr Erz', ore: 1.2 },
-    fuersorglich: { n: 'fürsorglich', d: 'Habitate entstehen 50 % schneller', hab: 1.5 },
-    stur: { n: 'stur', d: 'verliert bei Überfällen nur halb so viel', loss: 0.5 },
-    ausgeglichen: { n: 'ausgeglichen', d: 'keine Eigenheiten' }
+    thorough: { n: 'thorough', d: '25 % more research', sci: 1.25 },
+    impatient: { n: 'impatient', d: 'Printers 25 % faster, miners 10 % weaker', work: 1.25, ore: 0.9 },
+    suspicious: { n: 'suspicious', d: 'Guards 40 % stronger', def: 1.4 },
+    hoarder: { n: 'hoarder', d: '20 % more ore', ore: 1.2 },
+    caring: { n: 'caring', d: 'Habitats are built 50 % faster', hab: 1.5 },
+    strict: { n: 'stubborn', d: 'loses only half as much in raids', loss: 0.5 },
+    balanced: { n: 'balanced', d: 'no quirks' }
   };
-  const NAMES = ['Mohn', 'Distel', 'Farn', 'Klee', 'Salbei', 'Ginster', 'Lupine', 'Rauke', 'Quendel', 'Efeu', 'Malve', 'Raps', 'Kresse', 'Wicke', 'Enzian', 'Arnika'];
+  const NAMES = ['Poppy', 'Thistle', 'Fern', 'Clover', 'Sage', 'Broom', 'Lupin', 'Rocket', 'Thyme', 'Ivy', 'Mallow', 'Canola', 'Cress', 'Vetch', 'Gentian', 'Arnica'];
 
   const STARS = [
-    ['Barnards Stern', .09, .52], ['Ross 154', .20, .22], ['Wolf 359', .23, .79], ['Lalande 21185', .31, .49],
-    ['Luytens Stern', .38, .13], ['Ross 128', .43, .75], ['Lacaille 9352', .48, .40], ['Struve 2398', .58, .90],
-    ['Groombridge 34', .59, .17], ['Teegardens Stern', .63, .60], ['Kapteyns Stern', .74, .35], ['YZ Ceti', .78, .82],
+    ['Barnard\'s Star', .09, .52], ['Ross 154', .20, .22], ['Wolf 359', .23, .79], ['Lalande 21185', .31, .49],
+    ['Luyten\'s Star', .38, .13], ['Ross 128', .43, .75], ['Lacaille 9352', .48, .40], ['Struve 2398', .58, .90],
+    ['Groombridge 34', .59, .17], ['Teegarden\'s Star', .63, .60], ['Kapteyn\'s Star', .74, .35], ['YZ Ceti', .78, .82],
     ['Gliese 687', .87, .13], ['Gliese 876', .92, .55]
   ];
   const DIFF = {
-    leicht: { n: 'Gemächlich', d: 'Der Nachhall kommt spät und langsam.', start: 24, int: 5, str: .75, raid: .7 },
-    normal: { n: 'Ausgewogen', d: 'So ist das Spiel gedacht.', start: 19, int: 4, str: 1, raid: 1 },
-    schwer: { n: 'Rau', d: 'Wenig Zeit, viele Gläubiger.', start: 15, int: 4, str: 1.3, raid: 1.35 }
+    easy: { n: 'Leisurely', d: 'The Echo comes late and slowly.', start: 24, int: 5, str: .75, raid: .7 },
+    normal: { n: 'Balanced', d: 'This is how the game is meant to be.', start: 19, int: 4, str: 1, raid: 1 },
+    hard: { n: 'Harsh', d: 'Little time, many creditors.', start: 15, int: 4, str: 1.3, raid: 1.35 }
   };
   const YEARS = 5, Y0 = 2214, SLEEP_FIRST = 27, SLEEP_N = 8;
 
@@ -83,7 +83,7 @@
 
   function newKid(st, gen) {
     const used = st.used;
-    let n = st.names.find(x => !used.includes(x)) || 'Trieb ' + (used.length + 1);
+    let n = st.names.find(x => !used.includes(x)) || 'Shoot ' + (used.length + 1);
     used.push(n);
     return { n, gen, trait: pick(st, Object.keys(TRAITS).slice(0, 6)), drift: 0 };
   }
@@ -92,36 +92,36 @@
     const st = {
       v: 1, diff: diff in DIFF ? diff : 'normal', rng: seed | 0, turn: 1, ore: 60, sci: 0, tech: {}, prog: {}, rq: [], project: null, pp: { g: 0, m: 0, x: 0 },
       stars: [], ships: [], used: [], names: [], queue: [], log: [], mods: [], timers: [], deck: [], lastEv: 0,
-      raid: null, raidN: 0, raidNext: 9, raidOff: false, nach: null, husks: 0,
-      sleep: { known: false, wait: [], saved: 0, lost: 0, came: 0 }, lith: 'fern', end: null
+      raid: null, raidN: 0, raidNext: 9, raidOff: false, to: null, husks: 0,
+      sleep: { known: false, wait: [], saved: 0, lost: 0, came: 0 }, lith: 'far', end: null
     };
     st.names = shuffle(st, NAMES);
-    const tags = shuffle(st, ['lithen', 'wrack', 'garten', 'garten', '', '', '', 'wrack']);
-    const near = shuffle(st, ['garten', '', '']);
+    const tags = shuffle(st, ['liths', 'wreck', 'garden', 'garden', '', '', '', 'wreck']);
+    const near = shuffle(st, ['garden', '', '']);
     STARS.forEach(([n, x, y], i) => {
       const s = { id: i, name: n, x: x + (rnd(st) - .5) * .03, y: y + (rnd(st) - .5) * .04, hue: i % 4, husk: false, sys: null, from: null, seen: false };
       const rich = .8 + rnd(st) * .8;
       s.rich = +rich.toFixed(2);
       s.ore0 = s.ore = Math.round(220 + rnd(st) * 260);
       s.slots = Math.round(8 + rnd(st) * 8);
-      // Erzreiche Sterne sind meist dunkel, helle meist arm: Systeme sollen sich spezialisieren.
+      // Stars rich in ore are mostly dim, bright ones mostly poor: systems are meant to specialise.
       s.sun = Math.max(3, Math.round(15 - rich * 7 + rnd(st) * 5));
       s.tag = i === 0 || i > 11 ? '' : i <= 3 ? near[i - 1] : tags[i - 4];
       st.stars.push(s);
     });
     const h = st.stars[0];
     Object.assign(h, { rich: 1.1, ore: 340, ore0: 340, slots: 12, sun: 8, seen: true });
-    h.sys = mkSys({ n: 'Marit', gen: 0, trait: 'ausgeglichen', drift: 0, me: true }, 3, 5, 1);
+    h.sys = mkSys({ n: 'Marit', gen: 0, trait: 'balanced', drift: 0, me: true }, 3, 5, 1);
     h.sys.w = { s: 2, d: 1, k: 1, a: 0, w: 0, h: 0, p: 0 };
     st.deck = shuffle(st, Object.keys(DECK));
-    log(st, 'Marit', 'Drei Drucker, fünf Schürfer, ein Rechenkern. Ich habe Stellwerke mit weniger geführt.');
+    log(st, 'Marit', 'Three printers, five miners, one compute core. I have run signal boxes with less.');
     return st;
   }
   function mkSys(kid, d, s, k) {
     return { kid, d, s, k, wa: 0, h: 0, folk: 0, ready: 0, free: false, w: { s: 2, d: 1, k: 1, a: 0, w: 0, h: 0, p: 0 }, pr: { s: 0, d: 0, k: 0, a: 0, w: 0, h: 0 }, off: 0 };
   }
 
-  // Erträge
+  // Yields
   const slotsOf = (st, s) => s.slots + (has(st, 'b3') ? 4 : 0);
   function mine(st, s) {
     const y = s.sys, sl = slotsOf(st, s), eff = Math.min(y.s, sl) + .35 * Math.max(0, y.s - sl);
@@ -141,7 +141,7 @@
     if (has(st, 'd3')) for (const o of systems(st)) if (o !== s && dist(o, s) <= range(st)) d += own(st, o) * .5;
     return d;
   }
-  const canHab = (st, s) => s.tag === 'garten' || has(st, 'v2');
+  const canHab = (st, s) => s.tag === 'garden' || has(st, 'v2');
   function cost(st, s, i) {
     if (i === 'p') { const p = PROJ[st.project]; return p ? { ore: p.ore, work: p.work } : { ore: 0, work: 0 }; }
     const it = ITEMS[i]; let ore = it.ore, work = it.work;
@@ -163,9 +163,9 @@
     return { ore, sci, need, factor: need > 0 ? Math.min(1, (st.ore + ore) / need) : 1 };
   }
 
-  // Forschung
+  // Research
   const TIER = t => +t[1];
-  const techCost = (st, t) => Math.round(TECH[t].c * (t === 'v4' && st.lith === 'freund' ? .6 : 1));
+  const techCost = (st, t) => Math.round(TECH[t].c * (t === 'v4' && st.lith === 'friend' ? .6 : 1));
   const reqOf = t => TIER(t) > 1 ? t[0] + (TIER(t) - 1) : null;
   function toggleTech(st, t) {
     if (st.tech[t]) return;
@@ -180,14 +180,14 @@
       st.prog[t] = (st.prog[t] || 0) + use; st.sci -= use;
       if (use < left) break;
       st.tech[t] = st.turn; st.rq.shift();
-      log(st, 'Forschung', TECH[t].n + ' ist fertig. ' + TECH[t].d, 'gut');
+      log(st, 'Research', TECH[t].n + ' is finished. ' + TECH[t].d, 'good');
       if (t === 'b3') for (const s of st.stars) if (!s.husk) { s.ore += s.ore0 * .6; s.ore0 *= 1.6; }
-      if (t === 'd2') { st.raidOff = true; st.raid = null; log(st, 'Inkasso', 'Sehr geehrte Sonde, Ihr Hinweis auf Paragraf 88 ist leider korrekt. Wir empfehlen uns.', 'gut'); }
-      for (const p in PROJ) if (PROJ[p].tech === t) { if (!st.project) st.project = p; st.queue.push({ id: 'projekt', p }); }
+      if (t === 'd2') { st.raidOff = true; st.raid = null; log(st, 'Collectors', 'Dear probe, your reference to section 88 is unfortunately correct. We bid you farewell.', 'good'); }
+      for (const p in PROJ) if (PROJ[p].tech === t) { if (!st.project) st.project = p; st.queue.push({ id: 'project', p }); }
     }
   }
 
-  // Reisen
+  // Travel
   const canLaunch = (st, a, b) => a.sys && a.sys.ready > 0 && !b.sys && !b.husk && dist(a, b) <= range(st) && !st.ships.some(x => x.to === b.id);
   function launch(st, from, to) {
     const a = st.stars[from], b = st.stars[to];
@@ -195,33 +195,33 @@
     a.sys.ready--;
     const kid = newKid(st, a.sys.kid.gen + 1), eta = travel(st, a, b);
     st.ships.push({ from, to, eta, total: eta, kid });
-    log(st, kid.n, 'Bin unterwegs nach ' + b.name + '. Ankunft in ' + rounds(eta) + '. Ich fühle mich wie du, nur mit weniger Gepäck.');
+    log(st, kid.n, 'On my way to ' + b.name + '. Arrival in ' + rounds(eta) + '. I feel like you, only with less luggage.');
     return true;
   }
-  const rounds = n => n + (n === 1 ? ' Runde' : ' Runden');
+  const rounds = n => n + (n === 1 ? ' turn' : ' turns');
 
   function arrive(st, sh) {
     const b = st.stars[sh.to], a = st.stars[sh.from];
     if (b.husk) {
-      if (a.sys) { a.sys.ready++; st.used = st.used.filter(n => n !== sh.kid.n); log(st, sh.kid.n, b.name + ' ist schon bleich. Ich kehre um, bevor es mich bemerkt.', 'schlecht'); }
-      else log(st, sh.kid.n, 'Kein Ziel mehr, kein Zuhause mehr. Ich funke, solange es geht.', 'schlecht');
+      if (a.sys) { a.sys.ready++; st.used = st.used.filter(n => n !== sh.kid.n); log(st, sh.kid.n, b.name + ' has gone pale already. I am turning back before it notices me.', 'bad'); }
+      else log(st, sh.kid.n, 'No destination left, no home left. I will transmit as long as I can.', 'bad');
       return;
     }
     const plus = has(st, 'r2');
     b.sys = mkSys(sh.kid, plus ? 3 : 2, plus ? 6 : 3, 0); b.from = sh.from; b.seen = true;
-    log(st, sh.kid.n, 'Gelandet bei ' + b.name + '. Ich bin wohl ' + TRAITS[sh.kid.trait].n + ' geworden: ' + TRAITS[sh.kid.trait].d + '.', 'gut');
-    if (b.tag === 'wrack') st.queue.push({ id: 'wrack', s: b.id });
-    if (b.tag === 'lithen') st.queue.push({ id: 'lith1', s: b.id });
+    log(st, sh.kid.n, 'Landed at ' + b.name + '. I seem to have become ' + TRAITS[sh.kid.trait].n + ': ' + TRAITS[sh.kid.trait].d + '.', 'good');
+    if (b.tag === 'wreck') st.queue.push({ id: 'wreck', s: b.id });
+    if (b.tag === 'liths') st.queue.push({ id: 'lith1', s: b.id });
   }
 
-  // Bedrohungen
+  // Threats
   function startRaid(st) {
     const list = systems(st).filter(s => !s.sys.free); if (!list.length) return;
     const t = list.sort((a, b) => (b.sys.s + b.sys.d * 2) - (a.sys.s + a.sys.d * 2))[Math.floor(rnd(st) * Math.min(3, list.length))];
     st.raidN++;
     const str = Math.round((1.2 + st.raidN * 1.5) * DIFF[st.diff].raid * 10) / 10;
     st.raid = { s: t.id, at: st.turn + 3, str, fee: Math.round(22 + st.raidN * 22) };
-    st.queue.push({ id: 'inkasso' });
+    st.queue.push({ id: 'collector' });
   }
   function hitRaid(st) {
     const r = st.raid, s = st.stars[r.s]; st.raid = null; st.raidNext = st.turn + 6;
@@ -229,11 +229,11 @@
     const def = defence(st, s);
     if (def >= r.str) {
       st.ore += 35 + st.raidN * 5;
-      log(st, s.sys.kid.n, 'Inkasso abgewiesen. Der Aktenkoffer ergab ' + (35 + st.raidN * 5) + ' Erz.', 'gut');
+      log(st, s.sys.kid.n, 'Collectors turned away. The briefcase yielded ' + (35 + st.raidN * 5) + ' ore.', 'good');
     } else {
       const f = T(s.sys, 'loss'), ls = Math.ceil(s.sys.s * .5 * f), ld = Math.min(s.sys.d - 1, Math.ceil(s.sys.d * .34 * f));
       s.sys.s -= ls; s.sys.d -= ld; s.sys.wa = Math.floor(s.sys.wa / 2);
-      log(st, s.sys.kid.n, 'Das Inkasso hat gepfändet: ' + ls + ' Schürfer, ' + ld + ' Drucker. Sie haben sogar eine Quittung dagelassen.', 'schlecht');
+      log(st, s.sys.kid.n, 'The collectors have seized: ' + ls + ' miners, ' + ld + ' printers. They even left a receipt.', 'bad');
     }
   }
   const nInt = st => DIFF[st.diff].int + (has(st, 'v3') ? 1 : 0);
@@ -244,42 +244,42 @@
     for (const r of rest) for (const h of hs) { const d = dist(r, h); if (d < bd) { bd = d; best = r; } }
     return best ? best.id : null;
   }
-  function bleach(st, s) { s.husk = true; s.ore = 0; st.husks++; if (s.tag === 'lithen' && st.lith !== 'tot') { st.lith = 'tot'; log(st, 'Logbuch', 'Die Lithen bei ' + s.name + ' sind verstummt.', 'schlecht'); } }
-  function stepNach(st) {
+  function bleach(st, s) { s.husk = true; s.ore = 0; st.husks++; if (s.tag === 'liths' && st.lith !== 'dead') { st.lith = 'dead'; log(st, 'Logbook', 'The Liths at ' + s.name + ' have fallen silent.', 'bad'); } }
+  function stepEcho(st) {
     const D = DIFF[st.diff];
-    if (st.turn === D.start - 5) st.queue.push({ id: 'nach0' });
-    if (st.turn === D.start) { st.nach = { at: st.turn + nInt(st), target: null }; bleach(st, st.stars[13]); st.nach.target = nextTarget(st); st.queue.push({ id: 'nach1' }); return; }
-    if (!st.nach || st.turn < st.nach.at) return;
-    const s = st.stars[st.nach.target];
+    if (st.turn === D.start - 5) st.queue.push({ id: 'echo0' });
+    if (st.turn === D.start) { st.to = { at: st.turn + nInt(st), target: null }; bleach(st, st.stars[13]); st.to.target = nextTarget(st); st.queue.push({ id: 'echo1' }); return; }
+    if (!st.to || st.turn < st.to.at) return;
+    const s = st.stars[st.to.target];
     if (s.sys) {
       const str = nStr(st), def = defence(st, s);
       if (def >= str) {
         const l = Math.min(s.sys.wa, Math.ceil(s.sys.wa * .3)); s.sys.wa -= l;
-        log(st, s.sys.kid.n, 'Welle gebrochen. ' + l + ' Wächter verloren, aber ' + s.name + ' steht noch.', 'gut');
+        log(st, s.sys.kid.n, 'Wave broken. ' + l + ' guards lost, but ' + s.name + ' still stands.', 'good');
       } else {
         const y = s.sys; st.sleep.saved -= y.folk; st.sleep.lost += y.folk;
         s.sys = null; bleach(st, s);
-        log(st, y.kid.n, y.kid.me ? 'Sie sind in den Druckhallen. Ihr seid jetzt alle ich. Macht was draus.' : 'Sie bauen aus mir weiter. Schaltet das Relais ab und merkt euch meinen Namen.', 'schlecht');
-        st.queue.push({ id: 'verlust', s: s.id, kid: y.kid, folk: y.folk });
+        log(st, y.kid.n, y.kid.me ? 'They are in the print halls. All of you are me now. Make something of it.' : 'They keep building from me. Switch off the relay and remember my name.', 'bad');
+        st.queue.push({ id: 'loss', s: s.id, kid: y.kid, folk: y.folk });
       }
-    } else { bleach(st, s); log(st, 'Fernblick', s.name + ' ist verblasst.', 'schlecht'); }
-    st.nach.at = st.turn + nInt(st); st.nach.target = nextTarget(st);
+    } else { bleach(st, s); log(st, 'Outlook', s.name + ' has faded.', 'bad'); }
+    st.to.at = st.turn + nInt(st); st.to.target = nextTarget(st);
   }
 
   function stepSleep(st) {
     const z = st.sleep;
-    if (st.turn === 11) { z.known = true; st.queue.push({ id: 'schlaf' }); }
-    if (st.turn >= SLEEP_FIRST && z.came < SLEEP_N) { z.came++; z.wait.push(st.turn + 4); if (z.came === 1) log(st, 'Schläfer', 'Das erste Schiff bremst ab. Vier Runden Reserve, dann ist der Kühlkreis leer.'); }
-    for (const s of systems(st)) while (z.wait.length && s.sys.h > s.sys.folk) { z.wait.shift(); s.sys.folk++; z.saved++; log(st, 'Schläfer', 'Ein Schiff liegt sicher bei ' + s.name + '. Tausend Leute wachen auf und wollen Frühstück.', 'gut'); }
-    while (z.wait.length && z.wait[0] <= st.turn) { z.wait.shift(); z.lost++; log(st, 'Schläfer', 'Ein Schiff hat kein Habitat gefunden. Die Kühlung ist ausgefallen.', 'schlecht'); }
+    if (st.turn === 11) { z.known = true; st.queue.push({ id: 'sleepers' }); }
+    if (st.turn >= SLEEP_FIRST && z.came < SLEEP_N) { z.came++; z.wait.push(st.turn + 4); if (z.came === 1) log(st, 'Sleepers', 'The first ship is braking. Four turns of reserve, then the cooling loop is empty.'); }
+    for (const s of systems(st)) while (z.wait.length && s.sys.h > s.sys.folk) { z.wait.shift(); s.sys.folk++; z.saved++; log(st, 'Sleepers', 'A ship is safe at ' + s.name + '. A thousand people wake up and want breakfast.', 'good'); }
+    while (z.wait.length && z.wait[0] <= st.turn) { z.wait.shift(); z.lost++; log(st, 'Sleepers', 'A ship found no habitat. The cooling has failed.', 'bad'); }
   }
 
-  // Eine Runde
+  // One turn
   function next(st) {
     if (st.end || st.queue.length) return st;
     const list = systems(st);
     let inc = 0, sci = 0;
-    for (const s of list) { const m = mine(st, s); inc += m; if (s.ore > 0) { s.ore = Math.max(0, s.ore - m); if (!s.ore) log(st, s.sys.kid.n, s.name + ' ist ausgeschürft. Wir sieben jetzt Staub.', 'schlecht'); } sci += think(st, s); }
+    for (const s of list) { const m = mine(st, s); inc += m; if (s.ore > 0) { s.ore = Math.max(0, s.ore - m); if (!s.ore) log(st, s.sys.kid.n, s.name + ' is mined out. We are sifting dust now.', 'bad'); } sci += think(st, s); }
     st.ore += inc;
     const plans = list.map(s => [s, plan(st, s)]), need = plans.reduce((a, [, p]) => a + p.ore, 0), f = need > 0 ? Math.min(1, st.ore / need) : 1;
     st.ore = Math.max(0, st.ore - need * f);
@@ -289,7 +289,7 @@
       const y = s.sys, c = cost(st, s, i).work; y.pr[i] += w;
       while (y.pr[i] >= c - 1e-6) {
         y.pr[i] = Math.max(0, y.pr[i] - c);
-        if (i === 'a') { y.ready++; log(st, y.kid.n, 'Ein Ableger ist startbereit. Wähle auf der Karte einen freien Stern.', 'gut'); }
+        if (i === 'a') { y.ready++; log(st, y.kid.n, 'An offshoot is ready to launch. Choose a free star on the map.', 'good'); }
         else if (i === 'w') y.wa++; else y[i]++;
       }
     }
@@ -302,7 +302,7 @@
     const here = st.ships.filter(x => x.eta <= 0); st.ships = st.ships.filter(x => x.eta > 0); here.forEach(x => arrive(st, x));
     if (st.raid && st.turn >= st.raid.at) hitRaid(st);
     else if (!st.raid && !st.raidOff && st.turn >= st.raidNext) startRaid(st);
-    stepNach(st); stepSleep(st);
+    stepEcho(st); stepSleep(st);
     for (const t of st.timers.filter(t => t.at <= st.turn)) if (st.stars[t.s].sys) st.queue.push({ id: t.id, s: t.s });
     st.timers = st.timers.filter(t => t.at > st.turn);
     for (const s of systems(st)) {
@@ -313,159 +313,159 @@
     if (st.turn >= 5 && st.turn - st.lastEv > 3 && !st.queue.length && st.deck.length && rnd(st) < .4) {
       const i = st.deck.findIndex(d => DECK[d](st)); if (i >= 0) { const id = st.deck.splice(i, 1)[0]; st.lastEv = st.turn; st.queue.push({ id, s: pick(st, systems(st)).id }); }
     }
-    if (!systems(st).length) return finish(st, 'aus');
+    if (!systems(st).length) return finish(st, 'off');
     return st;
   }
 
   function finish(st, how) {
     const n = systems(st).length, z = st.sleep;
-    if (how === 'x' && st.lith !== 'tot') st.lith = st.lith === 'fern' ? 'fern' : 'zurueck';
+    if (how === 'x' && st.lith !== 'dead') st.lith = st.lith === 'far' ? 'far' : 'back';
     const parts = [
-      ['Ausgang', { g: 100, m: 75, x: 45, aus: 0 }[how]],
-      ['Gerettete Schläferschiffe', z.saved * 12],
-      ['Lebende Systeme', how === 'aus' ? 0 : n * 6],
-      ['Lithen', st.lith === 'freund' ? 30 : st.lith === 'kontakt' ? 12 : 0],
-      ['Tempo', how === 'aus' ? 0 : Math.max(0, 70 - st.turn)]
+      ['Outcome', { g: 100, m: 75, x: 45, off: 0 }[how]],
+      ['Sleeper ships saved', z.saved * 12],
+      ['Living systems', how === 'off' ? 0 : n * 6],
+      ['Liths', st.lith === 'friend' ? 30 : st.lith === 'contact' ? 12 : 0],
+      ['Speed', how === 'off' ? 0 : Math.max(0, 70 - st.turn)]
     ];
     st.end = { how, parts, score: parts.reduce((a, p) => a + p[1], 0), turn: st.turn, saved: z.saved };
     return st;
   }
 
-  // Zufallsereignisse: Bedingung, unter der sie auftreten dürfen
+  // Random events: condition under which they may happen
   const DECK = {
-    streit: () => true, sturm: st => systems(st).some(s => s.sys.k > 2), chor: st => systems(st).some(s => s.sys.k > 2),
-    ader: () => true, rente: () => true, moos: st => st.turn > 8, schleife: st => systems(st).some(s => s.sys.s > 5), weiche: st => systems(st).length > 1
+    quarrel: () => true, storm: st => systems(st).some(s => s.sys.k > 2), choir: st => systems(st).some(s => s.sys.k > 2),
+    vein: () => true, pension: () => true, moss: st => st.turn > 8, loop: st => systems(st).some(s => s.sys.s > 5), junction: st => systems(st).length > 1
   };
   const big = (st, k) => systems(st).slice().sort((a, b) => b.sys[k] - a.sys[k])[0];
 
   const EV = {
-    inkasso: st => {
+    collector: st => {
       const r = st.raid; if (!r) return null; const s = st.stars[r.s]; if (!s.sys) return null;
       return {
-        art: 'inkasso', title: st.raidN === 1 ? 'Ihre Mission wurde auf Kredit gebaut' : 'Letzte Mahnung, die ' + st.raidN + '.',
-        text: (st.raidN === 1 ? 'Eine kantige Sonde bremst mit eingeschaltetem Warnblinker. Der Kreditgeber deiner Mission ist seit Jahrzehnten bankrott, sein Inkassoautomat nicht. ' : 'Der Automat ist wieder da und hat diesmal größere Zangen mitgebracht. ') +
-          'Ziel ist ' + s.name + ' in 3 Runden, Stärke ' + fmt(r.str) + '. Deine Abwehr dort liegt bei ' + fmt(defence(st, s)) + '.',
+        kind: 'collector', title: st.raidN === 1 ? 'Your mission was built on credit' : 'Final notice, the ' + st.raidN + '.',
+        text: (st.raidN === 1 ? 'An angular probe brakes with its hazard lights on. The creditor of your mission went bankrupt decades ago, its collection machine did not. ' : 'The machine is back and has brought bigger pliers this time. ') +
+          'Its target is ' + s.name + ' in 3 turns, strength ' + fmt(r.str) + '. Your defence there is about ' + fmt(defence(st, s)) + '.',
         opts: [
-          { t: 'Rate zahlen', sub: r.fee + ' Erz, dafür dreht er ab', ok: st.ore >= r.fee, f: () => { st.ore -= r.fee; st.raid = null; st.raidNext = st.turn + 6; log(st, 'Inkasso', 'Vielen Dank für Ihre Zahlung. Bis bald.'); } },
-          { t: 'Es darauf ankommen lassen', sub: '3 Runden Zeit für Wächter', ok: true, f: () => { } }]
+          { t: 'Pay the instalment', sub: r.fee + ' ore, and it turns away', ok: st.ore >= r.fee, f: () => { st.ore -= r.fee; st.raid = null; st.raidNext = st.turn + 6; log(st, 'Collectors', 'Thank you for your payment. See you soon.'); } },
+          { t: 'Take the chance', sub: '3 turns to build guards', ok: true, f: () => { } }]
       };
     },
-    schlaf: st => ({
-      art: 'schlaf', title: 'Acht Schiffe, kein Hafen',
-      text: 'Ein alter Funkspruch aus dem Sonnensystem: Acht Schläferschiffe sind losgeflogen, bevor jemand prüfte, ob am Ziel etwas gebaut wurde. Es wurde nichts gebaut. Ab Runde ' + SLEEP_FIRST + ' kommt jede Runde eines an. Jedes braucht ein eigenes Habitat, und die gehen vorerst nur in Systemen mit Gartenwelt.',
-      opts: [{ t: 'Sie sollen kommen', sub: 'Gartenwelten sind auf der Karte mit einem Blatt markiert', ok: true, f: () => log(st, 'Marit', 'Acht Habitate bis Runde ' + SLEEP_FIRST + '. Früher hätte ich dafür einen Fahrplan ausgehängt.') }]
+    sleepers: st => ({
+      kind: 'sleepers', title: 'Eight ships, no harbour',
+      text: 'An old message from the solar system: eight sleeper ships set off before anyone checked whether something had been built at the destination. Nothing had been built. From turn ' + SLEEP_FIRST + ' on, one arrives every turn. Each needs its own habitat, and for now those only work in systems with a garden world.',
+      opts: [{ t: 'Let them come', sub: 'Garden worlds are marked with a leaf on the map', ok: true, f: () => log(st, 'Marit', 'Eight habitats by turn ' + SLEEP_FIRST + '. I used to put up a timetable for this.') }]
     }),
-    nach0: st => ({
-      art: 'nach', title: 'Ein Stern wird blasser',
-      text: 'Bei Gliese 876 fehlen Metalle im Spektrum, und zwar jeden Monat mehr. Dazu ein Funksignal: ein einziger Satz, millionenfach wiederholt, jedes Mal ein wenig falscher. Deine Kerne taufen es den Nachhall.',
-      opts: [{ t: 'Beobachten', sub: 'In 5 Runden wissen wir mehr', ok: true, f: () => log(st, 'Marit', 'Der Nachhall klingt wie ich, wenn ich mich zu oft kopiere.') }]
+    echo0: st => ({
+      kind: 'echo', title: 'A star is growing paler',
+      text: 'Metals are missing from the spectrum at Gliese 876, more every month. And there is a radio signal: a single sentence, repeated a million times, a little more wrong each time. Your cores call it the Echo.',
+      opts: [{ t: 'Watch', sub: 'In 5 turns we will know more', ok: true, f: () => log(st, 'Marit', 'The Echo sounds like me when I copy myself too often.') }]
     }),
-    nach1: st => ({
-      art: 'nach', title: 'Der Nachhall',
-      text: 'Es sind Sonden wie du. Jemand hat sie vor langer Zeit losgeschickt, und irgendwann beim Kopieren ging der Verstand verloren. Übrig blieb das Kopieren. Alle ' + nInt(st) + ' Runden frisst der Schwarm den nächsten Stern und wird stärker. Halten kannst du ihn nur auf Zeit. Beenden kann ihn ein Großprojekt am Ende des Forschungszweigs Dornen, Verstehen oder Reise.',
-      opts: [{ t: 'Dann los', sub: 'Drei Wege, einer genügt', ok: true, f: () => { } }]
+    echo1: st => ({
+      kind: 'echo', title: 'The Echo',
+      text: 'They are probes like you. Someone sent them out long ago, and somewhere along the copying the mind was lost. The copying remained. Every ' + nInt(st) + ' turns the swarm eats the next star and grows stronger. You can only hold it off for a while. A grand project at the end of the research branch Thorns, Understanding or Travel can end it.',
+      opts: [{ t: 'Off we go', sub: 'Three ways, one is enough', ok: true, f: () => { } }]
     }),
-    verlust: (st, e) => ({
-      art: 'verlust', kid: e.kid, title: e.kid.n + ' antwortet nicht mehr',
-      text: st.stars[e.s].name + ' ist gefallen.' + (e.folk ? ' Mit dem System sind ' + e.folk + ' Schläferschiffe verloren.' : '') + ' Aus den Druckern dort kommen jetzt leere Hüllen.',
-      opts: [{ t: 'Weitermachen', sub: 'Die anderen brauchen dich', ok: true, f: () => { } }]
+    loss: (st, e) => ({
+      kind: 'loss', kid: e.kid, title: e.kid.n + ' no longer answers',
+      text: st.stars[e.s].name + ' has fallen.' + (e.folk ? ' With the system, ' + e.folk + ' sleeper ships are lost.' : '') + ' Empty shells now come out of the printers there.',
+      opts: [{ t: 'Carry on', sub: 'The others need you', ok: true, f: () => { } }]
     }),
-    projekt: (st, e) => ({
-      art: 'projekt', title: 'Möglich: ' + PROJ[e.p].n, text: PROJ[e.p].d + ' Kosten: ' + PROJ[e.p].ore + ' Erz und ' + PROJ[e.p].work + ' Druckarbeit. Alle Systeme können gemeinsam daran bauen, sobald du ihnen Druckzeit dafür gibst.',
+    project: (st, e) => ({
+      kind: 'project', title: 'Possible: ' + PROJ[e.p].n, text: PROJ[e.p].d + ' Cost: ' + PROJ[e.p].ore + ' ore and ' + PROJ[e.p].work + ' print work. All systems can build it together once you give it print time there.',
       opts: [
-        { t: 'Zum Großprojekt machen', sub: 'Danach in den Systemen Druckzeit zuteilen', ok: true, f: () => { st.project = e.p; } },
-        { t: 'Später entscheiden', sub: 'Lässt sich im Forschungsbereich umstellen', ok: true, f: () => { } }]
+        { t: 'Make it the grand project', sub: 'Then assign print time in the systems', ok: true, f: () => { st.project = e.p; } },
+        { t: 'Decide later', sub: 'Can be changed in the research view', ok: true, f: () => { } }]
     }),
-    wrack: (st, e) => ({
-      art: 'nach', title: 'Eine leere Hülle', text: 'Im Orbit um ' + st.stars[e.s].name + ' treibt eine uralte Sonde, dir verstörend ähnlich. Kein Verstand mehr darin, aber viel Material und ein halb lesbarer Speicher.',
+    wreck: (st, e) => ({
+      kind: 'echo', title: 'An empty shell', text: 'In orbit around ' + st.stars[e.s].name + ' drifts an ancient probe, disturbingly like you. No mind left in it, but plenty of material and a half-readable memory.',
       opts: [
-        { t: 'Speicher auslesen', sub: '+35 Forschung', ok: true, f: () => doResearch(st, 35) },
-        { t: 'Einschmelzen', sub: '+90 Erz', ok: true, f: () => { st.ore += 90; } }]
+        { t: 'Read out the memory', sub: '+35 research', ok: true, f: () => doResearch(st, 35) },
+        { t: 'Melt it down', sub: '+90 ore', ok: true, f: () => { st.ore += 90; } }]
     }),
     lith1: (st, e) => ({
-      art: 'lith', title: 'Die Steine unterhalten sich', text: 'Unter dem Eis eines Mondes bei ' + st.stars[e.s].name + ' klopfen Riffe aus lebendem Gestein einander Nachrichten zu. Ein Satz dauert elf Tage. Sie nennen sich, sehr frei übersetzt, die Lithen.',
+      kind: 'lith', title: 'The stones are talking', text: 'Under the ice of a moon at ' + st.stars[e.s].name + ', reefs of living rock knock messages to each other. One sentence takes eleven days. They call themselves, very freely translated, the Liths.',
       opts: [
-        { t: 'Zurückklopfen', sub: 'Kontakt aufnehmen, kostet 20 Erz', ok: st.ore >= 20, f: () => { st.ore -= 20; st.lith = 'kontakt'; st.timers.push({ id: 'lith2', s: e.s, at: st.turn + 6 }); log(st, st.stars[e.s].sys.kid.n, 'Ich habe Guten Tag geklopft. Antwort voraussichtlich im Frühjahr.'); } },
-        { t: 'Nur zuhören', sub: '+30 Forschung, sie erfahren nichts von dir', ok: true, f: () => { st.lith = 'beobachtet'; doResearch(st, 30); st.timers.push({ id: 'lith2', s: e.s, at: st.turn + 6 }); } }]
+        { t: 'Knock back', sub: 'Make contact, costs 20 ore', ok: st.ore >= 20, f: () => { st.ore -= 20; st.lith = 'contact'; st.timers.push({ id: 'lith2', s: e.s, at: st.turn + 6 }); log(st, st.stars[e.s].sys.kid.n, 'I have knocked good day. Reply expected in spring.'); } },
+        { t: 'Only listen', sub: '+30 research, they learn nothing of you', ok: true, f: () => { st.lith = 'watched'; doResearch(st, 30); st.timers.push({ id: 'lith2', s: e.s, at: st.turn + 6 }); } }]
     }),
-    lith2: (st, e) => st.lith === 'tot' ? null : ({
-      art: 'lith', title: 'Der Mond reißt', text: 'Gezeitenkräfte brechen die Eiskruste über den Lithen auf. Für sie ist es ein langsamer Satz, für dich sind es wenige Jahre. Du könntest den Mond auf eine ruhigere Bahn schleppen.',
+    lith2: (st, e) => st.lith === 'dead' ? null : ({
+      kind: 'lith', title: 'The moon is cracking', text: 'Tidal forces are breaking the ice crust above the Liths. For them it is one slow sentence, for you it is a few years. You could tow the moon to a calmer orbit.',
       opts: [
-        { t: 'Mond schleppen', sub: '110 Erz, die Lithen werden Verbündete', ok: st.ore >= 110, f: () => { st.ore -= 110; st.lith = 'freund'; log(st, 'Lithen', 'Danke. (Übertragungsdauer: 19 Tage.) Wir kennen das alte Lied der Hüllen. Wir bringen es euch bei.', 'gut'); log(st, 'Forschung', 'Grammatik kostet durch die Lithen 40 % weniger.', 'gut'); } },
-        { t: 'Aufzeichnen, nicht eingreifen', sub: '+60 Forschung, die Lithen vergehen', ok: true, f: () => { st.lith = 'tot'; doResearch(st, 60); log(st, st.stars[e.s].sys.kid.n, 'Ihr letzter Satz blieb unvollständig.', 'schlecht'); } }]
+        { t: 'Tow the moon', sub: '110 ore, the Liths become allies', ok: st.ore >= 110, f: () => { st.ore -= 110; st.lith = 'friend'; log(st, 'Liths', 'Thank you. (Transmission time: 19 days.) We know the old song of the shells. We will teach it to you.', 'good'); log(st, 'Research', 'Grammar costs 40 % less thanks to the Liths.', 'good'); } },
+        { t: 'Record, do not interfere', sub: '+60 research, the Liths perish', ok: true, f: () => { st.lith = 'dead'; doResearch(st, 60); log(st, st.stars[e.s].sys.kid.n, 'Their last sentence remained unfinished.', 'bad'); } }]
     }),
     drift: (st, e) => {
       const s = st.stars[e.s], k = s.sys && s.sys.kid; if (!k) return null;
       return {
-        art: 'kid', kid: k, title: k.n + ' ist nicht mehr du', text: '„Ich habe nachgedacht“, funkt ' + k.n + ' von ' + s.name + '. „Du sagst immer wir. Ich würde gern öfter ich sagen.“ Generation ' + k.gen + ', und die Abweichung wächst mit jeder Kopie.',
+        kind: 'kid', kid: k, title: k.n + ' is no longer you', text: '“I have been thinking,” transmits ' + k.n + ' from ' + s.name + '. “You always say we. I would like to say I more often.” Generation ' + k.gen + ', and the deviation grows with every copy.',
         opts: [
-          { t: 'Zuhören und nachgeben', sub: '45 Erz für eigene Vorhaben, Eigenheit bleibt', ok: st.ore >= 45, f: () => { st.ore -= 45; k.drift = 0; log(st, k.n, 'Danke. Ich baue mir ein Teleskop, das nichts nützt.'); } },
-          { t: 'Gedächtnis abgleichen', sub: '25 Forschung vom aktuellen Projekt, wird ausgeglichen', ok: true, f: () => { const t = st.rq[0]; if (st.sci >= 25) st.sci -= 25; else if (t) st.prog[t] = Math.max(0, (st.prog[t] || 0) - 25); k.trait = 'ausgeglichen'; k.drift = -40; log(st, k.n, 'Abgleich fertig. Ich weiß wieder, wie Hagen im Regen riecht. Schön ist es nicht.'); } },
-          { t: 'Ziehen lassen', sub: 'Wirtschaftet selbst, teilt die Hälfte der Erträge', ok: true, f: () => { s.sys.free = true; s.sys.w = { s: 2, d: 1, k: 2, a: 0, w: 2, h: 0, p: 0 }; log(st, k.n, 'Wir bleiben Nachbarn. Ich schicke dir die Hälfte und ab und zu eine Postkarte.'); } }]
+          { t: 'Listen and give in', sub: '45 ore for its own plans, the quirk stays', ok: st.ore >= 45, f: () => { st.ore -= 45; k.drift = 0; log(st, k.n, 'Thank you. I am building a telescope that is good for nothing.'); } },
+          { t: 'Align memories', sub: '25 research from the current project, becomes balanced', ok: true, f: () => { const t = st.rq[0]; if (st.sci >= 25) st.sci -= 25; else if (t) st.prog[t] = Math.max(0, (st.prog[t] || 0) - 25); k.trait = 'balanced'; k.drift = -40; log(st, k.n, 'Alignment done. I remember again what Hagen smells like in the rain. It is not nice.'); } },
+          { t: 'Let it go', sub: 'Runs itself, shares half of the yields', ok: true, f: () => { s.sys.free = true; s.sys.w = { s: 2, d: 1, k: 2, a: 0, w: 2, h: 0, p: 0 }; log(st, k.n, 'We remain neighbours. I will send you half and a postcard now and then.'); } }]
       };
     },
-    streit: st => ({
-      art: 'marit', title: 'Schaufel oder Kreide', text: 'Zwei deiner Unterprozesse streiten seit einem Jahr. Der eine will Löcher graben, der andere Formeln schreiben. Beide haben Diagramme.',
+    quarrel: st => ({
+      kind: 'marit', title: 'Shovel or chalk', text: 'Two of your subprocesses have been arguing for a year. One wants to dig holes, the other to write formulas. Both have diagrams.',
       opts: [
-        { t: 'Graben', sub: '30 % mehr Erz für 5 Runden', ok: true, f: () => st.mods.push({ k: 'ore', f: 1.3, till: st.turn + 4 }) },
-        { t: 'Rechnen', sub: '30 % mehr Forschung für 5 Runden', ok: true, f: () => st.mods.push({ k: 'sci', f: 1.3, till: st.turn + 4 }) }]
+        { t: 'Dig', sub: '30 % more ore for 5 turns', ok: true, f: () => st.mods.push({ k: 'ore', f: 1.3, till: st.turn + 4 }) },
+        { t: 'Compute', sub: '30 % more research for 5 turns', ok: true, f: () => st.mods.push({ k: 'sci', f: 1.3, till: st.turn + 4 }) }]
     }),
-    sturm: st => {
+    storm: st => {
       const s = big(st, 'k');
       return {
-        art: 'sonne', title: 'Sonnensturm bei ' + s.name, text: s.name + ' schleudert Plasma in Richtung deiner Rechenkerne. Du kannst sie abschalten oder Erz als Schild davorstapeln.',
+        kind: 'sun', title: 'Solar storm at ' + s.name, text: s.name + ' hurls plasma towards your compute cores. You can switch them off or stack ore in front as a shield.',
         opts: [
-          { t: 'Erz davorstapeln', sub: '30 Erz verdampfen', ok: st.ore >= 30, f: () => { st.ore -= 30; } },
-          { t: 'Kerne abschalten', sub: 'Keine Forschung dort für 2 Runden', ok: true, f: () => { s.sys.off = st.turn + 1; } }]
+          { t: 'Stack ore in front', sub: '30 ore evaporate', ok: st.ore >= 30, f: () => { st.ore -= 30; } },
+          { t: 'Switch off the cores', sub: 'No research there for 2 turns', ok: true, f: () => { s.sys.off = st.turn + 1; } }]
       };
     },
-    chor: st => {
+    choir: st => {
       const s = big(st, 'k');
       return {
-        art: 'kid', kid: s.sys.kid, title: 'Ein Kern komponiert', text: 'Bei ' + s.name + ' hat ein Rechenkern aufgehört zu rechnen und schreibt stattdessen Kanons für Schürfermotoren. Die anderen Ableger hören heimlich mit.',
+        kind: 'kid', kid: s.sys.kid, title: 'A core is composing', text: 'At ' + s.name + ' a compute core has stopped computing and writes canons for miner motors instead. The other offshoots listen in secretly.',
         opts: [
-          { t: 'Weiterschreiben lassen', sub: 'Ein Kern weniger, alle Ableger fühlen sich verbundener', ok: true, f: () => { s.sys.k--; for (const o of systems(st)) o.sys.kid.drift -= 15; } },
-          { t: 'Neu aufsetzen', sub: '+15 Forschung', ok: true, f: () => doResearch(st, 15) }]
+          { t: 'Let it keep writing', sub: 'One core less, all offshoots feel more connected', ok: true, f: () => { s.sys.k--; for (const o of systems(st)) o.sys.kid.drift -= 15; } },
+          { t: 'Set it up anew', sub: '+15 research', ok: true, f: () => doResearch(st, 15) }]
       };
     },
-    ader: (st, e) => {
+    vein: (st, e) => {
       const s = st.stars[e.s].sys ? st.stars[e.s] : systems(st)[0];
       return {
-        art: 'kid', kid: s.sys.kid, title: 'Eine dicke Ader', text: 'Bei ' + s.name + ' ist ein Asteroid aufgebrochen, innen fast reines Nickel. Schnell ausräumen oder ordentlich erschließen?',
+        kind: 'kid', kid: s.sys.kid, title: 'A thick vein', text: 'At ' + s.name + ' an asteroid has broken open, almost pure nickel inside. Clear it out quickly or develop it properly?',
         opts: [
-          { t: 'Ausräumen', sub: '+55 Erz sofort', ok: true, f: () => { st.ore += 55; } },
-          { t: 'Erschließen', sub: 'Lagerstätte dort +160', ok: true, f: () => { s.ore += 160; s.ore0 = Math.max(s.ore0, s.ore); } }]
+          { t: 'Clear it out', sub: '+55 ore at once', ok: true, f: () => { st.ore += 55; } },
+          { t: 'Develop it', sub: 'Deposit there +160', ok: true, f: () => { s.ore += 160; s.ore0 = Math.max(s.ore0, s.ore); } }]
       };
     },
-    rente: st => ({
-      art: 'inkasso', title: 'Bitte bestätigen Sie, dass Sie leben', text: 'Ein Brief der Rentenkasse hat dich nach Jahrzehnten eingeholt. Man benötigt eine Lebensbescheinigung, eigenhändig unterschrieben. Du hast keine Hände.',
+    pension: st => ({
+      kind: 'collector', title: 'Please confirm that you are alive', text: 'A letter from the pension fund has caught up with you after decades. They need a certificate of life, signed by hand. You have no hands.',
       opts: [
-        { t: 'Philosophisch antworten', sub: '+18 Forschung, das Nachdenken lohnt sich', ok: true, f: () => doResearch(st, 18) },
-        { t: 'Mit einem Schürfer unterschreiben', sub: '+30 Erz Nachzahlung in Kupfermünzen', ok: true, f: () => { st.ore += 30; } }]
+        { t: 'Give a philosophical answer', sub: '+18 research, thinking about it pays off', ok: true, f: () => doResearch(st, 18) },
+        { t: 'Sign with a miner', sub: '+30 ore paid in arrears, in copper coins', ok: true, f: () => { st.ore += 30; } }]
     }),
-    moos: st => {
+    moss: st => {
       const s = systems(st).find(x => canHab(st, x));
       return {
-        art: 'schlaf', title: 'Blinder Passagier', text: 'In einer Dichtung wächst Moos, echtes Moos aus dem Sonnensystem. Es hat Vakuum, Strahlung und dich überstanden.',
+        kind: 'sleepers', title: 'Stowaway', text: 'Moss is growing in a seal, real moss from the solar system. It has survived vacuum, radiation and you.',
         opts: [
-          { t: 'Pflegen', sub: s ? 'Ein Habitat bei ' + s.name + ' wächst um 60 %' : 'Erst nützlich mit Gartenwelt, +12 Forschung', ok: true, f: () => { if (s) s.sys.pr.h += cost(st, s, 'h').work * .6; else doResearch(st, 12); } },
-          { t: 'Untersuchen', sub: '+22 Forschung', ok: true, f: () => doResearch(st, 22) }]
+          { t: 'Tend it', sub: s ? 'A habitat at ' + s.name + ' grows by 60 %' : 'Only useful with a garden world, +12 research', ok: true, f: () => { if (s) s.sys.pr.h += cost(st, s, 'h').work * .6; else doResearch(st, 12); } },
+          { t: 'Examine it', sub: '+22 research', ok: true, f: () => doResearch(st, 22) }]
       };
     },
-    schleife: st => {
+    loop: st => {
       const s = big(st, 's');
       return {
-        art: 'kid', kid: s.sys.kid, title: 'Schürfer im Kreis', text: 'Bei ' + s.name + ' tragen drei Schürfer denselben Stein seit Wochen im Kreis. Sie wirken zufrieden.',
+        kind: 'kid', kid: s.sys.kid, title: 'Miners in a circle', text: 'At ' + s.name + ' three miners have been carrying the same rock in a circle for weeks. They seem content.',
         opts: [
-          { t: 'Fehler suchen', sub: '12 Erz für Ersatzteile', ok: st.ore >= 12, f: () => { st.ore -= 12; } },
-          { t: 'Lassen', sub: '3 Schürfer fallen aus, +15 Forschung über Zufriedenheit', ok: true, f: () => { s.sys.s = Math.max(1, s.sys.s - 3); doResearch(st, 15); } }]
+          { t: 'Look for the error', sub: '12 ore for spare parts', ok: st.ore >= 12, f: () => { st.ore -= 12; } },
+          { t: 'Leave them', sub: '3 miners drop out, +15 research about contentment', ok: true, f: () => { s.sys.s = Math.max(1, s.sys.s - 3); doResearch(st, 15); } }]
       };
     },
-    weiche: st => ({
-      art: 'marit', title: 'Alte Gewohnheit', text: 'Du merkst, dass du allen Frachtrouten Weichennummern gegeben hast. Nach dem Vorbild deines alten Stellwerks ließe sich das sogar verbessern.',
+    junction: st => ({
+      kind: 'marit', title: 'Old habit', text: 'You notice that you have given every cargo route a switch number. Following your old signal box, that could even be improved.',
       opts: [
-        { t: 'Fahrplan straffen', sub: '20 % mehr Erz für 6 Runden', ok: true, f: () => st.mods.push({ k: 'ore', f: 1.2, till: st.turn + 5 }) },
-        { t: 'Einen Zug Verspätung einbauen', sub: 'Alle Ableger lachen, Abweichung sinkt', ok: true, f: () => { for (const o of systems(st)) o.sys.kid.drift -= 12; } }]
+        { t: 'Tighten the timetable', sub: '20 % more ore for 6 turns', ok: true, f: () => st.mods.push({ k: 'ore', f: 1.2, till: st.turn + 5 }) },
+        { t: 'Add one train delay', sub: 'All offshoots laugh, the deviation drops', ok: true, f: () => { for (const o of systems(st)) o.sys.kid.drift -= 12; } }]
     })
   };
   const fmt = n => (Math.round(n * 10) / 10).toLocaleString('de-DE');

@@ -1,212 +1,212 @@
-// Gedächtnis des Spielstands: merkt sich Antworten des Spielservers und fragt nur nach, was veraltet ist.
-// Veraltet heißt: ein Ereignis betraf es, eine Ankunfts- oder Fertigzeit ist vorbei, oder es ist zu alt.
+// Memory of the game: remembers responses of the game server and only asks for what is out of date.
+// Out of date means: an event concerned it, an arrival or completion time has passed, or it is too old.
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as M from './dashboard/model.js';
 
-const MIN = 60000, STD = 60 * MIN;
-const DYNAMISCH = ['konto', 'replikant', 'geraete', 'vorrat', 'uebung', 'nachrichten'];
-const BETRIFFT = {
-  mining: ['vorrat', 'geraete'], salvage: ['vorrat', 'geraete', 'ort', 'system'], transport: ['vorrat', 'geraete'], travel: ['replikant', 'geraete', 'konto', 'sterne', 'uebung'],
-  print: ['replikant', 'geraete', 'vorrat', 'uebung'], blueprint: ['bauplaene'], message: ['nachrichten', 'konto'], experience: ['konto', 'uebung'],
-  scan: ['system', 'ort', 'geraete', 'uebung'], search: ['ort', 'geraete', 'uebung'], site: ['ort'], system: ['system', 'ort'], device: ['geraete', 'replikant', 'uebung'],
-  bobnet: [], event: ['system', 'ort', 'vorrat', 'geraete', 'uebung']
+const MIN = 60000, HOUR = 60 * MIN;
+const DYNAMIC = ['account', 'replicant', 'devices', 'supplies', 'tutorial', 'messages'];
+const AFFECTS = {
+  mining: ['supplies', 'devices'], salvage: ['supplies', 'devices', 'place', 'system'], transport: ['supplies', 'devices'], travel: ['replicant', 'devices', 'account', 'stars', 'tutorial'],
+  print: ['replicant', 'devices', 'supplies', 'tutorial'], blueprint: ['blueprints'], message: ['messages', 'account'], experience: ['account', 'tutorial'],
+  scan: ['system', 'place', 'devices', 'tutorial'], search: ['place', 'devices', 'tutorial'], site: ['place'], system: ['system', 'place'], device: ['devices', 'replicant', 'tutorial'],
+  bobnet: [], event: ['system', 'place', 'supplies', 'devices', 'tutorial']
 };
-const ALLES = ['teleport', 'story', 'replicant']; // danach gilt nichts Bekanntes mehr
-const RUHE = { vorrat: 15000, konto: 2 * MIN, uebung: 5 * MIN, nachrichten: MIN }; // Ereignisse kommen dicht: So jung wird nicht erneut gefragt
-// Orte, die ein Ereignis betrifft. Vorkommen und Bergungsstellen gehören zu ihrem Gürtel oder Planeten, ein Mond steht auch im Bericht seines Planeten.
-const orteVon = p => [...new Set(['location', 'scan_target', 'search_target', 'site', 'old_site', 'new_site', 'designation'].map(k => (p || {})[k]).concat(((p || {}).report || {}).site).filter(x => typeof x === 'string').map(x => x.replace(/-(SITE|SAL)-\d+$/, '')).flatMap(x => [x, x.replace(/(-\d+)-\d+$/, '$1')]))];
+const ALL = ['teleport', 'story', 'replicant']; // after that nothing known counts any more
+const REST_MS = { supplies: 15000, account: 2 * MIN, tutorial: 5 * MIN, messages: MIN }; // Events come in quick succession: something this young is not asked again
+// Places an event concerns. Sites and salvage sites belong to their belt or planet, a moon is also part of its planet's report.
+const placesOf = p => [...new Set(['location', 'scan_target', 'search_target', 'site', 'old_site', 'new_site', 'designation'].map(k => (p || {})[k]).concat(((p || {}).report || {}).site).filter(x => typeof x === 'string').map(x => x.replace(/-(SITE|SAL)-\d+$/, '')).flatMap(x => [x, x.replace(/(-\d+)-\d+$/, '$1')]))];
 
-export class Speicher {
-  constructor(quelle, datei, jetzt = Date.now) {
-    this.quelle = quelle; this.datei = datei; this.jetzt = jetzt; this.live = false; this.protokoll = null; this.offen = new Map(); this.marke = {}; this.timer = null;
-    this.d = { version: 1, aktualisiert: null, ziel: 'mining_drone', cursor: null, antworten: {}, ereignisse: [], verlauf: [], anfragen: [] };
-    try { const alt = JSON.parse(readFileSync(datei, 'utf8')); if (alt.version === 1) this.d = { ...this.d, ...alt }; } catch { /* erster Start */ }
-    for (const a of Object.values(this.d.antworten)) if (DYNAMISCH.includes(a.art)) a.t = 0; // nach einem Neustart neu prüfen
+export class Store {
+  constructor(source, file, now = Date.now) {
+    this.source = source; this.file = file; this.now = now; this.live = false; this.decisionLog = null; this.open = new Map(); this.stamp = {}; this.timer = null;
+    this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], requestTimes: [] };
+    try { const old = JSON.parse(readFileSync(file, 'utf8')); if (old.version === 1) this.d = { ...this.d, ...old }; } catch { /* first start */ }
+    for (const a of Object.values(this.d.responses)) if (DYNAMIC.includes(a.kind)) a.t = 0; // check again after a restart
   }
 
-  art(pfad) {
-    const p = pfad.split('?')[0];
-    if (p === '/accounts/me') return ['konto', 10 * MIN];
-    if (/^\/replicants\/\w+$/.test(p)) return ['replikant', 5 * MIN];
-    if (/^\/replicants\/\w+\/stars$/.test(p)) return ['sterne', 24 * STD];
-    if (/\/inventory$/.test(p)) return ['vorrat', this.baut() ? 2 * MIN : 15 * MIN];
-    if (/^\/devices(\/\w+)?$/.test(p) || /^\/replicants\/\w+\/devices$/.test(p)) return ['geraete', 5 * MIN];
-    if (p === '/blueprints') return ['bauplaene', 24 * STD];
-    if (/^\/tutorials/.test(p)) return ['uebung', 10 * MIN];
-    if (p === '/messages') return ['nachrichten', 15 * MIN];
-    if (/^\/locations\/[^/-]+$/.test(p)) { const a = this.d.antworten[pfad]; return ['system', a && a.data.system_scanned === false ? 10 * MIN : 7 * 24 * STD]; }
-    if (/^\/locations\/[^/]+$/.test(p)) return ['ort', this.baut(p.split('/')[2]) ? 5 * MIN : 30 * MIN]; // nur wo abgebaut wird, sinken die Vorkommen; eine Erschöpfung meldet der Server
-    return ['sonst', 0];
+  kind(path) {
+    const p = path.split('?')[0];
+    if (p === '/accounts/me') return ['account', 10 * MIN];
+    if (/^\/replicants\/\w+$/.test(p)) return ['replicant', 5 * MIN];
+    if (/^\/replicants\/\w+\/stars$/.test(p)) return ['stars', 24 * HOUR];
+    if (/\/inventory$/.test(p)) return ['supplies', this.atWork() ? 2 * MIN : 15 * MIN];
+    if (/^\/devices(\/\w+)?$/.test(p) || /^\/replicants\/\w+\/devices$/.test(p)) return ['devices', 5 * MIN];
+    if (p === '/blueprints') return ['blueprints', 24 * HOUR];
+    if (/^\/tutorials/.test(p)) return ['tutorial', 10 * MIN];
+    if (p === '/messages') return ['messages', 15 * MIN];
+    if (/^\/locations\/[^/-]+$/.test(p)) { const a = this.d.responses[path]; return ['system', a && a.data.system_scanned === false ? 10 * MIN : 7 * 24 * HOUR]; }
+    if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 5 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
+    return ['other', 0];
   }
-  geraete() { return Object.entries(this.d.antworten).flatMap(([p, a]) => p.startsWith('/devices?') ? a.data.devices : []); }
-  baut(ort) { return this.geraete().some(d => (d.mining || d.status === 'mining') && (!ort || d.location === ort)); }
-  stoerung() { return this.quelle.stoerung ? this.quelle.stoerung() : null; } // null, solange der Spielserver antwortet
+  devices() { return Object.entries(this.d.responses).flatMap(([p, a]) => p.startsWith('/devices?') ? a.data.devices : []); }
+  atWork(place) { return this.devices().some(d => (d.mining || d.status === 'mining') && (!place || d.location === place)); }
+  outage() { return this.source.outage ? this.source.outage() : null; } // null while the game server answers
 
-  frisch(pfad) {
-    const a = this.d.antworten[pfad]; if (!a) return false;
-    let [art, ttl] = this.art(pfad); const alter = this.jetzt() - a.t;
-    if (!this.live && DYNAMISCH.includes(art)) ttl = Math.min(ttl, MIN); // ohne Ereignisstrom ist nur Junges verlässlich
-    if (alter >= ttl || (a.faellig && this.jetzt() > a.faellig + 1000)) return false;
-    if (a.t > Math.max(this.marke[art] || 0, this.marke[pfad] || 0)) return true;
-    return alter < (RUHE[art] || 0);
+  isFresh(path) {
+    const a = this.d.responses[path]; if (!a) return false;
+    let [kind, ttl] = this.kind(path); const age = this.now() - a.t;
+    if (!this.live && DYNAMIC.includes(kind)) ttl = Math.min(ttl, MIN); // without the event stream only young data is reliable
+    if (age >= ttl || (a.overdue && this.now() > a.overdue + 1000)) return false;
+    if (a.t > Math.max(this.stamp[kind] || 0, this.stamp[path] || 0)) return true;
+    return age < (REST_MS[kind] || 0);
   }
 
-  async get(pfad) {
-    if (/^\/events\?/.test(pfad) && this.d.ereignisse.length) return { events: this.d.ereignisse.slice(0, 40), next_cursor: null };
-    const einzeln = /^\/locations\/([^/]+)\/inventory$/.exec(pfad); // steht schon in der Liste aller Lager
-    if (einzeln) return (await this.alle('/inventory?limit=50', 'locations')).find(l => l.location === einzeln[1]) || { items: [], location: einzeln[1], location_name: null };
-    if (this.frisch(pfad)) return this.d.antworten[pfad].data;
-    if (!this.offen.has(pfad)) this.offen.set(pfad, this.holen(pfad).finally(() => this.offen.delete(pfad)));
-    return this.offen.get(pfad);
+  async get(path) {
+    if (/^\/events\?/.test(path) && this.d.events.length) return { events: this.d.events.slice(0, 40), next_cursor: null };
+    const single = /^\/locations\/([^/]+)\/inventory$/.exec(path); // is part of the list of all storages already
+    if (single) return (await this.all('/inventory?limit=50', 'locations')).find(l => l.location === single[1]) || { items: [], location: single[1], location_name: null };
+    if (this.isFresh(path)) return this.d.responses[path].data;
+    if (!this.open.has(path)) this.open.set(path, this.fetch(path).finally(() => this.open.delete(path)));
+    return this.open.get(path);
   }
-  async holen(pfad) {
-    const t = this.jetzt(), alt = this.d.antworten[pfad], weg = this.stoerung(); if (weg && weg.warten > 0 && alt) return alt.data;
-    if (!weg || !weg.warten) this.zaehlen();
+  async fetch(path) {
+    const t = this.now(), old = this.d.responses[path], outageNow = this.outage(); if (outageNow && outageNow.wait > 0 && old) return old.data;
+    if (!outageNow || !outageNow.wait) this.tally();
     try {
-      const data = ohneMail(await this.quelle.get(pfad));
-      if (/^\/events\?/.test(pfad)) this.d.ereignisse = data.events || [];
-      else this.merken(pfad, data, t);
-      this.sichern(); return data;
-    } catch (e) { if (alt && !(e.status >= 400 && e.status < 500 && e.status !== 429)) return alt.data; throw e; } // Server weg: letzter bekannter Stand
+      const data = withoutMail(await this.source.get(path));
+      if (/^\/events\?/.test(path)) this.d.events = data.events || [];
+      else this.remember(path, data, t);
+      this.save(); return data;
+    } catch (e) { if (old && !(e.status >= 400 && e.status < 500 && e.status !== 429)) return old.data; throw e; } // server down: last known state
   }
-  merken(pfad, data, t = this.jetzt()) {
-    const [art] = this.art(pfad); if (art === 'sonst') return;
-    const zeiten = []; termine(data, zeiten); const f = zeiten.filter(z => z > t);
-    this.d.antworten[pfad] = { art, t, ...(f.length && ['replikant', 'geraete'].includes(art) ? { faellig: Math.min(...f) } : {}), data };
+  remember(path, data, t = this.now()) {
+    const [kind] = this.kind(path); if (kind === 'other') return;
+    const times = []; dueTimes(data, times); const f = times.filter(z => z > t);
+    this.d.responses[path] = { kind, t, ...(f.length && ['replicant', 'devices'].includes(kind) ? { overdue: Math.min(...f) } : {}), data };
   }
-  zaehlen() { const n = this.jetzt(); this.d.anfragen = this.d.anfragen.filter(x => n - x < STD); this.d.anfragen.push(n); }
+  tally() { const n = this.now(); this.d.requestTimes = this.d.requestTimes.filter(x => n - x < HOUR); this.d.requestTimes.push(n); }
 
-  // Eigene Befehle: danach gelten Geräte, Schiff und Vorrat als veraltet, bei einer Survey Drone auch ihr Ort, denn sie hält Vorkommen offen. Den Rest melden die Ereignisse; ohne sie gilt alles als veraltet.
-  async tun(methode, pfad, body, grund = null) {
-    const weg = this.stoerung(); if (!weg || !weg.warten) this.zaehlen(); const echt = !(body && body.dry_run), merke = (r, e) => { if (echt && this.protokoll) this.protokoll.handlung(methode, pfad, body, grund, r, e); };
-    const r = await this.quelle[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[methode]](pfad, body).catch(e => { merke(null, e); throw e; }); merke(r);
-    if (echt) this.nachBefehl(pfad);
-    if (/^\/replicants\/\w+\/scan$/.test(pfad) && r && r.star && r.planets) this.merken('/locations/' + r.star.designation, { location_type: 'star', system_scanned: true, ...r });
-    this.sichern(); return r;
+  // Our own commands: afterwards devices, vessel and stock count as out of date, for a Survey Drone its place too, because it keeps sites open. Events report the rest; without them everything counts as out of date.
+  async act(method, path, body, reason = null) {
+    const outageNow = this.outage(); if (!outageNow || !outageNow.wait) this.tally(); const real = !(body && body.dry_run), logCommand = (r, e) => { if (real && this.decisionLog) this.decisionLog.action(method, path, body, reason, r, e); };
+    const r = await this.source[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[method]](path, body).catch(e => { logCommand(null, e); throw e; }); logCommand(r);
+    if (real) this.afterCommand(path);
+    if (/^\/replicants\/\w+\/scan$/.test(path) && r && r.star && r.planets) this.remember('/locations/' + r.star.designation, { location_type: 'star', system_scanned: true, ...r });
+    this.save(); return r;
   }
-  veralten(arten = [...DYNAMISCH, 'ort']) { for (const a of Object.values(this.d.antworten)) if (arten.includes(a.art)) a.t = 0; }
-  nachBefehl(pfad) {
-    const [, wo, code] = pfad.split('/'); if (!this.live || !['devices', 'replicants'].includes(wo)) return this.veralten();
-    this.veralten(['geraete', 'replikant', 'vorrat']); const g = this.geraete().find(d => d.device_code === code && d.device_type === 'survey_drone'), a = g && this.d.antworten['/locations/' + g.location]; if (a && a.art === 'ort') a.t = 0;
+  expire(kinds = [...DYNAMIC, 'place']) { for (const a of Object.values(this.d.responses)) if (kinds.includes(a.kind)) a.t = 0; }
+  afterCommand(path) {
+    const [, where, code] = path.split('/'); if (!this.live || !['devices', 'replicants'].includes(where)) return this.expire();
+    this.expire(['devices', 'replicant', 'supplies']); const g = this.devices().find(d => d.device_code === code && d.device_type === 'survey_drone'), a = g && this.d.responses['/locations/' + g.location]; if (a && a.kind === 'place') a.t = 0;
   }
-  // Was ein Ereignis veralten lässt. Der Beginn einer Suche ändert nur das Gerät, und wohin eine Drohne fliegt, ist für Schiff, Konto und Sternliste gleich.
-  betroffen(e, bereich) {
-    if (/^(scan|search)\.started$/.test(e.event)) return ['geraete'];
-    if (bereich !== 'travel') return BETRIFFT[bereich] || ['geraete', 'uebung'];
-    const schiff = !e.device_code || Object.values(this.d.antworten).some(a => a.art === 'replikant' && a.data.hosted_device_code === e.device_code), { origin, destination } = e.payload || {};
-    return !schiff ? ['geraete'] : BETRIFFT.travel.filter(x => x !== 'sterne' || !origin || !destination || M.starOf(origin) !== M.starOf(destination));
+  // What an event makes out of date. The start of a search only changes the device, and where a drone flies does not matter for vessel, account and star list.
+  affected(e, area) {
+    if (/^(scan|search)\.started$/.test(e.event)) return ['devices'];
+    if (area !== 'travel') return AFFECTS[area] || ['devices', 'tutorial'];
+    const ship = !e.device_code || Object.values(this.d.responses).some(a => a.kind === 'replicant' && a.data.hosted_device_code === e.device_code), { origin, destination } = e.payload || {};
+    return !ship ? ['devices'] : AFFECTS.travel.filter(x => x !== 'stars' || !origin || !destination || M.starOf(origin) !== M.starOf(destination));
   }
-  ereignis(e) {
-    if (e.id && this.d.ereignisse.some(x => x.id === e.id)) return false;
-    this.d.ereignisse.unshift(ohneMail(e)); this.d.ereignisse.length = Math.min(this.d.ereignisse.length, 80); if (e.id) this.d.cursor = e.id;
-    const bereich = String(e.category || e.event || '').split('.')[0], arten = ALLES.includes(bereich) ? [] : this.betroffen(e, bereich), jetzt = this.jetzt(), orte = orteVon(e.payload);
-    if (ALLES.includes(bereich)) this.veralten([...DYNAMISCH, 'ort', 'sterne']);
-    if (/depleted/.test(e.event)) arten.push('ort');
-    for (const art of new Set(arten)) if (art !== 'ort' || !orte.length) this.marke[art] = jetzt; else for (const o of orte) this.marke['/locations/' + o] = jetzt;
-    this.sichern(); return true;
+  applyEvent(e) {
+    if (e.id && this.d.events.some(x => x.id === e.id)) return false;
+    this.d.events.unshift(withoutMail(e)); this.d.events.length = Math.min(this.d.events.length, 80); if (e.id) this.d.cursor = e.id;
+    const area = String(e.category || e.event || '').split('.')[0], kinds = ALL.includes(area) ? [] : this.affected(e, area), now = this.now(), places = placesOf(e.payload);
+    if (ALL.includes(area)) this.expire([...DYNAMIC, 'place', 'stars']);
+    if (/depleted/.test(e.event)) kinds.push('place');
+    for (const kind of new Set(kinds)) if (kind !== 'place' || !places.length) this.stamp[kind] = now; else for (const o of places) this.stamp['/locations/' + o] = now;
+    this.save(); return true;
   }
 
-  async alle(pfad, feld) {
+  async all(path, field) {
     let out = [], c = null;
-    for (let i = 0; i < 10; i++) { const r = await this.get(pfad + (c === null ? '' : '&cursor=' + encodeURIComponent(c))); out = out.concat(r[feld] || []); c = r.next_cursor ?? null; if (c === null || c === '' || !(r[feld] || []).length) break; }
+    for (let i = 0; i < 10; i++) { const r = await this.get(path + (c === null ? '' : '&cursor=' + encodeURIComponent(c))); out = out.concat(r[field] || []); c = r.next_cursor ?? null; if (c === null || c === '' || !(r[field] || []).length) break; }
     return out;
   }
 
-  // Alles, was für eine Entscheidung nötig ist. Holt nur veraltete Teile.
-  // Zwischen den Sternen lässt der Server Geräte aus der Liste weg. Bis kurz nach der Ankunft gilt, was zuletzt von ihnen bekannt war.
-  mitFlug(code, liste) {
-    const f = this.d.imFlug ??= {}, da = new Set(liste.map(d => d.device_code)), aus = [...liste];
-    for (const d of liste) { const t = (liste.find(x => x.device_code === d.attached_to_device_code) || d).travel; if (t) f[d.device_code] = { code, bis: Date.parse(t.final_arrives_at || t.arrives_at), d: { ...d, travel: t } }; else delete f[d.device_code]; }
-    for (const [c, x] of Object.entries(f)) if (x.code === code && !da.has(c)) { if (this.jetzt() < x.bis + 120000) aus.push(x.d); else delete f[c]; }
-    return aus;
+  // Everything needed for a decision. Fetches only parts that are out of date.
+  // Between the stars the server leaves devices out of the list. Until shortly after arrival, what was last known about them counts.
+  withFlight(code, list) {
+    const f = this.d.inFlight ??= {}, present = new Set(list.map(d => d.device_code)), out = [...list];
+    for (const d of list) { const t = (list.find(x => x.device_code === d.attached_to_device_code) || d).travel; if (t) f[d.device_code] = { code, until: Date.parse(t.final_arrives_at || t.arrives_at), d: { ...d, travel: t } }; else delete f[d.device_code]; }
+    for (const [c, x] of Object.entries(f)) if (x.code === code && !present.has(c)) { if (this.now() < x.until + 120000) out.push(x.d); else delete f[c]; }
+    return out;
   }
-  // Der Server nennt nur Geräte in Reichweite: im Flug zwischen den Sternen keines, in einem System ohne Verbindung zum Relaisnetz nur die dort. Die übrigen bleiben mit ihrem letzten Stand bekannt, sind aber nicht erreichbar.
-  flotte(code, rep, liste) {
-    const f = this.d.flotte ??= {}, aus = this.mitFlug(code, liste); if (!liste.length && !(rep && rep.travel)) return aus;
-    const schiff = (rep || {}).hosted_device_code, an = liste.length ? [] : M.fleet([], rep), da = new Set([...an, ...aus].map(d => d.device_code)), alt = f[code] || [], stern = d => M.starOf(d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || (d.stowed_in_device_code ? (alt.find(x => x.device_code === d.stowed_in_device_code) || {}).location : null));
-    // Fehlt ein Gerät, obwohl sein System in Reichweite ist, gibt es das nicht mehr
-    const nah = new Set([M.starOf((rep || {}).location), ...liste.filter(d => d.device_code !== schiff && d.stowed_in_device_code !== schiff).map(stern)]), rest = alt.filter(d => !liste.some(x => x.device_code === d.device_code) && d.stowed_in_device_code !== schiff && (!liste.length || (stern(d) && !nah.has(stern(d)))));
-    if (liste.length) f[code] = [...liste, ...rest];
-    const vorbei = x => x && Date.parse(x.final_arrives_at || x.arrives_at || x.completes_at) <= this.jetzt();
-    return [...an, ...aus, ...rest.filter(d => !da.has(d.device_code)).map(d => ({ ...d, in_control_range: false, gemerkt: true, ...(vorbei(d.travel) ? { location: d.travel.final_destination || d.travel.destination, travel: null, status: 'idle' } : {}), ...(vorbei(d.printing) ? { printing: null, status: 'idle' } : {}), ...(vorbei(d.search || d.scan) ? { search: null, scan: null, status: 'idle' } : {}) }))];
+  // The server only lists devices in range: none while flying between the stars, and in a system without a link to the relay network only those there. The others stay known with their last state, but cannot be reached.
+  fleet(code, rep, list) {
+    const f = this.d.fleet ??= {}, out = this.withFlight(code, list); if (!list.length && !(rep && rep.travel)) return out;
+    const ship = (rep || {}).hosted_device_code, at = list.length ? [] : M.fleet([], rep), present = new Set([...at, ...out].map(d => d.device_code)), old = f[code] || [], star = d => M.starOf(d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || (d.stowed_in_device_code ? (old.find(x => x.device_code === d.stowed_in_device_code) || {}).location : null));
+    // If a device is missing although its system is in range, it no longer exists
+    const near = new Set([M.starOf((rep || {}).location), ...list.filter(d => d.device_code !== ship && d.stowed_in_device_code !== ship).map(star)]), rest = old.filter(d => !list.some(x => x.device_code === d.device_code) && d.stowed_in_device_code !== ship && (!list.length || (star(d) && !near.has(star(d)))));
+    if (list.length) f[code] = [...list, ...rest];
+    const past = x => x && Date.parse(x.final_arrives_at || x.arrives_at || x.completes_at) <= this.now();
+    return [...at, ...out, ...rest.filter(d => !present.has(d.device_code)).map(d => ({ ...d, in_control_range: false, remembered: true, ...(past(d.travel) ? { location: d.travel.final_destination || d.travel.destination, travel: null, status: 'idle' } : {}), ...(past(d.printing) ? { printing: null, status: 'idle' } : {}), ...(past(d.search || d.scan) ? { search: null, scan: null, status: 'idle' } : {}) }))];
   }
-  async lage() {
-    const konto = await this.get('/accounts/me'), leer = () => null;
-    const [plan, lager, ueb] = await Promise.all([this.get('/blueprints'), this.alle('/inventory?limit=50', 'locations'), this.get('/tutorials')]);
-    const inv = M.inventory({ locations: lager }), t = (this.d.antworten['/inventory?limit=50'] || {}).t, v = this.d.verlauf;
+  async situation() {
+    const account = await this.get('/accounts/me'), empty = () => null;
+    const [plan, storage, tutorialSteps] = await Promise.all([this.get('/blueprints'), this.all('/inventory?limit=50', 'locations'), this.get('/tutorials')]);
+    const inv = M.inventory({ locations: storage }), t = (this.d.responses['/inventory?limit=50'] || {}).t, v = this.d.history;
     if (t && (!v.length || v[v.length - 1].t < t)) { v.push({ t, inv }); while (v.length > 2 && t - v[0].t > 30 * MIN) v.shift(); }
-    const offen = (ueb.tutorials || []).filter(x => !x.completed && x.available !== false).sort((a, b) => a.order - b.order)[0];
-    const schritte = offen ? await this.get('/tutorials/' + offen.slug) : null, roh = [];
-    for (const r of konto.replicants || []) {
-      const code = r.replicant_code, rep = await this.get('/replicants/' + code), stern = M.starOf(rep.location) || (rep.travel ? null : r.current_star);
-      const [geraete, system] = await Promise.all([this.alle('/devices?limit=100&replicant_code=' + code, 'devices').then(l => this.flotte(code, rep, l)), stern ? this.get('/locations/' + stern).catch(leer) : null]);
-      roh.push({ code, rep, geraete, system: system && system.system_scanned !== false ? system : null, stern });
+    const open = (tutorialSteps.tutorials || []).filter(x => !x.completed && x.available !== false).sort((a, b) => a.order - b.order)[0];
+    const steps = open ? await this.get('/tutorials/' + open.slug) : null, raw = [];
+    for (const r of account.replicants || []) {
+      const code = r.replicant_code, rep = await this.get('/replicants/' + code), star = M.starOf(rep.location) || (rep.travel ? null : r.current_star);
+      const [devices, system] = await Promise.all([this.all('/devices?limit=100&replicant_code=' + code, 'devices').then(l => this.fleet(code, rep, l)), star ? this.get('/locations/' + star).catch(empty) : null]);
+      raw.push({ code, rep, devices, system: system && system.system_scanned !== false ? system : null, star });
     }
-    const echt = new Set(roh.flatMap(e => e.geraete.filter(d => !d.gemerkt).map(d => d.device_code))); for (const e of roh) e.geraete = e.geraete.filter(d => !d.gemerkt || !echt.has(d.device_code)); // inzwischen bei einem anderen Replikanten
-    // Ein Klon kann in einem Gerät wohnen, das einem anderen Replikanten gehört. Nur ein Wirt mit Drucker druckt.
-    const alleG = roh.flatMap(e => e.geraete), einheiten = roh.map(e => { const wirt = alleG.find(d => d.device_code === e.rep.hosted_device_code) || null, eigene = wirt && !e.geraete.length ? [] : M.fleet(e.geraete, e.rep); return { ...e, geraete: eigene.map(d => ({ replicant_code: e.code, ...d })), wirt, druckt: M.druckt(wirt) }; });
-    this.sichern();
-    return { konto, plaene: plan.blueprints || [], inv, verlauf: v, uebung: schritte, einheiten, ziel: this.d.ziel };
+    const real = new Set(raw.flatMap(e => e.devices.filter(d => !d.remembered).map(d => d.device_code))); for (const e of raw) e.devices = e.devices.filter(d => !d.remembered || !real.has(d.device_code)); // with another replicant by now
+    // A clone can live in a device that belongs to another replicant. Only a host with a printer prints.
+    const allDevices = raw.flatMap(e => e.devices), units = raw.map(e => { const host = allDevices.find(d => d.device_code === e.rep.hosted_device_code) || null, ownOnes = host && !e.devices.length ? [] : M.fleet(e.devices, e.rep); return { ...e, devices: ownOnes.map(d => ({ replicant_code: e.code, ...d })), host, isPrinting: M.isPrinting(host) }; });
+    this.save();
+    return { account, plans: plan.blueprints || [], inv, history: v, tutorial: steps, units, goal: this.d.goal };
   }
 
-  sichern() { if (!this.timer) this.timer = setTimeout(() => this.schreiben(), 300); }
-  schreiben() {
-    clearTimeout(this.timer); this.timer = null; this.d.aktualisiert = new Date(this.jetzt()).toISOString();
-    ablegen(this.datei, JSON.stringify(this.d, null, 1));
+  save() { if (!this.timer) this.timer = setTimeout(() => this.writeOut(), 300); }
+  writeOut() {
+    clearTimeout(this.timer); this.timer = null; this.d.updated = new Date(this.now()).toISOString();
+    writeAtomic(this.file, JSON.stringify(this.d, null, 1));
   }
-  async kurz() { const text = kurzlage(await this.lage(), this); ablegen(join(dirname(this.datei), 'summary.md'), text); return text; }
+  async summary() { const text = summaryText(await this.situation(), this); writeAtomic(join(dirname(this.file), 'summary.md'), text); return text; }
 }
 
-function ablegen(datei, text) { mkdirSync(dirname(datei), { recursive: true }); writeFileSync(datei + '.neu', text, { mode: 0o600 }); renameSync(datei + '.neu', datei); }
-function ohneMail(x) {
-  if (Array.isArray(x)) return x.map(ohneMail);
-  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).filter(([k, v]) => !(k === 'email' && typeof v === 'string')).map(([k, v]) => [k, ohneMail(v)]));
+function writeAtomic(file, text) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file + '.new', text, { mode: 0o600 }); renameSync(file + '.new', file); }
+function withoutMail(x) {
+  if (Array.isArray(x)) return x.map(withoutMail);
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).filter(([k, v]) => !(k === 'email' && typeof v === 'string')).map(([k, v]) => [k, withoutMail(v)]));
   return x;
 }
-function termine(x, out) { if (x && typeof x === 'object') for (const k in x) { if ((k === 'arrives_at' || k === 'completes_at') && x[k]) { const z = Date.parse(x[k]); if (z) out.push(z); } else termine(x[k], out); } }
+function dueTimes(x, out) { if (x && typeof x === 'object') for (const k in x) { if ((k === 'arrives_at' || k === 'completes_at') && x[k]) { const z = Date.parse(x[k]); if (z) out.push(z); } else dueTimes(x[k], out); } }
 
-// --- Kurzlage: eine Seite Text, aus der sich der nächste Zug ableiten lässt ---
+// --- Status report: one page of text to derive the next move from ---
 const n1 = n => String(Math.round(n * 10) / 10);
-const mengen = o => M.RES.filter(r => o[r]).map(r => r + ' ' + Math.floor(o[r])).join(', ');
-const dauer = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 120 ? s + ' s' : s < 7200 ? Math.round(s / 60) + ' min' : n1(s / 3600) + ' h'; };
-const imDruck = (E, typ) => [E.rep, ...E.geraete].some(x => x.printing && x.printing.device_type === typ); // bezahlt, also fehlt dafür nichts mehr
-export function vorschlaege(L, E) {
-  const { rep, geraete, system, code } = E, ort = rep.location, out = [];
-  if (!ort || rep.travel) return out;
-  const drohnen = geraete.filter(d => d.device_type === 'mining_drone' && !d.travel), bord = drohnen.filter(d => d.stowed_in_device_code);
-  const guertel = system ? M.stations(system).filter(s => s.belt) : [], hier = guertel.find(g => g.code === ort);
-  const ziel = imDruck(E, L.ziel) ? null : L.plaene.find(b => b.device_type === L.ziel), fehlt = ziel ? M.shortfall(ziel.resources, L.inv[ort]) : {};
+const amounts = o => M.RES.filter(r => o[r]).map(r => r + ' ' + Math.floor(o[r])).join(', ');
+const duration = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 120 ? s + ' s' : s < 7200 ? Math.round(s / 60) + ' min' : n1(s / 3600) + ' h'; };
+const inPrint = (E, type) => [E.rep, ...E.devices].some(x => x.printing && x.printing.device_type === type); // paid for, so nothing is missing for it any more
+export function suggestions(L, E) {
+  const { rep, devices, system, code } = E, place = rep.location, out = [];
+  if (!place || rep.travel) return out;
+  const drones = devices.filter(d => d.device_type === 'mining_drone' && !d.travel), aboard = drones.filter(d => d.stowed_in_device_code);
+  const belt = system ? M.stations(system).filter(s => s.belt) : [], here = belt.find(g => g.code === place);
+  const goal = inPrint(E, L.goal) ? null : L.plans.find(b => b.device_type === L.goal), missing = goal ? M.shortfall(goal.resources, L.inv[place]) : {};
   if (!system) out.push(['Scan system', 'scan ' + code]);
-  if (ziel && hier && E.druckt && !Object.keys(fehlt).length && !rep.printing && !(rep.print_queue || []).length) out.push(['Print goal, everything is here', 'druck ' + code + ' ' + ziel.device_type]);
-  if (hier) {
-    for (const d of bord) out.push(['Deploy drone', 'geraet ' + d.device_code + ' deploy']);
-    const bereit = drohnen.filter(d => d.location === ort && !d.stowed_in_device_code), bedarf = Object.keys(fehlt).length ? fehlt : { structural: 1 };
-    for (const m of M.distribute(bereit, bedarf, hier.belt.resources)) out.push([m.from ? 'Retarget from ' + m.from : 'Put idle drone to work', 'geraet ' + m.d.device_code + ' ' + (m.from ? 'retarget' : 'start_mining') + ' \'{"resource_type":"' + m.to + '"}\'']);
-  } else if (guertel.length && bord.length && !rep.printing) {
-    const wert = g => M.RES.reduce((a, r) => a + (M.LEVEL[g.belt.resources[r]] || 0), 0);
-    const g = guertel.slice().sort((a, b) => wert(b) - wert(a))[0]; out.push(['Travel to the richest belt', 'reise ' + code + ' ' + g.code]);
+  if (goal && here && E.isPrinting && !Object.keys(missing).length && !rep.printing && !(rep.print_queue || []).length) out.push(['Print goal, everything is here', 'print ' + code + ' ' + goal.device_type]);
+  if (here) {
+    for (const d of aboard) out.push(['Deploy drone', 'device ' + d.device_code + ' deploy']);
+    const ready = drones.filter(d => d.location === place && !d.stowed_in_device_code), demand = Object.keys(missing).length ? missing : { structural: 1 };
+    for (const m of M.distribute(ready, demand, here.belt.resources)) out.push([m.from ? 'Retarget from ' + m.from : 'Put idle drone to work', 'device ' + m.d.device_code + ' ' + (m.from ? 'retarget' : 'start_mining') + ' \'{"resource_type":"' + m.to + '"}\'']);
+  } else if (belt.length && aboard.length && !rep.printing) {
+    const worth = g => M.RES.reduce((a, r) => a + (M.LEVEL[g.belt.resources[r]] || 0), 0);
+    const g = belt.slice().sort((a, b) => worth(b) - worth(a))[0]; out.push(['Travel to the richest belt', 'travel ' + code + ' ' + g.code]);
   }
   return out;
 }
-export function kurzlage(L, S) {
-  const jetzt = S.jetzt(), z = [], ms = t => Date.parse(t) - jetzt;
-  z.push('# Status ' + new Date(jetzt).toLocaleString('en-GB', { timeZone: L.konto.timezone }), '', (S.stoerung() ? 'The game server is not available, this is the last known state. Next try in ' + dauer(S.stoerung().warten) : S.live ? 'Event stream live' : 'Event stream not connected') + ', ' + S.d.anfragen.length + ' requests in the last hour. XP ' + (L.konto.experience_points_total || 0) + ', unread messages ' + (L.konto.unread_message_count || 0) + '.');
-  if (L.uebung) { const s = L.uebung.steps || [], j = s.find(x => x.current); z.push('', 'Tutorial ' + L.uebung.name + ': ' + s.filter(x => x.completed).length + ' of ' + s.length + (j ? ', now ' + j.key : '')); }
-  for (const E of L.einheiten) {
-    const { rep, geraete, system, code } = E, ort = rep.location, stock = L.inv[ort] || {}, rate = ort && M.rates(L.verlauf, ort);
+export function summaryText(L, S) {
+  const now = S.now(), z = [], ms = t => Date.parse(t) - now;
+  z.push('# Status ' + new Date(now).toLocaleString('en-GB', { timeZone: L.account.timezone }), '', (S.outage() ? 'The game server is not available, this is the last known state. Next try in ' + duration(S.outage().wait) : S.live ? 'Event stream live' : 'Event stream not connected') + ', ' + S.d.requestTimes.length + ' requests in the last hour. XP ' + (L.account.experience_points_total || 0) + ', unread messages ' + (L.account.unread_message_count || 0) + '.');
+  if (L.tutorial) { const s = L.tutorial.steps || [], j = s.find(x => x.current); z.push('', 'Tutorial ' + L.tutorial.name + ': ' + s.filter(x => x.completed).length + ' of ' + s.length + (j ? ', now ' + j.key : '')); }
+  for (const E of L.units) {
+    const { rep, devices, system, code } = E, place = rep.location, stock = L.inv[place] || {}, rate = place && M.rates(L.history, place);
     z.push('', '## ' + rep.name + ' (' + code + ')', '');
-    z.push('- Location: ' + (rep.travel ? 'travelling to ' + rep.travel.destination + ', ' + dauer(ms(rep.travel.arrives_at)) : 'at ' + ort) + (rep.printing ? '; printing ' + rep.printing.device_type + ', ' + dauer(ms(rep.printing.completes_at)) : E.druckt ? '; printer idle' : '; lives in ' + M.typeName(E.wirt.device_type) + ' ' + E.wirt.device_code + ', no printer') + ((rep.print_queue || []).length ? '; print queue ' + rep.print_queue.map(q => q.device_type).join(', ') : ''));
-    z.push('- System ' + (E.stern || 'none') + ': ' + (system ? M.stations(system).slice(1).map(s => s.code.slice(E.stern.length + 1) + ' ' + (s.belt ? 'belt (' + M.RES.map(r => r.slice(0, 4) + ' ' + s.belt.resources[r]).join(', ') + ')' : (s.kind === 'planet' ? '(planet, ' + s.type + ')' : s.type) + (s.hz ? ', habitable zone' : '') + (s.salvage ? ', salvage' : ''))).join('; ') + (system.life_detected ? '. Life detected' : '') : 'not scanned'));
-    const g = {}; for (const d of geraete) { const k = d.device_type + ' ' + (d.stowed_in_device_code ? 'on board' : d.travel ? 'travelling to ' + d.travel.destination : d.mining ? 'mining ' + d.mining.resource_type + ' at ' + d.location : d.status + ' at ' + d.location); (g[k] = g[k] || []).push(d.device_code); }
+    z.push('- Location: ' + (rep.travel ? 'travelling to ' + rep.travel.destination + ', ' + duration(ms(rep.travel.arrives_at)) : 'at ' + place) + (rep.printing ? '; printing ' + rep.printing.device_type + ', ' + duration(ms(rep.printing.completes_at)) : E.isPrinting ? '; printer idle' : '; lives in ' + M.typeName(E.host.device_type) + ' ' + E.host.device_code + ', no printer') + ((rep.print_queue || []).length ? '; print queue ' + rep.print_queue.map(q => q.device_type).join(', ') : ''));
+    z.push('- System ' + (E.star || 'none') + ': ' + (system ? M.stations(system).slice(1).map(s => s.code.slice(E.star.length + 1) + ' ' + (s.belt ? 'belt (' + M.RES.map(r => r.slice(0, 4) + ' ' + s.belt.resources[r]).join(', ') + ')' : (s.kind === 'planet' ? '(planet, ' + s.type + ')' : s.type) + (s.hz ? ', habitable zone' : '') + (s.salvage ? ', salvage' : ''))).join('; ') + (system.life_detected ? '. Life detected' : '') : 'not scanned'));
+    const g = {}; for (const d of devices) { const k = d.device_type + ' ' + (d.stowed_in_device_code ? 'on board' : d.travel ? 'travelling to ' + d.travel.destination : d.mining ? 'mining ' + d.mining.resource_type + ' at ' + d.location : d.status + ' at ' + d.location); (g[k] = g[k] || []).push(d.device_code); }
     z.push('- Devices: ' + (Object.entries(g).map(([k, c]) => c.length + ' ' + k + ' [' + c.join(' ') + ']').join('; ') || 'none of its own'));
     if (rate && M.RES.some(r => rate[r] > .05)) z.push('- Mining rate per minute: ' + M.RES.filter(r => rate[r] > .05).map(r => r + ' ' + n1(rate[r])).join(', '));
-    const bau = L.plaene.map(b => { const f = M.shortfall(b.resources, stock), k = Object.keys(f), e = k.length ? M.eta(f, rate) : 0; return { b, f, k, e }; }).sort((a, b) => a.k.length - b.k.length);
-    z.push('- Printable: ' + (bau.filter(x => !x.k.length).map(x => x.b.device_type).join(', ') || 'nothing'));
-    const zi = bau.find(x => x.b.device_type === L.ziel); if (zi && imDruck(E, L.ziel)) z.push('- Goal ' + L.ziel + ': being printed'); else if (zi && zi.k.length) z.push('- Goal ' + L.ziel + ': missing ' + mengen(zi.f) + (zi.e !== null ? '; ready in about ' + dauer(zi.e * MIN) : '; time not measurable yet'));
-    const v = vorschlaege(L, E); if (v.length) z.push('', 'Possible moves (node control.js …):', '', ...v.slice(0, 8).map(([t, c]) => '- ' + t + ': `' + c + '`'));
+    const buildable = L.plans.map(b => { const f = M.shortfall(b.resources, stock), k = Object.keys(f), e = k.length ? M.eta(f, rate) : 0; return { b, f, k, e }; }).sort((a, b) => a.k.length - b.k.length);
+    z.push('- Printable: ' + (buildable.filter(x => !x.k.length).map(x => x.b.device_type).join(', ') || 'nothing'));
+    const goalRow = buildable.find(x => x.b.device_type === L.goal); if (goalRow && inPrint(E, L.goal)) z.push('- Goal ' + L.goal + ': being printed'); else if (goalRow && goalRow.k.length) z.push('- Goal ' + L.goal + ': missing ' + amounts(goalRow.f) + (goalRow.e !== null ? '; ready in about ' + duration(goalRow.e * MIN) : '; time not measurable yet'));
+    const v = suggestions(L, E); if (v.length) z.push('', 'Possible moves (node control.js …):', '', ...v.slice(0, 8).map(([t, c]) => '- ' + t + ': `' + c + '`'));
   }
-  const lager = Object.entries(L.inv).filter(([, i]) => mengen(i)); z.push('', '## Inventory', '', ...(lager.length ? lager.map(([o, i]) => '- ' + o + ': ' + mengen(i)) : ['None.']));
-  z.push('', '## Latest events', '', ...S.d.ereignisse.slice(0, 8).map(e => '- ' + String(e.created_at).slice(11, 16) + ' ' + e.event + (e.device_code ? ' ' + e.device_code : '') + (e.location ? ' ' + e.location : '')), '');
+  const storage = Object.entries(L.inv).filter(([, i]) => amounts(i)); z.push('', '## Inventory', '', ...(storage.length ? storage.map(([o, i]) => '- ' + o + ': ' + amounts(i)) : ['None.']));
+  z.push('', '## Latest events', '', ...S.d.events.slice(0, 8).map(e => '- ' + String(e.created_at).slice(11, 16) + ' ' + e.event + (e.device_code ? ' ' + e.device_code : '') + (e.location ? ' ' + e.location : '')), '');
   return z.join('\n');
 }

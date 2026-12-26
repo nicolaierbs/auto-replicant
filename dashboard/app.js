@@ -1,20 +1,20 @@
 import { createApi } from './api.js';
 import { createDemo } from './demo.js';
-import { druckt, RES, RES_NAME, LEVEL, items, inventory, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName } from './model.js';
+import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName } from './model.js';
 
 const $ = id => document.getElementById(id);
-const KEY = 'leitstand.key', PIN = 'leitstand.ziel';
-const store = { get: (s, k) => { try { return s.getItem(k); } catch { return null; } }, set: (s, k, v) => { try { v === null ? s.removeItem(k) : s.setItem(k, v); } catch { /* gesperrt */ } } };
+const KEY = 'control-room.key', PIN = 'control-room.goal';
+const store = { get: (s, k) => { try { return s.getItem(k); } catch { return null; } }, set: (s, k, v) => { try { v === null ? s.removeItem(k) : s.setItem(k, v); } catch { /* blocked */ } } };
 
-// Alles aus der API ist Text: html`` maskiert jeden Wert, nur verschachteltes html`` bleibt Markup.
+// Everything from the API is text: html`` escapes every value, only nested html`` stays markup.
 class Raw { constructor(s) { this.s = s; } }
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const part = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(part).join('') : v === null || v === undefined || v === false ? '' : esc(v);
 const html = (s, ...v) => new Raw(s.reduce((a, x, i) => a + part(v[i - 1]) + x));
 
-const SIMPLE = new Set(['deploy', 'stow', 'recall', 'deactivate', 'scan', 'search', 'activate', 'launch', 'withdraw', 'compact', 'unfurl', 'clear_queue', 'clear_directive', 'decommission']); // Befehle ohne weitere Angaben
+const SIMPLE = new Set(['deploy', 'stow', 'recall', 'deactivate', 'scan', 'search', 'activate', 'launch', 'withdraw', 'compact', 'unfurl', 'clear_queue', 'clear_directive', 'decommission']); // Commands without further details
 const RISKY = new Set(['decommission', 'deactivate', 'withdraw', 'clear_directive', 'compact']);
-// Übungsschritte beschreibt der Server als API-Aufrufe; hier steht, wo der passende Knopf ist.
+// The server describes tutorial steps as API calls; this says where the matching button is.
 const HINT = { scan_system: 'Press “Scan system” at the top.', check_vessel: 'This happens by itself while the page loads.', travel_to_belt: 'Select the asteroid belt on the system map, check the travel time, then depart.', deploy_mining_drone: 'Tick a Mining Drone in the fleet and deploy it.', start_mining: 'Tick the deployed drone, pick a resource and start mining.', check_location_inventory: 'After about a minute of mining, select the belt on the system map.', print_mining_drone: 'Set the Mining Drone as your goal in the printer section and print it once everything is there.' };
 const words = s => String(s || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 const nf = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
@@ -23,11 +23,11 @@ const span = s => { s = Math.max(0, Math.round(s)); return s < 90 ? s + ' s' : s
 const clock = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const enc = encodeURIComponent;
 
-let lokal = false; // läuft der Dienst aus control.js, kommen alle Daten aus seinem Speicher
+let local = false; // with the service from control.js running, all data comes from its store
 let api = null, stop = null, S = null, armed = null, timers = [];
-const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'lädt', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], tut: null, msgs: [], log: [], stars: null, sel: new Set(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null });
+const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], doing: null, msgs: [], log: [], stars: null, sel: new Set(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null });
 
-// --- Laden ---------------------------------------------------------------
+// --- Loading -------------------------------------------------------------
 async function pages(path, key, max = 6) {
   let out = [], cur = null;
   for (let i = 0; i < max; i++) {
@@ -38,7 +38,7 @@ async function pages(path, key, max = 6) {
   }
   return out;
 }
-const karte = () => S.view ? S.viewSys : S.sys; // das System auf der Karte: ein angeklickter Stützpunkt, sonst das des Schiffs
+const mapSystem = () => S.view ? S.viewSys : S.sys; // the system on the map: a clicked foothold, otherwise the one of the vessel
 const LOAD = {
   async me() { S.me = await api.get('/accounts/me'); S.unread = S.me.unread_message_count || 0; if (!S.code) S.code = (S.me.replicants[0] || {}).replicant_code; },
   async rep() {
@@ -48,9 +48,9 @@ const LOAD = {
   },
   async sys() {
     const star = starOf(S.rep && S.rep.location) || (S.me.replicants.find(r => r.replicant_code === S.code) || {}).current_star;
-    if (!star) { S.sysState = 'unterwegs'; return; }
-    try { const r = await api.get('/locations/' + enc(star)); S.sys = r.star && r.system_scanned !== false ? r : null; S.sysState = S.sys ? 'da' : 'neu'; }
-    catch (e) { if (e.status !== 404 && e.status !== 403 && e.status !== 400) throw e; S.sys = null; S.sysState = 'neu'; }
+    if (!star) { S.sysState = 'underway'; return; }
+    try { const r = await api.get('/locations/' + enc(star)); S.sys = r.star && r.system_scanned !== false ? r : null; S.sysState = S.sys ? 'ready' : 'new'; }
+    catch (e) { if (e.status !== 404 && e.status !== 403 && e.status !== 400) throw e; S.sys = null; S.sysState = 'new'; }
     await LOAD.view();
   },
   async view() {
@@ -66,18 +66,18 @@ const LOAD = {
   },
   async devs() {
     const l = await pages('/devices?limit=100&replicant_code=' + enc(S.code), 'devices'), h = S.rep && S.rep.hosted_device_code;
-    S.host = l.find(d => d.device_code === h) || (h && S.me.replicants.length > 1 ? await api.get('/devices/' + enc(h)).catch(() => null) : null); // ein Klon kann in einem Gerät eines anderen Replikanten wohnen
+    S.host = l.find(d => d.device_code === h) || (h && S.me.replicants.length > 1 ? await api.get('/devices/' + enc(h)).catch(() => null) : null); // a clone can live in a device of another replicant
     S.devs = !l.length && S.host && S.host.replicant_code !== S.code ? [] : fleet(l, S.rep); for (const c of S.sel) if (!S.devs.some(d => d.device_code === c)) S.sel.delete(c);
   },
   async inv() { S.inv = inventory({ locations: await pages('/inventory?limit=50', 'locations') }); S.hist.push({ t: Date.now(), inv: S.inv }); while (S.hist.length > 2 && Date.now() - S.hist[0].t > 600000) S.hist.shift(); },
   async bps() { S.bps = (await api.get('/blueprints')).blueprints || []; },
-  async tut() {
+  async doing() {
     const r = await api.get('/tutorials'), cur = (r.tutorials || []).filter(t => !t.completed && t.available !== false).sort((a, b) => a.order - b.order)[0];
-    S.tut = { graduated: r.graduated, count: (r.tutorials || []).length, done: (r.tutorials || []).filter(t => t.completed).length, now: cur ? await api.get('/tutorials/' + enc(cur.slug)) : null };
+    S.doing = { graduated: r.graduated, count: (r.tutorials || []).length, done: (r.tutorials || []).filter(t => t.completed).length, now: cur ? await api.get('/tutorials/' + enc(cur.slug)) : null };
   },
   async msgs() { const r = await api.get('/messages?limit=15&latest=true'); S.msgs = r.messages || []; S.unread = r.unread_message_count ?? S.unread; },
   async log() { S.log = (await api.get('/events?limit=30')).events || []; },
-  async plan() { if (api.local) S.plan = await api.plan(); }, // nur der Dienst kennt Druckliste, Zeitplan und Empfehlungen
+  async plan() { if (api.local) S.plan = await api.plan(); }, // only the service knows the print list, schedule and recommendations
   async stars() { S.stars = (await api.get('/replicants/' + enc(S.code) + '/stars?per_page=12')).stars || []; }
 };
 async function load(...keys) {
@@ -88,7 +88,7 @@ async function load(...keys) {
   if (bad) fail(bad.reason);
   draw();
 }
-// Ereignisse bündeln: jede Art höchstens alle paar Sekunden nachladen, damit das Limit von 120 Lesezugriffen reicht.
+// Bundle events: reload each kind at most every few seconds, so the limit of 120 reads is enough.
 const due = new Set(), last = {};
 let pending = null;
 function want(...keys) { keys.forEach(k => due.add(k)); if (!pending) pending = setTimeout(flush, 900); }
@@ -101,13 +101,13 @@ function flush() {
 }
 const BY_EVENT = { mining: ['inv', 'devs'], salvage: ['inv', 'devs'], travel: ['rep', 'devs'], print: ['rep', 'devs', 'inv'], blueprint: ['bps'], message: ['msgs'], experience: ['me', 'tut'], scan: ['sys', 'place', 'devs'], search: ['place', 'devs'], transport: ['inv', 'devs'], teleport: ['me', 'rep'], story: ['me', 'rep', 'devs'] };
 function onEvent(e) {
-  if (e.event === 'stand.strom') { S.link = e.payload.state; if (S.me) drawHead(); return; }
+  if (e.event === 'state.stream') { S.link = e.payload.state; if (S.me) drawHead(); return; }
   if (S.log.some(x => x.id === e.id)) return;
   S.log.unshift(e); S.log.length = Math.min(S.log.length, 60); drawLog();
   want('plan', ...(BY_EVENT[(e.category || e.event || '').split('.')[0]] || ['devs']));
 }
 
-// --- Handeln -------------------------------------------------------------
+// --- Acting --------------------------------------------------------------
 function say(text, bad) { const n = $('note'); n.innerHTML = text ? html`<p class="${bad ? 'bad' : ''}"><span>${text}</span><button data-a="quiet">Close</button></p>`.s : ''; clearTimeout(say.t); if (text && !bad) say.t = setTimeout(() => say(''), 5000); }
 function fail(e) { if (e.status === 401) { leave('The API key was not accepted.'); return; } say(e.message === 'Failed to fetch' ? 'The game server cannot be reached right now.' : e.message, true); }
 async function act(fn, ok, ...then) { try { const r = await fn(); if (ok) say(typeof ok === 'function' ? ok(r) : ok); await load(...then); return r; } catch (e) { fail(e); } }
@@ -125,14 +125,14 @@ const ACT = {
   quiet: () => say(''),
   leave: () => leave(),
   view: v => {
-    const eigen = v === starOf(here()) || !v; S.view = eigen ? null : v; S.viewSys = null; S.route = null; S.shown = null; S.loc = eigen ? here() : null; draw();
+    const own = v === starOf(here()) || !v; S.view = own ? null : v; S.viewSys = null; S.route = null; S.shown = null; S.loc = own ? here() : null; draw();
     LOAD.view().then(() => { if (S.view === v && S.viewSys && !S.loc) S.loc = (stations(S.viewSys).find(s => s.belt) || stations(S.viewSys)[0] || {}).code || null; draw(); return LOAD.place(); }).then(draw, fail);
   },
   loc: v => { S.loc = v; S.route = null; draw(); LOAD.place().then(draw, fail); },
-  scan: () => act(async () => { const r = await api.post('/replicants/' + enc(S.code) + '/scan'); if (r && r.star && r.planets) { S.sys = r; S.sysState = 'da'; } return r; }, 'System scanned', 'tut', 'me'),
+  scan: () => act(async () => { const r = await api.post('/replicants/' + enc(S.code) + '/scan'); if (r && r.star && r.planets) { S.sys = r; S.sysState = 'ready'; } return r; }, 'System scanned', 'tut', 'me'),
   route: async v => { const r = await act(() => api.post('/replicants/' + enc(S.code) + '/travel', { destination: v, dry_run: true })); if (r) { S.route = { at: Date.now(), to: v, s: r.total_time_seconds, ly: r.total_distance_ly, legs: (r.route || []).length }; draw(); } },
   go: v => {
-    if (!S.route || S.route.to !== v || Date.now() - S.route.at < 1200) return; // Der Abflugknopf erscheint an der Stelle von „Check route“: Doppelklick darf nicht starten
+    if (!S.route || S.route.to !== v || Date.now() - S.route.at < 1200) return; // The departure button appears where “Check route” was: a double click must not launch
     S.route = null; return act(() => api.post('/replicants/' + enc(S.code) + '/travel', { destination: v }), 'Travelling to ' + v, 'rep', 'devs'); },
   noroute: () => { S.route = null; draw(); },
   back: () => act(() => api.del('/replicants/' + enc(S.code) + '/travel'), 'Travel cancelled', 'rep', 'devs'),
@@ -169,7 +169,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'who') { const m = S.me; S.log = []; Object.assign(S, fresh(), { me: m, code: e.target.value, link: S.link }); start(); }
 });
 
-// --- Planung -------------------------------------------------------------
+// --- Planning ------------------------------------------------------------
 const isHost = d => !!d.hosting_replicant || isShip(d);
 const others = () => ((S.me && S.me.replicants) || []).filter(r => r.replicant_code !== S.code);
 const home_ = () => S.host && S.host.device_type !== 'heaven_vessel' ? typeName(S.host.device_type) : 'vessel';
@@ -184,12 +184,12 @@ function planFor() {
 }
 const beltAt = loc => { const s = stations(S.sys).find(x => x.code === loc && x.belt); return s && s.belt.resources; };
 
-// --- Zeichnen ------------------------------------------------------------
+// --- Drawing -------------------------------------------------------------
 const cache = {};
 function put(id, h) {
   const el = $(id); if (cache[id] === h.s) return;
   const f = document.activeElement, inside = f && el.contains(f);
-  if (inside && f.matches('select,input:not([type=checkbox])')) return; // Eingabe nicht unterbrechen
+  if (inside && f.matches('select,input:not([type=checkbox])')) return; // do not interrupt typing
   const mark = inside && (f.id ? '#' + CSS.escape(f.id) : f.dataset.a ? '[data-a="' + CSS.escape(f.dataset.a) + '"][data-v="' + CSS.escape(f.dataset.v || '') + '"]' : f.dataset.dev ? '[data-dev="' + CSS.escape(f.dataset.dev) + '"]' : null);
   const sc = [...el.querySelectorAll('.track,.scrolly')].map(x => [x.scrollLeft, x.scrollTop]);
   el.innerHTML = cache[id] = h.s;
@@ -216,38 +216,38 @@ function drawHead() {
     <span class="stat"><b>${num(m.experience_points_total || 0)}</b> XP</span>
     <span class="end"><span class="stat"><i class="dot ${S.link === 'live' ? '' : 'off'}"></i>${api.demo ? 'Practice mode' : S.link === 'live' ? 'Live' : S.link}</span>${api.local ? '' : btn('leave', '', api.demo ? 'Exit' : 'Sign out')}</span>`);
 }
-// Ganz oben: alle Systeme, in denen ein eigenes FTL Relay oder ein System Hub läuft, dazu die Basis und was gerade eingerichtet wird
+// At the very top: all systems with an FTL Relay of ours or a running System Hub, plus the base and what is being set up
 function drawHolds() {
-  const l = (S.plan || {}).stuetzpunkte || [], orte = ((S.plan || {}).vorkommen || {}).orte || []; $('holds').hidden = !l.length; if (!l.length) return;
+  const l = (S.plan || {}).footholds || [], places = ((S.plan || {}).deposits || {}).places || []; $('holds').hidden = !l.length; if (!l.length) return;
   put('holds', html`<h2>Footholds</h2><div class="holds">${l.map(x => {
-    const dort = orte.filter(o => starOf(o.ort) === x.stern), n = dort.reduce((a, o) => a + o.sites.length, 0), sucht = dort.reduce((a, o) => a + o.sucht, 0);
-    return html`<button class="hold" data-a="view" data-v="${x.stern}" aria-pressed="${(S.view || starOf(here())) === x.stern}" title="Show ${x.stern} on the map"><span><b>${x.stern}</b> <small>${[x.geplant ? 'being set up' : x.basis ? 'home base' : 'foothold', x.wer.length ? x.wer.join(', ') + (x.wer.length > 1 ? ' are here' : ' is here') : '', x.kontakt ? '' : 'out of control range'].filter(Boolean).join(', ')}</small></span>
-      ${x.geplant ? html`<span>${x.geplant.replace(/^next: /, 'Next: ').replace(/^./, c => c.toUpperCase())}</span>` : ''}
-      ${x.miner ? html`<span><b>${x.miner.zahl}</b> ${x.miner.zahl === 1 ? 'Mining Drone' : 'Mining Drones'} <small>${[x.miner.zahl ? (x.miner.baut === x.miner.zahl ? 'all' : x.miner.baut || 'none') + ' mining' : '', x.miner.kommt ? x.miner.kommt + ' to come' : ''].filter(Boolean).join(', ')}</small></span>` : ''}
-      ${x.geraete.length || x.anzahl ? html`<span>${x.geraete.join(', ')}${x.anzahl ? html` <small title="${x.mehr.join(', ')}">and ${x.anzahl} more</small>` : ''}</span>` : ''}${x.zugang ? html`<span><small>${x.zugang} to come</small></span>` : ''}
-      ${x.netz.length || n || sucht ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.geraete.length ? 'no open site' : '', sucht ? sucht + ' searching' : ''].filter(Boolean).join(', ')}${x.netz.map((q, i) => html`${i || x.geraete.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
+    const there = places.filter(o => starOf(o.place) === x.star), n = there.reduce((a, o) => a + o.sites.length, 0), searching = there.reduce((a, o) => a + o.searching, 0);
+    return html`<button class="hold" data-a="view" data-v="${x.star}" aria-pressed="${(S.view || starOf(here())) === x.star}" title="Show ${x.star} on the map"><span><b>${x.star}</b> <small>${[x.planned ? 'being set up' : x.base ? 'home base' : 'foothold', x.who.length ? x.who.join(', ') + (x.who.length > 1 ? ' are here' : ' is here') : '', x.contact ? '' : 'out of control range'].filter(Boolean).join(', ')}</small></span>
+      ${x.planned ? html`<span>${x.planned.replace(/^next: /, 'Next: ').replace(/^./, c => c.toUpperCase())}</span>` : ''}
+      ${x.miner ? html`<span><b>${x.miner.count}</b> ${x.miner.count === 1 ? 'Mining Drone' : 'Mining Drones'} <small>${[x.miner.count ? (x.miner.atWork === x.miner.count ? 'all' : x.miner.atWork || 'none') + ' mining' : '', x.miner.incoming ? x.miner.incoming + ' to come' : ''].filter(Boolean).join(', ')}</small></span>` : ''}
+      ${x.devices.length || x.howMany ? html`<span>${x.devices.join(', ')}${x.howMany ? html` <small title="${x.more.join(', ')}">and ${x.howMany} more</small>` : ''}</span>` : ''}${x.arriving ? html`<span><small>${x.arriving} to come</small></span>` : ''}
+      ${x.network.length || n || searching ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.devices.length ? 'no open site' : '', searching ? searching + ' searching' : ''].filter(Boolean).join(', ')}${x.network.map((q, i) => html`${i || x.devices.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
 }
 function drawLine() {
-  const sys = karte(), st = stations(sys), r = S.rep || {}, t = r.travel, da = x => stationOf(st, x) >= 0, zurueck = S.view ? btn('view', '', 'Back to your vessel', { c: 'link' }) : '';
-  if (S.view && !st.length) { put('line', html`<div class="top"><h2>${S.view}</h2>${zurueck}</div><div class="track"><p>Loading the system map.</p></div>`); return; }
+  const sys = mapSystem(), st = stations(sys), r = S.rep || {}, t = r.travel, present = x => stationOf(st, x) >= 0, back = S.view ? btn('view', '', 'Back to your vessel', { c: 'link' }) : '';
+  if (S.view && !st.length) { put('line', html`<div class="top"><h2>${S.view}</h2>${back}</div><div class="track"><p>Loading the system map.</p></div>`); return; }
   if (!st.length) {
-    put('line', html`<div class="top"><h2>${starOf(r.location) || 'Between the stars'}</h2></div><div class="track"><p>${S.sysState === 'neu' ? 'This system has not been scanned yet. A scan draws the system map.' : t ? 'The system map appears on arrival.' : 'Loading the system map.'}</p>${S.sysState === 'neu' ? html`<p style="margin-top:12px">${btn('scan', '', 'Scan system', { c: 'main', off: !!t })}</p>` : ''}</div>`); return;
+    put('line', html`<div class="top"><h2>${starOf(r.location) || 'Between the stars'}</h2></div><div class="track"><p>${S.sysState === 'new' ? 'This system has not been scanned yet. A scan draws the system map.' : t ? 'The system map appears on arrival.' : 'Loading the system map.'}</p>${S.sysState === 'new' ? html`<p style="margin-top:12px">${btn('scan', '', 'Scan system', { c: 'main', off: !!t })}</p>` : ''}</div>`); return;
   }
   const at = loc => (stationOf(st, loc) + .5) / st.length * 100;
   const sel = stationOf(st, S.loc), on = d => d.location ? stationOf(st, d.location) : -1;
-  put('line', html`<div class="top"><h2>${sys.star.name || sys.star.designation}</h2><small>${st[0].type}${sys.star.temperature_k ? ', ' + num(sys.star.temperature_k) + ' K' : ''}${sys.life_detected ? ', life detected' : ''}. ${st.some(s => s.hz) ? 'The habitable zone is shaded green.' : ''}</small>${zurueck}</div>
-  <div class="track"><div class="stops">${t && da(t.origin) && da(t.destination) ? html`<span class="ship" data-from="${at(t.origin)}" data-to="${at(t.destination)}" data-t0="${Date.parse(t.departed_at)}" data-t1="${Date.parse(t.arrives_at)}">${r.name}</span>` : r.location && da(r.location) ? html`<span class="ship" style="left:${at(r.location)}%">${r.name}</span>` : ''}
+  put('line', html`<div class="top"><h2>${sys.star.name || sys.star.designation}</h2><small>${st[0].type}${sys.star.temperature_k ? ', ' + num(sys.star.temperature_k) + ' K' : ''}${sys.life_detected ? ', life detected' : ''}. ${st.some(s => s.hz) ? 'The habitable zone is shaded green.' : ''}</small>${back}</div>
+  <div class="track"><div class="stops">${t && present(t.origin) && present(t.destination) ? html`<span class="ship" data-from="${at(t.origin)}" data-to="${at(t.destination)}" data-t0="${Date.parse(t.departed_at)}" data-t1="${Date.parse(t.arrives_at)}">${r.name}</span>` : r.location && present(r.location) ? html`<span class="ship" style="left:${at(r.location)}%">${r.name}</span>` : ''}
   ${st.map((s, i) => {
     const n = S.devs.filter(d => !isShip(d) && on(d) === i).length, q = Object.entries(S.inv).filter(([l]) => stationOf(st, l) === i).reduce((a, [, x]) => a + RES.reduce((b, k) => b + (x[k] || 0), 0), 0);
     return html`<button class="stop ${s.hz ? 'hz' : ''}" data-a="loc" data-v="${s.code}" aria-pressed="${sel === i}">${glyph(s)}<b>${s.name || (!i ? s.code : (s.kind === 'planet' ? 'Planet ' : '') + s.code.slice(st[0].code.length + 1))}</b><small>${words(s.type)}${s.au ? ', ' + num(s.au) + ' AU' : ''}</small>${n || q ? html`<small class="has">${n ? html`<span>${n} ${n === 1 ? 'device' : 'devices'}</span>` : ''} ${q ? html`<span>${num(q)} in stock</span>` : ''}</small>` : ''}</button>`;
   })}</div></div>`);
-  if (r.location && !S.view && S.shown !== r.location) { // eigenen Standort ins Bild holen, danach darf man frei scrollen
+  if (r.location && !S.view && S.shown !== r.location) { // bring our own place into view, after that scrolling is free
     S.shown = r.location; const tr = $('line').querySelector('.track'), el = $('line').querySelectorAll('.stop')[stationOf(st, r.location)];
     if (tr && el) tr.scrollLeft = el.offsetLeft + el.offsetWidth / 2 - tr.clientWidth / 2;
   }
 }
 function drawPlace() {
-  const l = S.loc, st = stations(karte()), s = st[stationOf(st, l)], p = S.place || {}, belt = (s && s.code === l && s.belt && s.belt.resources) || (p.belt && p.belt.resources);
+  const l = S.loc, st = stations(mapSystem()), s = st[stationOf(st, l)], p = S.place || {}, belt = (s && s.code === l && s.belt && s.belt.resources) || (p.belt && p.belt.resources);
   const body = p.planet || p.moon || {}, t = S.rep && S.rep.travel;
   if (!l) return put('place', html`<h2>Location</h2><p>Select a stop on the system map.</p>`);
   put('place', html`<div><h2>${l}</h2><small>${s ? words(s.type) : ''}${s && s.moons ? ', ' + s.moons + (s.moons === 1 ? ' moon' : ' moons') : ''}${s && s.salvage ? ', salvage' : ''}${body.surface_temp_c !== undefined && body.surface_temp_c !== null ? ', ' + num(body.surface_temp_c) + ' °C' : ''}</small></div>
@@ -264,24 +264,24 @@ function devState(d) {
   if (d.printing) return html`Printing ${typeName(d.printing.device_type)}, ${left(d.printing.completes_at)}`;
   return words(d.status);
 }
-// Eine Zeile: was es gerade tut, und dahinter, was der Plan als Nächstes vorhat
-const job = j => html`${j.jetzt.text}${j.jetzt.bis ? html`, until ${when(j.jetzt.bis, j.jetzt.etwa)}` : ''}${j.danach.map(q => html`<small>then ${q.text}${q.ab ? html` ${when(q.ab, q.etwa)}` : q.nach ? ' after ' + q.nach : ''}</small>`)}`;
+// One line: what it is doing now, and behind it what the plan has in mind next
+const job = j => html`${j.now.text}${j.now.until ? html`, until ${when(j.now.until, j.now.approx)}` : ''}${j.afterwards.map(q => html`<small>then ${q.text}${q.start ? html` ${when(q.start, q.approx)}` : q.to ? ' after ' + q.to : ''}</small>`)}`;
 const worn = n => n < 100 ? html`<em>${Math.floor(n)}%</em>` : html`<em></em>`;
 function drawFleet() {
-  const plan = Object.fromEntries(((S.plan || {}).geraete || []).map(d => [d.code, d])), more = Object.values(plan).filter(j => !S.devs.some(d => d.device_code === j.code));
+  const plan = Object.fromEntries(((S.plan || {}).devices || []).map(d => [d.code, d])), more = Object.values(plan).filter(j => !S.devs.some(d => d.device_code === j.code));
   const what = d => { const j = plan[d.device_code], t = j ? job(j) : devState(d); return html`${t}${d.location && !(t instanceof Raw ? t.s : t).includes(d.location) && !d.stowed_in_device_code ? html` <small>at ${d.location}</small>` : ''}`; };
   const g = {}; for (const d of S.devs) (g[d.device_type] = g[d.device_type] || []).push(d);
   const sel = chosen(), can = [...new Set(sel.flatMap(commands))], simple = can.filter(c => SIMPLE.has(c)), other = can.filter(c => !SIMPLE.has(c) && !['start_mining', 'retarget', 'travel', ...(others().length ? ['change_owner'] : [])].includes(c));
   put('fleet', html`<div class="row between"><h2>Fleet</h2><small>${S.devs.filter(d => !isShip(d)).length} devices${S.devs.some(isShip) ? ' and your ' + home_() : ''}. Tick devices to give them commands.</small></div>
     ${sel.length ? html`<div class="box"><div class="row between"><b>${sel.length} selected</b>${btn('none', '', 'Clear selection', { c: 'link' })}</div>
       ${can.includes('start_mining') || can.includes('retarget') ? html`<div class="row"><select id="mineres" aria-label="Resource">${RES.map(r => html`<option value="${r}" ${r === S.mineRes ? html`selected` : ''}>${RES_NAME[r]}</option>`)}</select>${btn('mine', '', 'Start mining', { c: 'main' })}</div>` : ''}
-      ${can.includes('travel') ? html`<div class="row"><input id="sendto" list="dests" value="${S.loc || ''}" aria-label="Destination"><datalist id="dests">${stations(karte()).map(s => html`<option value="${s.code}">`)}</datalist>${btn('send', '', 'Travel')}</div>` : ''}
+      ${can.includes('travel') ? html`<div class="row"><input id="sendto" list="dests" value="${S.loc || ''}" aria-label="Destination"><datalist id="dests">${stations(mapSystem()).map(s => html`<option value="${s.code}">`)}</datalist>${btn('send', '', 'Travel')}</div>` : ''}
       <div class="row">${simple.map(c => btn('cmd', c, words(c), { c: c === 'decommission' ? 'warn' : '', sure: RISKY.has(c) || (c !== 'scan' && sel.some(d => d.device_type === 'system_ward')) }))}</div>
       ${others().length ? html`<div class="row">${others().length > 1 ? html`<select id="giveto" aria-label="New owner">${others().map(r => html`<option value="${r.replicant_code}">${r.name}</option>`)}</select>` : ''}${btn('give', others()[0].replicant_code, others().length > 1 ? 'Hand over' : 'Hand over to ' + others()[0].name, { sure: 1 })}</div>` : ''}
       ${other.length ? html`<small>Also available as a direct API call: ${other.join(', ')}</small>` : ''}</div>` : S.devs.length ? '' : html`<p>No devices yet.</p>`}
     <div class="types">${Object.entries(g).sort((a, b) => b[1].length - a[1].length).map(([t, list]) => html`<div class="type"><div class="row between"><h3>${typeName(t)}${list.length > 1 ? html` <small>${list.length}</small>` : ''}</h3>${list.length > 1 ? btn('all', list.map(d => d.device_code).join(','), list.every(d => S.sel.has(d.device_code)) ? 'None' : 'All', { c: 'link' }) : ''}</div>
       ${list.map(d => html`<label class="dev"><input type="checkbox" data-dev="${d.device_code}" ${S.sel.has(d.device_code) ? html`checked` : ''}><code>${d.device_code}</code><span>${what(d)}</span>${worn(d.operational_capacity)}</label>`)}</div>`)}
-      ${more.length ? html`<div class="type"><h3>${(S.plan.replikanten || []).length > 1 ? 'Other replicants' : 'Also yours'}</h3>${more.map(j => html`<div class="dev"><i></i><code>${j.code}</code><span>${typeName(j.typ)}${j.von ? ' of ' + j.von : ''}: ${job(j)}</span>${worn(j.kap)}</div>`)}</div>` : ''}</div>`);
+      ${more.length ? html`<div class="type"><h3>${(S.plan.replicants || []).length > 1 ? 'Other replicants' : 'Also yours'}</h3>${more.map(j => html`<div class="dev"><i></i><code>${j.code}</code><span>${typeName(j.type)}${j.from ? ' of ' + j.from : ''}: ${job(j)}</span>${worn(j.capacity)}</div>`)}</div>` : ''}</div>`);
 }
 function drawMake() {
   const loc = here(), stock = S.inv[loc] || {}, r = S.rep || {}, P = planFor(), miners = loc ? minersAt(loc).filter(d => d.mining) : [];
@@ -290,7 +290,7 @@ function drawMake() {
   const row = b => { const miss = shortfall(b.resources, stock), n = Object.keys(miss).length, pin = b.device_type === S.pin; return html`<tr class="${pin ? 'pin' : ''}"><th>${typeName(b.device_type)}</th>${RES.map(k => html`<td class="${miss[k] ? 'no' : ''}">${(b.resources || {})[k] ? num(b.resources[k]) : ''}</td>`)}<td>${span(b.print_time || 0)}</td><td class="do">${btn('print', b.device_type, n ? 'Queue' : 'Print', { off: !loc })}${btn('pin', b.device_type, pin ? 'No goal' : 'Goal', { c: 'link' })}</td></tr>`; };
   const goal = b => { const miss = shortfall(b.resources, stock), n = Object.keys(miss).length, w = n ? eta(miss, rate) : 0; return html`<p><b>Goal ${typeName(b.device_type)}</b>: ${!n ? 'everything is here, ready to print.' : 'missing ' + Object.entries(miss).map(([k, v]) => num(v) + ' ' + (RES_NAME[k] || k)).join(', ') + '. ' + (w !== null ? 'At the current mining rate, ready in about ' + span(w * 60) + '.' : !rate ? 'Measuring the mining rate.' : 'Not being mined here: ' + Object.keys(miss).filter(k => !(rate[k] > 0)).map(k => RES_NAME[k] || k).join(', ') + '.')}${P.moves.length && !S.plan ? html` <small>Suggestion: ${P.moves.map(m => m.d.device_code + ' to ' + RES_NAME[m.to]).join(', ')}</small> ${btn('spread', '', P.moves.length === 1 ? 'Retarget 1 drone' : 'Retarget ' + P.moves.length + ' drones')}` : ''}</p>`; };
   const list = S.bps.slice().sort((a, b) => (b.device_type === S.pin) - (a.device_type === S.pin) || Object.keys(shortfall(a.resources, stock)).length - Object.keys(shortfall(b.resources, stock)).length);
-  if (!druckt(S.host)) return put('make', html`<h2>Printer</h2><p>${r.name} lives in a ${home_()}, which has no printer. The print list in the schedule runs on your other printers.</p>`);
+  if (!isPrinting(S.host)) return put('make', html`<h2>Printer</h2><p>${r.name} lives in a ${home_()}, which has no printer. The print list in the schedule runs on your other printers.</p>`);
   put('make', html`<div class="row between"><h2>Printer</h2><small>${loc ? 'Inventory at ' + loc : 'The printer rests while travelling'}</small></div>
     ${r.printing ? html`<div class="box"><span>Printing <b>${typeName(r.printing.device_type)}</b>, ${left(r.printing.completes_at)}</span>${prog(r.printing.started_at, r.printing.completes_at)}${btn('cancel', '', 'Cancel', { sure: 1 })}</div>` : ''}
     ${(r.print_queue || []).length ? html`<div class="box"><span>Print queue: ${r.print_queue.map(q => typeName(q.device_type)).join(', ')}</span>${btn('clearq', '', 'Clear queue', { sure: 1 })}</div>` : ''}
@@ -300,32 +300,32 @@ function drawMake() {
 }
 const heads = (first, more = '') => html`<thead><tr><th>${first}</th>${RES.map(r => html`<th>${RES_NAME[r]}</th>`)}${more}</tr></thead>`;
 function drawSites() {
-  const v = (S.plan || {}).vorkommen, base = (S.plan && S.plan.ort) || here(), rate = here() && rates(S.hist, here()), cells = (m, no = () => false) => RES.map(r => html`<td class="${no(r) ? 'no' : ''}">${m[r] ? num(Math.floor(m[r])) : ''}</td>`), sum = l => l.reduce((a, m) => { for (const r in m) a[r] = (a[r] || 0) + m[r]; return a; }, {});
+  const v = (S.plan || {}).deposits, base = (S.plan && S.plan.place) || here(), rate = here() && rates(S.hist, here()), cells = (m, no = () => false) => RES.map(r => html`<td class="${no(r) ? 'no' : ''}">${m[r] ? num(Math.floor(m[r])) : ''}</td>`), sum = l => l.reduce((a, m) => { for (const r in m) a[r] = (a[r] || 0) + m[r]; return a; }, {});
   const stock = Object.entries(S.inv).filter(([, m]) => RES.some(r => m[r] >= 1)).sort(([a], [b]) => (b === base) - (a === base) || a.localeCompare(b));
-  const places = v ? v.orte : ((S.place || {}).resource_sites || []).length ? [{ ort: S.loc, abbau: {}, sites: S.place.resource_sites.map(x => ({ name: x.name || x.designation, rest: x.resources_remaining_pct || {}, prozent: true })) }] : [], left_ = sum(places.flatMap(o => o.sites).filter(x => !x.prozent).map(x => x.rest)), need = v ? v.fehlt : {}, n = places.reduce((a, o) => a + o.sites.length, 0);
-  const about = o => [o.sites.length ? '' : 'no open site', ...Object.entries(o.abbau).map(([r, k]) => k + ' mining ' + RES_NAME[r]), o.sucht ? o.sucht + ' searching' : '', o.stand && Date.now() - o.stand > 900000 ? 'as of ' + clock(o.stand) : ''].filter(Boolean).join(', ');
+  const places = v ? v.places : ((S.place || {}).resource_sites || []).length ? [{ place: S.loc, minedBy: {}, sites: S.place.resource_sites.map(x => ({ name: x.name || x.designation, rest: x.resources_remaining_pct || {}, percent: true })) }] : [], left_ = sum(places.flatMap(o => o.sites).filter(x => !x.percent).map(x => x.rest)), need = v ? v.missing : {}, n = places.reduce((a, o) => a + o.sites.length, 0);
+  const about = o => [o.sites.length ? '' : 'no open site', ...Object.entries(o.minedBy).map(([r, k]) => k + ' mining ' + RES_NAME[r]), o.searching ? o.searching + ' searching' : '', o.asOf && Date.now() - o.asOf > 900000 ? 'as of ' + clock(o.asOf) : ''].filter(Boolean).join(', ');
   put('sites', html`<h2>Stock and sites</h2><div class="wide"><table>${heads('In stock')}<tbody>${stock.length ? stock.map(([l, m]) => html`<tr><th>${l}</th>${cells(m)}</tr>`) : html`<tr><td colspan="7">Nothing stored yet.</td></tr>`}
     ${rate && RES.some(r => rate[r] > .05) ? html`<tr class="dim"><th>Mined per minute</th>${RES.map(r => html`<td>${rate[r] > .05 ? '+' + num(rate[r]) : ''}</td>`)}</tr>` : ''}
     ${Object.keys(need).length ? html`<tr><th>Print list lacks</th>${cells(need, r => need[r] > 0)}</tr>` : ''}</tbody>
     <thead><tr><th colspan="7">${n ? 'Left in ' + (n === 1 ? '1 open site' : n + ' open sites') : 'No open sites known'}</th></tr></thead>
-    ${places.map(o => html`<tbody><tr class="place"><th colspan="7">${o.ort} <small>${about(o)}</small></th></tr>${o.sites.map(x => html`<tr><th>${x.name}</th>${x.prozent ? RES.map(r => html`<td>${x.rest[r] ? num(x.rest[r]) + '%' : ''}</td>`) : cells(x.rest)}</tr>`)}</tbody>`)}
+    ${places.map(o => html`<tbody><tr class="place"><th colspan="7">${o.place} <small>${about(o)}</small></th></tr>${o.sites.map(x => html`<tr><th>${x.name}</th>${x.percent ? RES.map(r => html`<td>${x.rest[r] ? num(x.rest[r]) + '%' : ''}</td>`) : cells(x.rest)}</tr>`)}</tbody>`)}
     ${v ? html`<tbody><tr class="sum"><th>All sites</th>${RES.map(r => html`<td class="${need[r] > (left_[r] || 0) ? 'no' : ''}">${num(left_[r] || 0)}</td>`)}</tr></tbody>` : ''}</table></div>
-    ${v && v.leer.length ? html`<details><summary>${v.leer.reduce((a, o) => a + o.namen.length, 0)} closed sites</summary>${v.leer.map(o => html`<p><small>${o.ort}: ${o.namen.join(', ')}</small></p>`)}</details>` : ''}`);
+    ${v && v.empty.length ? html`<details><summary>${v.empty.reduce((a, o) => a + o.names.length, 0)} closed sites</summary>${v.empty.map(o => html`<p><small>${o.place}: ${o.names.join(', ')}</small></p>`)}</details>` : ''}`);
 }
 function drawGoal() {
-  const t = S.tut;
+  const t = S.doing;
   put('goal', html`<h2>Tutorial</h2>${!t ? html`<p>Loading.</p>` : t.now ? html`<h3>${t.now.name} <small>${(t.now.steps || []).filter(s => s.completed).length} of ${(t.now.steps || []).length}</small></h3><div class="scrolly"><ul class="steps">${(t.now.steps || []).map(s => html`<li class="${s.completed ? 'done' : s.current ? 'now' : ''}"><span>${s.description}${s.current && (HINT[s.key] || s.hint) ? html` <small>${HINT[s.key] || s.hint}</small>` : ''}</span></li>`)}</ul></div>` : html`<p>${t.graduated || t.done ? 'All tutorials are complete.' : 'No tutorial is open right now.'}</p>`}`);
 }
 const evText = e => { const p = e.payload || {}; return [typeName(e.device_type || ''), p.device_type && p.device_type !== e.device_type ? typeName(p.device_type) : '', RES_NAME[p.resource_type] || p.resource_type, p.destination || p.target || p.site, p.amount && '+' + p.amount, p.title].filter(x => x && typeof x !== 'object').join(', '); };
 function drawLog() { put('log', html`<h2>Events</h2><div class="scrolly">${S.log.length ? S.log.map(e => html`<p><small>${clock(e.created_at)}</small> <b>${words(String(e.event).replace(/[._]/g, ' '))}</b> ${evText(e)}</p>`) : html`<p>Quiet so far.</p>`}</div>`); }
 function drawStars() { put('stars', html`<h2>Nearby stars</h2>${S.stars ? html`<div class="scrolly">${S.stars.map(s => { const cur = s.designation === starOf(here()); return html`<div class="star"><span><b>${s.designation}</b> <small>${num(s.distance_from_replicant)} ly, ${span(s.estimated_travel_time || 0)}, about ${s.estimated_planets ?? '?'} ${s.estimated_planets === 1 ? 'planet' : 'planets'}</small></span>${cur ? html`<small>here</small>` : S.route && S.route.to === s.designation ? html`<span class="row">${btn('noroute', '', 'Stay')}${btn('go', s.designation, 'Leave system: ' + span(S.route.s), { c: 'main', sure: 1 })}</span>` : btn('route', s.designation, 'Check route')}</div>`; })}</div>` : btn('near', '', 'Look around')}`); }
 function drawMail() { put('mail', html`<div class="row between"><h2>Messages</h2>${S.unread ? html`<small>${S.unread} unread</small>` : ''}</div><div class="scrolly">${S.msgs.length ? S.msgs.map(m => html`<details ${m.is_read ? '' : html`open`}><summary><b>${m.title}</b> <small>${new Date(m.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</small></summary><p>${m.body}</p></details>`) : html`<p>No messages.</p>`}</div>${S.unread ? btn('read', '', 'Mark all as read') : ''}`); }
-// --- Eingabefeld, Empfehlungen, Zeitplan (nur mit dem Dienst) ---
+// --- Prompt box, recommendations, schedule (only with the service) ---
 let busy = false;
 async function ask(text, ok = false) {
   if (busy || !text) return;
   const b = $('prompt').querySelector('button'); busy = true; b.disabled = true; b.textContent = 'Working …';
-  try { const r = await api.ask(text, ok); if (!S) return; S.ask = r.frage ? { text: r.befehl || text, label: r.frage, note: r.hinweis || r.text } : null; await load('plan', 'rep', 'devs', 'inv'); }
+  try { const r = await api.ask(text, ok); if (!S) return; S.ask = r.question ? { text: r.command || text, label: r.question, note: r.hint || r.text } : null; await load('plan', 'rep', 'devs', 'inv'); }
   catch (e) { fail(e); } finally { busy = false; b.disabled = false; b.textContent = 'Send'; }
 }
 $('prompt').addEventListener('submit', e => {
@@ -337,34 +337,34 @@ $('prompt').addEventListener('submit', e => {
 const when = (t, about) => html`<time datetime="${new Date(t).toISOString()}">${about ? '~' : ''}${clock(t)}</time>`;
 function drawAsk() {
   put('sure', S.ask ? html`<div class="box"><span>${S.ask.note}</span><div class="row">${btn('yes', '', S.ask.label, { c: 'main' })}${btn('no', '', 'Cancel')}</div></div>` : html``);
-  const l = S.plan.log.slice(0, 24); // Neuestes oben, aber jede Frage über ihrer Antwort
-  for (let i = 0; i < l.length - 1; i++) if (l[i].wer === 'room' && l[i + 1].wer === 'you') { [l[i], l[i + 1]] = [l[i + 1], l[i]]; i++; }
-  put('talk', l.length ? html`<div class="scrolly">${l.map(x => html`<p class="${x.wer}"><small>${when(x.t)}${x.wer === 'you' ? ' You' : x.wer === 'plan' ? ' Plan' : ''}</small> ${x.text}</p>`)}</div>` : html``);
+  const l = S.plan.log.slice(0, 24); // Newest on top, but every question above its answer
+  for (let i = 0; i < l.length - 1; i++) if (l[i].who === 'room' && l[i + 1].who === 'you') { [l[i], l[i + 1]] = [l[i + 1], l[i]]; i++; }
+  put('talk', l.length ? html`<div class="scrolly">${l.map(x => html`<p class="${x.who}"><small>${when(x.t)}${x.who === 'you' ? ' You' : x.who === 'plan' ? ' Plan' : ''}</small> ${x.text}</p>`)}</div>` : html``);
 }
 function drawRecs() {
-  const l = S.plan.empfehlungen;
-  put('recs', html`<h2>Recommendations</h2><div>${l.length ? l.map(e => html`<div class="job"><span><small>${when(e.t)}</small> ${e.text}${e.am ? html` <small>Possible from ${when(e.am, true)}</small>` : ''}</span><span class="row">${e.befehl && !(e.am > Date.now()) ? btn('ask', e.befehl, 'Do it') : ''}${btn('ask', 'dismiss ' + e.id, 'Dismiss', { c: 'link' })}</span></div>`) : html`<p>Nothing to recommend right now.</p>`}</div>`);
+  const l = S.plan.recommendations;
+  put('recs', html`<h2>Recommendations</h2><div>${l.length ? l.map(e => html`<div class="job"><span><small>${when(e.t)}</small> ${e.text}${e.dueAt ? html` <small>Possible from ${when(e.dueAt, true)}</small>` : ''}</span><span class="row">${e.command && !(e.dueAt > Date.now()) ? btn('ask', e.command, 'Do it') : ''}${btn('ask', 'dismiss ' + e.id, 'Dismiss', { c: 'link' })}</span></div>`) : html`<p>Nothing to recommend right now.</p>`}</div>`);
 }
 function drawJobs() {
-  const p = S.plan, full = p.drucke.length || p.laufende.length, order = (title, text, v, label) => html`<div class="job"><span><b>${title}</b> <small>${text}</small></span>${btn('ask', v, label, { c: 'link' })}</div>`;
-  put('jobs', html`<div class="row between"><h2>Schedule</h2>${p.an ? btn('ask', 'pause', 'Pause plan') : p.drucke.length || p.transporte.length || p.geraete.some(d => d.danach.some(q => q.text === 'Repair')) ? btn('ask', 'resume', 'Resume plan', { c: 'main' }) : ''}</div>
-    ${!p.an && p.grund ? html`<p class="err">Paused: ${p.grund}</p>` : p.wartet ? html`<p class="err">${p.wartet}</p>` : ''}
+  const p = S.plan, full = p.prints.length || p.ongoing.length, order = (title, text, v, label) => html`<div class="job"><span><b>${title}</b> <small>${text}</small></span>${btn('ask', v, label, { c: 'link' })}</div>`;
+  put('jobs', html`<div class="row between"><h2>Schedule</h2>${p.on ? btn('ask', 'pause', 'Pause plan') : p.prints.length || p.transports.length || p.devices.some(d => d.afterwards.some(q => q.text === 'Repair')) ? btn('ask', 'resume', 'Resume plan', { c: 'main' }) : ''}</div>
+    ${!p.on && p.reason ? html`<p class="err">Paused: ${p.reason}</p>` : p.waiting ? html`<p class="err">${p.waiting}</p>` : ''}
     <div><h3>Printer queue</h3>
-      ${p.laufende.map(l => html`<div class="job"><span><b>${typeName(l.typ)}</b> <small>${l.wo || ''}</small></span><span>until ${when(l.bis)}</span><div class="bar"><i data-t0="${l.von}" data-t1="${l.bis}" style="width:0"></i></div></div>`)}
-      ${p.drucke.map(d => html`<div class="job"><span><b>${typeName(d.typ)}</b> <small>${[d.wo, d.von ? '' : d.grund.replace(/^./, c => c.toLowerCase()), d.status === 'planned' ? '' : d.status].filter(Boolean).join(', ')}</small></span><span>${d.von ? html`${when(d.von, true)} to ${when(d.bis, true)}` : ''}</span></div>`)}
+      ${p.ongoing.map(l => html`<div class="job"><span><b>${typeName(l.type)}</b> <small>${l.where || ''}</small></span><span>until ${when(l.until)}</span><div class="bar"><i data-t0="${l.from}" data-t1="${l.until}" style="width:0"></i></div></div>`)}
+      ${p.prints.map(d => html`<div class="job"><span><b>${typeName(d.type)}</b> <small>${[d.where, d.from ? '' : d.reason.replace(/^./, c => c.toLowerCase()), d.status === 'planned' ? '' : d.status].filter(Boolean).join(', ')}</small></span><span>${d.from ? html`${when(d.from, true)} to ${when(d.until, true)}` : ''}</span></div>`)}
       ${full ? '' : html`<p><small>Nothing to print. Type “print mining drone” to add something.</small></p>`}</div>
-    ${p.klon ? order('Copy your replicant into the System Hub', p.klon, 'cancel replicate', 'Cancel') : ''}
-    ${p.umzug ? order('Move the System Hub to ' + p.umzug.ziel + ' and activate it', p.umzug.text, 'cancel hub move', 'Cancel') : ''}
-    ${p.abflug ? order('Departure to ' + p.abflug, 'once the printer is done', 'stay', 'Stay here') : ''}
-    ${p.helfen ? order('Complete “' + p.helfen.titel + '” at ' + p.helfen.ort, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}
-    ${p.kundschaft ? order('Scouting tour', p.kundschaft, 'cancel scouting', 'Cancel') : ''}
-    ${(p.lieferungen || []).map(x => order((x.bake ? 'FTL Beacon for ' : 'Drones for ') + x.stern, x.text, 'cancel delivery to ' + x.stern, 'Cancel'))}
-    ${p.stuetzpunkt ? order('Foothold at ' + p.stuetzpunkt.stern, p.stuetzpunkt.text, 'cancel foothold', 'Cancel') : ''}
-    ${(p.ziele || []).length > 1 ? html`<div><h3>Goals</h3>${p.ziele.map((z, i) => html`<div class="job"><span><b>${typeName(z.typ)}</b> <small>${z.druckt ? html`Being printed until ${when(z.druckt)}` : z.fehlt ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.fehlt : 'All materials are here'}</small></span></div>`)}</div>` : ''}
-    ${p.transporte.length ? html`<div><h3>Transports</h3>${p.transporte.map(a => html`<div class="job"><span>${a.von} to ${a.nach} <small>${[a.fern ? 'automatic supply' : a.pflege ? 'hub upkeep' : '', a.geliefert ? 'delivered ' + a.geliefert : ''].filter(Boolean).join(', ')}</small></span><span>${a.offen ? a.offen + ' to load' : 'last load on the way'}</span></div>`)}</div>` : ''}
-    ${(p.replikanten || []).length > 1 ? html`<div><h3>Replicants</h3>${p.replikanten.map(r => html`<div class="job"><span><b>${r.name}</b> <small>${[r.plan ? 'its vessel helps with the print list' : r.geraete + (r.geraete === 1 ? ' device' : ' devices'), r.wirt ? 'in ' + typeName(r.wirt.typ) + ' ' + r.wirt.code : ''].filter(Boolean).join(', ')}</small></span><span>${(r.faehrt ? 'to ' : 'at ') + (r.ort || 'an unknown place')}</span></div>`)}</div>` : ''}
-    <div><h3>Automatic <small>filled is on${p.an ? '' : ', but waits while the plan is paused'}</small></h3><div class="row togs">${p.auto.map(a => html`<button class="tog" data-a="ask" data-v="${a.befehl}" aria-pressed="${!!a.an}" title="${a.text}">${words(a.befehl.replace(/ (on|off)$/, ''))}</button>`)}</div></div>
-    <small>Times with ~ are estimates.${p.wach ? ' Your Mac stays awake while the plan has work.' : ''}</small>`);
+    ${p.clone ? order('Copy your replicant into the System Hub', p.clone, 'cancel replicate', 'Cancel') : ''}
+    ${p.hubMove ? order('Move the System Hub to ' + p.hubMove.goal + ' and activate it', p.hubMove.text, 'cancel hub move', 'Cancel') : ''}
+    ${p.departure ? order('Departure to ' + p.departure, 'once the printer is done', 'stay', 'Stay here') : ''}
+    ${p.assist ? order('Complete “' + p.assist.title + '” at ' + p.assist.place, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}
+    ${p.scouting ? order('Scouting tour', p.scouting, 'cancel scouting', 'Cancel') : ''}
+    ${(p.deliveries || []).map(x => order((x.beacon ? 'FTL Beacon for ' : 'Drones for ') + x.star, x.text, 'cancel delivery to ' + x.star, 'Cancel'))}
+    ${p.foothold ? order('Foothold at ' + p.foothold.star, p.foothold.text, 'cancel foothold', 'Cancel') : ''}
+    ${(p.goals || []).length > 1 ? html`<div><h3>Goals</h3>${p.goals.map((z, i) => html`<div class="job"><span><b>${typeName(z.type)}</b> <small>${z.isPrinting ? html`Being printed until ${when(z.isPrinting)}` : z.missing ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.missing : 'All materials are here'}</small></span></div>`)}</div>` : ''}
+    ${p.transports.length ? html`<div><h3>Transports</h3>${p.transports.map(a => html`<div class="job"><span>${a.from} to ${a.to} <small>${[a.remote ? 'automatic supply' : a.upkeep ? 'hub upkeep' : '', a.delivered ? 'delivered ' + a.delivered : ''].filter(Boolean).join(', ')}</small></span><span>${a.open ? a.open + ' to load' : 'last load on the way'}</span></div>`)}</div>` : ''}
+    ${(p.replicants || []).length > 1 ? html`<div><h3>Replicants</h3>${p.replicants.map(r => html`<div class="job"><span><b>${r.name}</b> <small>${[r.plan ? 'its vessel helps with the print list' : r.devices + (r.devices === 1 ? ' device' : ' devices'), r.host ? 'in ' + typeName(r.host.type) + ' ' + r.host.code : ''].filter(Boolean).join(', ')}</small></span><span>${(r.driving ? 'to ' : 'at ') + (r.place || 'an unknown place')}</span></div>`)}</div>` : ''}
+    <div><h3>Automatic <small>filled is on${p.on ? '' : ', but waits while the plan is paused'}</small></h3><div class="row togs">${p.auto.map(a => html`<button class="tog" data-a="ask" data-v="${a.command}" aria-pressed="${!!a.on}" title="${a.text}">${words(a.command.replace(/ (on|off)$/, ''))}</button>`)}</div></div>
+    <small>Times with ~ are estimates.${p.awake ? ' Your Mac stays awake while the plan has work.' : ''}</small>`);
 }
 function drawDesk() { $('talkbox').hidden = $('jobs').hidden = !S.plan; $('desk').classList.toggle('solo', !S.plan); drawSites(); if (S.plan) { drawAsk(); drawRecs(); drawJobs(); } }
 function draw() { if (!S || !S.me) return; drawDesk(); drawHead(); drawHolds(); drawLine(); drawPlace(); drawFleet(); drawMake(); drawGoal(); drawLog(); drawStars(); drawMail(); tick(); }
@@ -375,9 +375,9 @@ function tick() {
   if (over) want('rep', 'devs', 'plan');
 }
 
-// --- Anmelden ------------------------------------------------------------
+// --- Signing in ----------------------------------------------------------
 async function start() {
-  await load('rep'); // zuerst der Standort, alles andere hängt daran
+  await load('rep'); // the place first, everything else depends on it
   await load('devs', 'inv', 'bps', 'tut', 'msgs', 'log', 'plan');
 }
 async function enter(a) {
@@ -391,7 +391,7 @@ async function enter(a) {
 }
 function quit() { if (stop) stop(); timers.forEach(clearInterval); stop = null; api = null; S = null; due.clear(); say(''); }
 function leave(msg) {
-  quit(); if (lokal) return home();
+  quit(); if (local) return home();
   store.set(localStorage, KEY, null); store.set(sessionStorage, KEY, null);
   $('app').hidden = true; $('login').hidden = false; $('loginerr').textContent = msg || ''; $('key').value = '';
 }
@@ -412,18 +412,18 @@ $('raw').addEventListener('submit', async e => {
   catch (x) { out.textContent = x instanceof SyntaxError ? 'The body is not valid JSON.' : x.message; }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S) want('rep', 'devs', 'inv', 'msgs'); });
-// Lokaler Dienst: kein Schlüssel im Browser, gemeinsames Gedächtnis mit der Befehlszeile
+// Local service: no key in the browser, memory shared with the command line
 async function home() {
-  const headers = { 'X-Leitstand': '1' };
+  const headers = { 'X-Control-Room': '1' };
   let st = null;
-  try { const r = await fetch('/stand/status', { headers }); if (r.ok) st = await r.json(); } catch { /* ohne Dienst geöffnet */ }
-  if (!st || st.dienst !== 'leitstand') { lokal = false; return false; }
-  lokal = true; store.set(localStorage, KEY, null); store.set(sessionStorage, KEY, null);
+  try { const r = await fetch('/state/status', { headers }); if (r.ok) st = await r.json(); } catch { /* opened without the service */ }
+  if (!st || st.service !== 'control-room') { local = false; return false; }
+  local = true; store.set(localStorage, KEY, null); store.set(sessionStorage, KEY, null);
   const a = createApi(null, { base: location.origin, headers });
-  const goal = v => fetch('/stand/ziel', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
+  const goal = v => fetch('/state/goal', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
   const json = async r => { const x = await r.json(); if (!r.ok) throw new Error(x.error || 'Error ' + r.status); return x; };
-  const plan = () => fetch('/stand/plan', { headers }).then(json), ask = (text, ok) => fetch('/stand/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
-  try { await enter({ ...a, local: true, pin: st.ziel, goal, plan, ask }); }
+  const plan = () => fetch('/state/plan', { headers }).then(json), ask = (text, ok) => fetch('/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
+  try { await enter({ ...a, local: true, pin: st.goal, goal, plan, ask }); }
   catch (e) { quit(); $('app').hidden = true; $('login').hidden = false; $('loginerr').textContent = 'The game server does not answer: ' + e.message; }
   return true;
 }

@@ -1,6 +1,6 @@
 {
-  "name": "leitstand",
+  "name": "control-room",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node control.js dienst", "test": "node --test" }
+  "scripts": { "start": "node control.js serve", "test": "node --test" }
 }

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Fragt den API-Schlüssel verdeckt ab, prüft ihn beim Spielserver und speichert ihn in .env.
-# Der Schlüssel erscheint weder auf dem Bildschirm noch im Befehlsverlauf oder in der Prozessliste.
+# Asks for the API key with hidden input, checks it with the game server and saves it in .env.
+# The key appears neither on screen nor in the shell history or the process list.
 cd "$(dirname "$0")" || exit 1
 umask 077
 trap 'stty echo 2>/dev/null' EXIT

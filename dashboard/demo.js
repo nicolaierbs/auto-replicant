@@ -1,4 +1,4 @@
-// Übungsbetrieb ohne Konto: bildet die dokumentierten Antwortformate im Speicher nach. Alle Namen und Zahlen sind erfunden.
+// Practice without an account: recreates the documented response formats in memory. All names and numbers are made up.
 import { ApiError } from './api.js';
 
 const SPEED = 6;
@@ -12,7 +12,7 @@ export function createDemo({ onUnread } = {}) {
   const rep = { loc: S + '-KUIPER', travel: null, print: null, queue: [] };
   const feat = { mining_drone: ['cruise', 'mine', 'stow'], survey_drone: ['cruise', 'survey', 'stow'], transport_drone: ['cruise', 'transport', 'stow'], ftl_beacon: ['stow', 'relay'], empty_replicant_matrix: ['stow'] };
   const dev = (type, x = {}) => ({ device_code: hex(), device_type: type, features: feat[type] || [], status: 'stowed', location: null, stowed_in_device_code: ship, operational_capacity: 100, tags: [], ...x });
-  const every = ['change_owner', 'deactivate', 'decommission', 'deploy', 'recall', 'retarget', 'start_mining', 'stow', 'travel']; // wie der echte Server: auch für verstaute Drohnen
+  const every = ['change_owner', 'deactivate', 'decommission', 'deploy', 'recall', 'retarget', 'start_mining', 'stow', 'travel']; // like the real server: for stowed drones too
   const devs = [dev('vessel', { device_code: ship, status: 'idle', stowed_in_device_code: null }), dev('replicant_matrix'), dev('mining_drone'), dev('mining_drone'), dev('mining_drone'), dev('survey_drone')];
   const belt = { structural: 'high', conductive: 'moderate', silicates: 'moderate', carbon: 'low', volatiles: 'low', rares: 'scarce' };
   const lvl = { scarce: .4, low: .8, moderate: 1.3, high: 2, rich: 2.6 };
@@ -105,8 +105,8 @@ export function createDemo({ onUnread } = {}) {
       if (a[2] === 'scan') { scanned = true; fire('scan.completed', { target: S }); return sys; }
       if (a[2] === 'travel') {
         if (method === 'DELETE') { need(rep.travel, 'No active travel'); rep.loc = rep.travel.origin; rep.travel = null; return { status: 'cancelled', returning_to: rep.loc }; }
-        const fern = { GOLDCREST: [4.1, 340], MAGNOLIA: [6.7, 520], JUNIPER: [8.2, 610] }[body.destination];
-        if (fern && body.dry_run) return { status: 'preview', total_time_seconds: fern[1], total_distance_ly: fern[0], route: [{ leg: 1, type: 'surge' }] };
+        const remote = { GOLDCREST: [4.1, 340], MAGNOLIA: [6.7, 520], JUNIPER: [8.2, 610] }[body.destination];
+        if (remote && body.dry_run) return { status: 'preview', total_time_seconds: remote[1], total_distance_ly: remote[0], route: [{ leg: 1, type: 'surge' }] };
         need(at(body.destination || '') >= 0, 'Practice mode only has this one system'); need(!rep.travel, 'Already travelling'); const t = trip(rep.loc, body.destination);
         if (body.dry_run) return { status: 'preview', final_destination: body.destination, total_time_seconds: t.total_time_seconds, route: [{ leg: 1, type: 'cruise', from: rep.loc, to: body.destination, time_seconds: t.total_time_seconds }] };
         rep.travel = t; fire('travel.departed', { destination: body.destination }); return { status: 'travel_initiated', ...t };

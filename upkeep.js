@@ -1,53 +1,53 @@
-// Selbstläufer „auto upkeep“: hält aktive System Hubs in Schuss. Dafür verlangt der Server Structural und Carbon am Ort des Hubs und eine Maintenance Drone, die in seinem System Streife fliegt.
-// Wie viel eine Wartung kostet, legt der Server beim Druck fest. Es wird vom Gerät oder aus dem ersten Bericht (hub.maintained) gelernt, bis dahin gilt das Beispiel der Dokumentation.
+// Automation “auto upkeep”: keeps active System Hubs in shape. For that the server wants Structural and Carbon at the place of the hub and a Maintenance Drone on patrol in its system.
+// The server sets the cost of a service when the hub is printed. It is learned from the device or from the first report (hub.maintained), until then the example from the docs applies.
 import * as M from './dashboard/model.js';
-import { frei, kannHin, kommt, menge, mengen, istTransporter, sternweit, zug } from './transport.js';
+import { free, canReach, incoming, amount, amounts, isTransporter, interstellar, move } from './transport.js';
 
-const ANNAHME = { structural: 50, carbon: 25 }, SOLL = 4, MELDE = 2, WENIG = 10, TAG = 86400000, code = d => d.device_code; // Vorrat für vier Wartungen, nachgefüllt unter zwei
-// Ein Hub im Dienst steht entfaltet an einem L4- oder L5-Punkt. Wer gerade umziehen soll, zählt erst am Ziel.
-export const hubs = (p, s) => [...s.geraete, ...s.fern].filter(d => d.device_type === 'system_hub' && /-L[45]$/.test(d.location || '') && !d.travel && !d.attached_to_device_code && !/^(compact|unfurl)/.test(d.status || '') && !(p.umzug && !p.umzug.fertig && (!p.umzug.hub || p.umzug.hub === code(d))));
-const zahlen = x => { if (!x || typeof x !== 'object') return {}; if (Array.isArray(x)) return Object.fromEntries(x.filter(y => y && M.RES.includes(y.resource_type)).map(y => [y.resource_type, Number(y.quantity ?? y.amount ?? y.required) || 0])); if (M.RES.some(r => x[r] > 0)) return Object.fromEntries(M.RES.filter(r => x[r] > 0).map(r => [r, Number(x[r])])); return Object.values(x).map(zahlen).find(menge) || {}; };
-export const ausGeraet = d => { for (const [k, v] of Object.entries(d || {})) if (/upkeep|maint/i.test(k)) { const m = zahlen(v); if (menge(m)) return m; } return null; };
-const lerne = (k, m) => { k.menge = Object.fromEntries(M.RES.map(r => [r, Math.max(m[r] || 0, (k.menge || {})[r] || 0)]).filter(([, n]) => n > 0)); };
-export function lernePflege(p, ereignisse) { for (const e of ereignisse) if (e.event === 'hub.maintained' && e.device_code) { const m = zahlen((e.payload || {}).resources_consumed); if (menge(m)) lerne(p.pflege[e.device_code] ||= {}, m); } }
+const ASSUMED = { structural: 50, carbon: 25 }, TARGET = 4, REFILL_BELOW = 2, LOW = 10, DAY = 86400000, code = d => d.device_code; // Supplies for four services, refilled below two
+// A hub on duty stands unfurled at an L4 or L5 point. One that is about to move only counts at its destination.
+export const hubs = (p, s) => [...s.devices, ...s.remote].filter(d => d.device_type === 'system_hub' && /-L[45]$/.test(d.location || '') && !d.travel && !d.attached_to_device_code && !/^(compact|unfurl)/.test(d.status || '') && !(p.hubMove && !p.hubMove.finished && (!p.hubMove.hub || p.hubMove.hub === code(d))));
+const numbers = x => { if (!x || typeof x !== 'object') return {}; if (Array.isArray(x)) return Object.fromEntries(x.filter(y => y && M.RES.includes(y.resource_type)).map(y => [y.resource_type, Number(y.quantity ?? y.amount ?? y.required) || 0])); if (M.RES.some(r => x[r] > 0)) return Object.fromEntries(M.RES.filter(r => x[r] > 0).map(r => [r, Number(x[r])])); return Object.values(x).map(numbers).find(amount) || {}; };
+export const fromDevice = d => { for (const [k, v] of Object.entries(d || {})) if (/upkeep|maint/i.test(k)) { const m = numbers(v); if (amount(m)) return m; } return null; };
+const learn = (k, m) => { k.amount = Object.fromEntries(M.RES.map(r => [r, Math.max(m[r] || 0, (k.amount || {})[r] || 0)]).filter(([, n]) => n > 0)); };
+export function learnUpkeep(p, events) { for (const e of events) if (e.event === 'hub.maintained' && e.device_code) { const m = numbers((e.payload || {}).resources_consumed); if (amount(m)) learn(p.upkeep[e.device_code] ||= {}, m); } }
 
-// Lage eines Hubs: Kosten einer Wartung, Vorrat, Streife, und was fehlt, wenn etwas fehlt
-const streife = d => (d.ami_directive || {}).name === 'patrol' && !/paus|inactive|stopp/i.test(d.ami_directive_status || '');
-export function pflegelage(p, s, h) {
-  const k = p.pflege[code(h)] || {}, je = k.menge || ANNAHME, da = s.L.inv[h.location] || {}, stern = M.starOf(h.location), bots = [...s.geraete, ...s.fern].filter(d => d.device_type === 'maintenance_drone' && !d.stowed_in_device_code && M.starOf(d.travel ? d.travel.destination : d.location) === stern);
-  return { je, da, bekannt: !!k.menge, bots, streife: bots.some(streife), reicht: Math.min(...Object.keys(je).map(r => Math.floor((da[r] || 0) / je[r]))) };
+// State of a hub: cost of a service, supplies, patrol, and what is missing if something is
+const patrol = d => (d.ami_directive || {}).name === 'patrol' && !/paus|inactive|stopp/i.test(d.ami_directive_status || '');
+export function upkeepStatus(p, s, h) {
+  const k = p.upkeep[code(h)] || {}, per = k.amount || ASSUMED, present = s.L.inv[h.location] || {}, star = M.starOf(h.location), bots = [...s.devices, ...s.remote].filter(d => d.device_type === 'maintenance_drone' && !d.stowed_in_device_code && M.starOf(d.travel ? d.travel.destination : d.location) === star);
+  return { per, present, known: !!k.amount, bots, patrol: bots.some(patrol), enough: Math.min(...Object.keys(per).map(r => Math.floor((present[r] || 0) / per[r]))) };
 }
 
-export async function pflegen(planer, s, jetzt) {
-  const p = planer.p, orte = hubs(p, s).map(h => h.location);
+export async function maintain(planner, s, now) {
+  const p = planner.p, places = hubs(p, s).map(h => h.location);
   for (const h of hubs(p, s)) {
-    const k = p.pflege[code(h)] ||= {}, m = ausGeraet(h); if (m) lerne(k, m); // die Liste nennt es vielleicht nicht, dann einmal am Tag das Gerät selbst fragen
-    else if (!k.menge && jetzt - (k.gefragt || 0) > TAG) { k.gefragt = jetzt; const n = ausGeraet(await planer.sp.get('/devices/' + code(h)).catch(() => null)); if (n) lerne(k, n); }
-    const l = pflegelage(p, s, h), ort = h.location, stern = M.starOf(ort);
-    if (!l.streife) { // die Drohne, die der Plan an der Basis für Reparaturen nutzt, bleibt dafür frei
-      const d = l.bots.find(x => x.status === 'idle' && !x.travel && x.in_control_range !== false && !(s.bot && code(s.bot) === code(x)) && jetzt - (planer.bewegt[code(x)] || 0) > 60000);
-      if (d) { planer.bewegt[code(d)] = jetzt; await planer.sp.tun('POST', '/devices/' + code(d), { command: 'set_directive', directive: 'patrol' }, 'System Hub ' + code(h) + ' needs a Maintenance Drone on patrol in ' + stern); planer.notiz(code(d) + ' patrols ' + stern + ' and looks after System Hub ' + code(h)); }
+    const k = p.upkeep[code(h)] ||= {}, m = fromDevice(h); if (m) learn(k, m); // the list may not show it, then ask the device itself once a day
+    else if (!k.amount && now - (k.asked || 0) > DAY) { k.asked = now; const n = fromDevice(await planner.sp.get('/devices/' + code(h)).catch(() => null)); if (n) learn(k, n); }
+    const l = upkeepStatus(p, s, h), place = h.location, star = M.starOf(place);
+    if (!l.patrol) { // the drone the plan uses for repairs at the base stays free for that
+      const d = l.bots.find(x => x.status === 'idle' && !x.travel && x.in_control_range !== false && !(s.bot && code(s.bot) === code(x)) && now - (planner.movedAt[code(x)] || 0) > 60000);
+      if (d) { planner.movedAt[code(d)] = now; await planner.sp.act('POST', '/devices/' + code(d), { command: 'set_directive', directive: 'patrol' }, 'System Hub ' + code(h) + ' needs a Maintenance Drone on patrol in ' + star); planner.note(code(d) + ' patrols ' + star + ' and looks after System Hub ' + code(h)); }
     }
-    const unterwegs = kommt(p, ort), hat = r => (l.da[r] || 0) + (unterwegs[r] || 0); if (Object.keys(l.je).every(r => hat(r) >= MELDE * l.je[r])) continue;
-    const fehlt = Object.fromEntries(Object.keys(l.je).map(r => [r, Math.ceil(SOLL * l.je[r] - hat(r))]).filter(([, n]) => n > 0)), eilig = Object.keys(l.je).some(r => hat(r) < l.je[r]);
-    // Woher: wo am meisten vom Fehlenden liegt, bei gleicher Menge im selben System. Was der Nutzer selbst irgendwohin gebracht hat, ein Gesuch braucht oder ein anderer Hub, bleibt liegen.
-    const quellen = Object.keys(s.L.inv).filter(o => !orte.includes(o) && (o === s.hier || !p.abgelegt.includes(o)) && !Object.values(p.hilfe).some(x => !x.erledigt && x.ort === o)).map(o => { const f = frei(p, s.L.inv, o); return { o, m: Object.fromEntries(Object.keys(fehlt).map(r => [r, Math.min(fehlt[r], f[r])]).filter(([, n]) => n > 0)) }; })
-      .filter(q => menge(q.m) >= (eilig ? Math.min(WENIG, menge(fehlt)) : menge(fehlt) / 2)).sort((a, b) => menge(b.m) - menge(a.m) || (M.starOf(b.o) === stern) - (M.starOf(a.o) === stern));
-    for (const q of quellen) {
-      const w = s.geraete.filter(d => { const z = zug(d, s.geraete); return istTransporter(d) && z && !p.fest[code(d)] && (p.umzug || {}).traeger !== code(z) && kannHin(d, s.geraete, q.o, ort); }).sort((a, b) => sternweit(a, s.geraete) - sternweit(b, s.geraete) || !!p.fracht[code(a)] - !!p.fracht[code(b)] || b.cargo_capacity - a.cargo_capacity)[0]; if (!w) continue;
-      p.transporte.push({ id: ++p.tnr, von: q.o, nach: ort, offen: q.m, geliefert: {}, codes: [code(w)], pflege: true });
-      planer.entscheidung(mengen(q.m) + ' will be brought from ' + q.o + ' to System Hub ' + code(h), 'Its upkeep stock is below ' + MELDE + ' services', 'auto upkeep'); break;
+    const underway = incoming(p, place), onHand = r => (l.present[r] || 0) + (underway[r] || 0); if (Object.keys(l.per).every(r => onHand(r) >= REFILL_BELOW * l.per[r])) continue;
+    const missing = Object.fromEntries(Object.keys(l.per).map(r => [r, Math.ceil(TARGET * l.per[r] - onHand(r))]).filter(([, n]) => n > 0)), urgent = Object.keys(l.per).some(r => onHand(r) < l.per[r]);
+    // From where: wherever most of what is missing lies, with equal amounts in the same system. What the user has taken somewhere, or a request or another hub needs, stays.
+    const sources = Object.keys(s.L.inv).filter(o => !places.includes(o) && (o === s.here || !p.dropped.includes(o)) && !Object.values(p.helpRequests).some(x => !x.settled && x.place === o)).map(o => { const f = free(p, s.L.inv, o); return { o, m: Object.fromEntries(Object.keys(missing).map(r => [r, Math.min(missing[r], f[r])]).filter(([, n]) => n > 0)) }; })
+      .filter(q => amount(q.m) >= (urgent ? Math.min(LOW, amount(missing)) : amount(missing) / 2)).sort((a, b) => amount(b.m) - amount(a.m) || (M.starOf(b.o) === star) - (M.starOf(a.o) === star));
+    for (const q of sources) {
+      const w = s.devices.filter(d => { const z = move(d, s.devices); return isTransporter(d) && z && !p.pinned[code(d)] && (p.hubMove || {}).carrier !== code(z) && canReach(d, s.devices, q.o, place); }).sort((a, b) => interstellar(a, s.devices) - interstellar(b, s.devices) || !!p.freight[code(a)] - !!p.freight[code(b)] || b.cargo_capacity - a.cargo_capacity)[0]; if (!w) continue;
+      p.transports.push({ id: ++p.lastTransportId, from: q.o, to: place, open: q.m, delivered: {}, codes: [code(w)], upkeep: true });
+      planner.decision(amounts(q.m) + ' will be brought from ' + q.o + ' to System Hub ' + code(h), 'Its upkeep stock is below ' + REFILL_BELOW + ' services', 'auto upkeep'); break;
     }
   }
-  // Kann niemand mehr fahren, etwa weil der Nutzer den Transporter selbst nutzt, wird neu geplant
-  for (const a of p.transporte) if (a.pflege && !a.codes.some(c => (p.fracht[c] || {}).job === a.id) && !a.codes.some(c => { const d = [...s.geraete, ...s.fern].find(x => code(x) === c); return d && !p.fest[c]; })) a.offen = {};
+  // If nobody can drive any more, for example because the user took over the transporter, it is planned anew
+  for (const a of p.transports) if (a.upkeep && !a.codes.some(c => (p.freight[c] || {}).job === a.id) && !a.codes.some(c => { const d = [...s.devices, ...s.remote].find(x => code(x) === c); return d && !p.pinned[c]; })) a.open = {};
 }
-// Was der Nutzer selbst lösen muss
-export function pflegetipps(p, s) {
-  const aus = []; for (const h of hubs(p, s)) {
-    const l = pflegelage(p, s, h), stern = M.starOf(h.location), wer = 'System Hub ' + code(h) + ' at ' + h.location, kap = h.operational_capacity, neu = !l.bots.length || (stern === M.starOf(s.hier) && l.bots.length < 2);
-    if (!l.streife && (neu || !p.auto.pflegen)) aus.push(['hub-patrol-' + code(h), wer + ' needs a Maintenance Drone on patrol in ' + stern + '.' + (neu ? ' ' + (stern === M.starOf(s.hier) ? 'The one at your base repairs what the plan asks for.' : 'Take one there on board your vessel.') : ''), !neu ? 'auto upkeep on' : s.geraete.some(d => d.device_type === 'maintenance_drone' && s.bot && code(d) !== code(s.bot) && d.status === 'idle') || p.drucke.includes('maintenance_drone') ? null : 'print maintenance drone']);
-    if (!l.reicht && !p.transporte.some(a => a.nach === h.location && a.pflege)) aus.push(['hub-stock-' + code(h), wer + (kap < 100 ? ' is at ' + Math.round(kap) + '% and' : '') + ' has too little for its upkeep. One service takes ' + (l.bekannt ? '' : 'about ') + mengen(l.je) + '.', p.auto.pflegen ? null : 'auto upkeep on']);
+// What the user has to solve
+export function upkeepTips(p, s) {
+  const out = []; for (const h of hubs(p, s)) {
+    const l = upkeepStatus(p, s, h), star = M.starOf(h.location), who = 'System Hub ' + code(h) + ' at ' + h.location, capacity = h.operational_capacity, fresh = !l.bots.length || (star === M.starOf(s.here) && l.bots.length < 2);
+    if (!l.patrol && (fresh || !p.auto.maintain)) out.push(['hub-patrol-' + code(h), who + ' needs a Maintenance Drone on patrol in ' + star + '.' + (fresh ? ' ' + (star === M.starOf(s.here) ? 'The one at your base repairs what the plan asks for.' : 'Take one there on board your vessel.') : ''), !fresh ? 'auto upkeep on' : s.devices.some(d => d.device_type === 'maintenance_drone' && s.bot && code(d) !== code(s.bot) && d.status === 'idle') || p.prints.includes('maintenance_drone') ? null : 'print maintenance drone']);
+    if (!l.enough && !p.transports.some(a => a.to === h.location && a.upkeep)) out.push(['hub-stock-' + code(h), who + (capacity < 100 ? ' is at ' + Math.round(capacity) + '% and' : '') + ' has too little for its upkeep. One service takes ' + (l.known ? '' : 'about ') + amounts(l.per) + '.', p.auto.maintain ? null : 'auto upkeep on']);
   }
-  return aus;
+  return out;
 }

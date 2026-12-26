@@ -1,367 +1,367 @@
-// Plan: Druckliste, Reparaturen und Verteilung der Mining Drones. Läuft im Dienst, auch wenn niemand zusieht.
-// Handelt nur, solange der Plan an ist und ein Replikant im System der Basis steht. Fasst nur Drucker, Mining Drones, Transporter und die Maintenance Drone an.
+// Plan: print list, repairs and distribution of the Mining Drones. Runs in the service, even when nobody is watching.
+// Acts only while the plan is on and a replicant is in the system of the base. Touches only printers, Mining Drones, transporters and the Maintenance Drone.
 import * as M from './dashboard/model.js';
-import { als } from './decisions.js';
-import { mengen, menge, istTransporter, kommt, transportieren, lerneHilfe, lerneGesuch, helfen, hilfeTipps, sternweit, zug } from './transport.js';
-import { klonen, klonbereit, worauf } from './replicate.js';
-import { kundschaften, lauf } from './scout.js';
-import { naechster, umziehen, zuruecktauschen } from './hub-move.js';
-import { vorkommen } from './sites.js';
-import { stuetzen, naechster as fussNaechster, vormerken, bestand, nochDrucken } from './foothold.js';
-import { liefern, naechsteLieferung, bestimmt, auftraege, nochZu } from './delivery.js';
-import { hubs, lernePflege, pflegelage, pflegen, pflegetipps } from './upkeep.js';
-import { drucken, drucker, fabrikBald, laufende, schiff, schonDa, vorn, waehle, zuordnung } from './printer.js';
-import { voll, erkunden, raeumen, warten, bergung, heimholen, versorgen, fernsuche, fernabbau, freigeben, lerneScans, luecke, loslassen, nachdrucken, kurz, AUTO } from './automation.js';
-export { mengen };
+import { runAs } from './decisions.js';
+import { amounts, amount, isTransporter, incoming, runTransports, learnRequests, learnRequest, assist, requestTips, interstellar, move } from './transport.js';
+import { replicate, readyToClone, waitsFor } from './replicate.js';
+import { runScouting, tourStatus } from './scout.js';
+import { nextStep, moveHub, swapBack } from './hub-move.js';
+import { deposits } from './sites.js';
+import { buildFoothold, nextStep as nextFootholdStep, earmark, footholdList, stillToPrint } from './foothold.js';
+import { deliver, nextDelivery, assignedDevices, orders, toGoText } from './delivery.js';
+import { hubs, learnUpkeep, upkeepStatus, maintain, upkeepTips } from './upkeep.js';
+import { runPrinters, printer, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
+import { full, explore, clearSites, maintainWorn, salvage, bringHome, supply, remoteSearch, remoteMining, release, learnScans, findGaps, dropSites, printSearchers, shortName, AUTO } from './automation.js';
+export { amounts };
 
-const MIN = 60000, ZYKLUS = 66000; // gemessene Dauer eines Abbauzyklus
-const ERTRAG = { scarce: 2, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }; // low, moderate, high gemessen; scarce und rich geschätzt
-const LEER = { an: false, grund: '', ort: null, replikant: null, drucke: [], reparaturen: [], laeuft: null, drucker: {}, fehler: 0, fest: {}, gesamt: {}, tempo: null, funde: {}, bergung: null, transporte: [], fracht: {}, tnr: 0, hilfe: {}, scans: {}, auto: { erkunden: true, raeumen: true, loslassen: false, nachdrucken: true, reparieren: true, bergen: true, holen: true, versorgen: true, pflegen: true, wach: true }, raeumt: {}, abgelegt: [], druckort: null, vorort: null, abflug: null, kundschaft: null, stuetzpunkt: null, lieferung: null, lieferungen: [], helfen: null, klon: null, umzug: null, pflege: {}, fern: [], zielSeit: 0, empf: {}, weg: [], log: [] };
+const MIN = 60000, CYCLE = 66000; // measured length of a mining cycle
+const YIELD = { scarce: 2, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }; // low, moderate, high measured; scarce and rich estimated
+const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, maintain: true, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
 
-// --- Rechnen ---
-// Restmengen aller offenen Vorkommen. Ist keines mehr offen, gibt es dort nichts abzubauen; ohne Auskunft über den Ort bleibt die Menge offen. Der Server nennt Prozente, die Gesamtmengen stammen aus Scan- und Suchberichten.
-export function restmengen(platz, gesamt) {
-  const v = (platz && platz.resource_sites) || [], leer = platz && platz.resource_sites ? 0 : Infinity, out = {};
-  for (const r of M.RES) out[r] = v.length ? v.reduce((a, s) => a + ((s.resources_remaining_pct || {})[r] || 0) / 100 * ((gesamt[s.designation] || {})[r] ?? 100), 0) : leer;
+// --- Calculating ---
+// What is left in all open sites. If none is open, there is nothing to mine; without information about the place the amount stays unknown. The server gives percentages, the totals come from scan and search reports.
+export function remainingAmounts(placeInfo, totals) {
+  const v = (placeInfo && placeInfo.resource_sites) || [], empty = placeInfo && placeInfo.resource_sites ? 0 : Infinity, out = {};
+  for (const r of M.RES) out[r] = v.length ? v.reduce((a, s) => a + ((s.resources_remaining_pct || {})[r] || 0) / 100 * ((totals[s.designation] || {})[r] ?? 100), 0) : empty;
   return out;
 }
-// Liegen mehrere Bergungsstellen an einem Ort, verlangt der Server die Angabe, welche gemeint ist: die mit dem größten Rest
-export function stelle(platz, r, gesamt) {
-  const v = ((platz && platz.resource_sites) || []).filter(s => s.site_type === 'salvage'), rest = s => ((s.resources_remaining_pct || {})[r] || 0) / 100 * ((gesamt[s.designation] || {})[r] ?? 100);
+// If a place has several salvage sites, the server wants to know which one is meant: the one with the most left
+export function richestSite(placeInfo, r, totals) {
+  const v = ((placeInfo && placeInfo.resource_sites) || []).filter(s => s.site_type === 'salvage'), rest = s => ((s.resources_remaining_pct || {})[r] || 0) / 100 * ((totals[s.designation] || {})[r] ?? 100);
   return v.length > 1 ? { target: v.reduce((a, b) => rest(b) > rest(a) ? b : a).designation } : {};
 }
-export function bedarf(drucke, kosten, stock) {
-  const b = {}; for (const r of M.RES) b[r] = drucke.reduce((a, t) => a + ((kosten[t] || {})[r] || 0), 0) - (stock[r] || 0); return b;
+export function demand(prints, costs, stock) {
+  const b = {}; for (const r of M.RES) b[r] = prints.reduce((a, t) => a + ((costs[t] || {})[r] || 0), 0) - (stock[r] || 0); return b;
 }
-// Mit Vorratsangabe zuerst das, wovon am wenigsten da ist. Wer schon Nötiges abbaut, wechselt nur, wenn davon mehr als doppelt so viel da ist oder die anderen Drohnen dort reichen.
-// Ohne Vorratsangabe (Bergung): Eine Drohne bleibt, solange ihre Ressource für den nächsten Druck fehlt. Sonst geht sie dorthin, wo je Drohne am meisten offen ist.
-export function verteile(drohnen, t1, t2, rest, ertrag, gesperrt = () => false, stock = null) {
-  const ok = (t, r) => r && t[r] > 0 && rest[r] > 0, wo = Object.fromEntries(drohnen.map(d => [d.code, d.r])), zuege = [], da = r => stock[r] || 0;
+// With stock given, whatever is lowest comes first. Whoever mines something needed only switches if there is more than twice as much of it, or if the other drones there are enough.
+// Without stock (salvage): a drone stays as long as its resource is missing for the next print. Otherwise it goes where most is open per drone.
+export function distribute(drones, t1, t2, rest, yields, locked = () => false, stock = null) {
+  const ok = (t, r) => r && t[r] > 0 && rest[r] > 0, where = Object.fromEntries(drones.map(d => [d.code, d.r])), moves = [], present = r => stock[r] || 0;
   if (stock) {
-    for (const d of drohnen) {
-      if (d.fest || gesperrt(d.code)) continue;
-      const r0 = wo[d.code], platz = r => ok(t2, r) && drohnen.filter(x => x.code !== d.code && wo[x.code] === r).length < Math.ceil(Math.min(t2[r], rest[r]) / ertrag[r]);
-      const nach = M.RES.filter(platz).sort((a, b) => da(a) - da(b))[0]; if (!nach || nach === r0 || (platz(r0) && da(nach) * 2 >= da(r0))) continue;
-      zuege.push({ code: d.code, von: r0, nach }); wo[d.code] = nach;
+    for (const d of drones) {
+      if (d.pinned || locked(d.code)) continue;
+      const r0 = where[d.code], placeInfo = r => ok(t2, r) && drones.filter(x => x.code !== d.code && where[x.code] === r).length < Math.ceil(Math.min(t2[r], rest[r]) / yields[r]);
+      const to = M.RES.filter(placeInfo).sort((a, b) => present(a) - present(b))[0]; if (!to || to === r0 || (placeInfo(r0) && present(to) * 2 >= present(r0))) continue;
+      moves.push({ code: d.code, from: r0, to }); where[d.code] = to;
     }
-    return zuege;
+    return moves;
   }
-  for (const d of drohnen) {
-    const r0 = wo[d.code]; if (d.fest || ok(t1, r0) || gesperrt(d.code)) continue;
-    const n = r => drohnen.filter(x => x.code !== d.code && wo[x.code] === r).length;
-    const beste = t => { let b = null, w = 0; for (const r of M.RES) { if (!ok(t, r)) continue; const z = Math.ceil(Math.min(t[r], rest[r]) / ertrag[r]), v = z / (n(r) + .001); if (n(r) < z && v > w) { w = v; b = r; } } return b; };
-    const nach = beste(t1) || (ok(t2, r0) ? null : beste(t2));
-    if (nach && nach !== r0) { zuege.push({ code: d.code, von: r0, nach }); wo[d.code] = nach; }
+  for (const d of drones) {
+    const r0 = where[d.code]; if (d.pinned || ok(t1, r0) || locked(d.code)) continue;
+    const n = r => drones.filter(x => x.code !== d.code && where[x.code] === r).length;
+    const best = t => { let b = null, w = 0; for (const r of M.RES) { if (!ok(t, r)) continue; const z = Math.ceil(Math.min(t[r], rest[r]) / yields[r]), v = z / (n(r) + .001); if (n(r) < z && v > w) { w = v; b = r; } } return b; };
+    const to = best(t1) || (ok(t2, r0) ? null : best(t2));
+    if (to && to !== r0) { moves.push({ code: d.code, from: r0, to }); where[d.code] = to; }
   }
-  return zuege;
+  return moves;
 }
-// Spielt den Plan Zyklus für Zyklus durch: voraussichtliche Druckzeiten und Aufgaben je Drohne
-// drucke: Typen oder { typ, code }, wenn schon feststeht, welcher Drucker es macht. drucker: { code, fabrik, typ, bis }, typ und bis für das, was dort gerade läuft.
-export function vorschau({ jetzt, drohnen, stock, rest, drucke, kosten, dauer, laufend = null, drucker = [{ code: null, fabrik: false, ...laufend }], ertrag, grenze = 300 }) { // nur: was dieser Drucker allein noch anfangen darf
+// Plays the plan through cycle by cycle: expected print times and tasks per drone
+// prints: types or { type, code } if the printer is already settled. printer: { code, factory, type, until }, type and until for what is running there.
+export function forecast({ now, drones, stock, rest, prints, costs, duration, ongoingPrint = null, printer = [{ code: null, factory: false, ...ongoingPrint }], yields, limit = 300 }) { // only: what this printer may still start on its own
   stock = { ...stock }; rest = { ...rest };
-  const alle = drucke.map(d => ({ code: null, ...(typeof d === 'string' ? { typ: d } : d), von: null, bis: null, bereit: null })), pr = drucker.map(d => ({ ...d, frei: d.bis || jetzt }));
-  const ds = drohnen.map(d => ({ ...d, teile: [{ r: d.r, von: jetzt, bis: null }] })), neue = pr.filter(d => d.typ === 'mining_drone').map(d => d.frei), lang = d => dauer[d.typ] || 0;
-  for (let i = 0, t = jetzt, offen = alle.slice(); i < grenze && offen.length; i++) {
-    neue.sort((a, b) => a - b); while (neue.length && t >= neue[0]) { neue.shift(); ds.push({ code: 'neu' + i, r: null, teile: [] }); }
-    const vorrat = { ...stock }; // was weiter vorn steht, behält sein Material
-    for (const d of offen) {
-      const k = kosten[d.typ] || {}; if (M.RES.some(r => (k[r] || 0) > (vorrat[r] || 0))) d.bereit = null; else d.bereit ??= t;
-      const frei = pr.filter(x => t >= x.frei && !offen.some(o => o !== d && o.von === null && o.code && o.code === x.code)), x = d.bereit === null ? null : d.code ? frei.find(q => q.code === d.code) : waehle(pr, frei.filter(q => !q.nur || q.nur.includes(d.typ)), lang(d));
-      if (x) { if (x.nur) x.nur = x.nur.filter((_, j) => j !== x.nur.indexOf(d.typ)); d.code = x.code; d.von = Math.max(x.frei, d.bereit); d.bis = x.frei = d.von + lang(d) * 1000; if (d.typ === 'mining_drone') neue.push(d.bis); for (const r of M.RES) stock[r] = (stock[r] || 0) - (k[r] || 0); }
-      for (const r of M.RES) vorrat[r] = (vorrat[r] || 0) - (k[r] || 0);
+  const all = prints.map(d => ({ code: null, ...(typeof d === 'string' ? { type: d } : d), from: null, until: null, ready: null })), pr = printer.map(d => ({ ...d, free: d.until || now }));
+  const ds = drones.map(d => ({ ...d, parts: [{ r: d.r, from: now, until: null }] })), newMiners = pr.filter(d => d.type === 'mining_drone').map(d => d.free), long = d => duration[d.type] || 0;
+  for (let i = 0, t = now, open = all.slice(); i < limit && open.length; i++) {
+    newMiners.sort((a, b) => a - b); while (newMiners.length && t >= newMiners[0]) { newMiners.shift(); ds.push({ code: 'new' + i, r: null, parts: [] }); }
+    const supplies = { ...stock }; // what is further up keeps its material
+    for (const d of open) {
+      const k = costs[d.type] || {}; if (M.RES.some(r => (k[r] || 0) > (supplies[r] || 0))) d.ready = null; else d.ready ??= t;
+      const free = pr.filter(x => t >= x.free && !open.some(o => o !== d && o.from === null && o.code && o.code === x.code)), x = d.ready === null ? null : d.code ? free.find(q => q.code === d.code) : choose(pr, free.filter(q => !q.only || q.only.includes(d.type)), long(d));
+      if (x) { if (x.only) x.only = x.only.filter((_, j) => j !== x.only.indexOf(d.type)); d.code = x.code; d.from = Math.max(x.free, d.ready); d.until = x.free = d.from + long(d) * 1000; if (d.type === 'mining_drone') newMiners.push(d.until); for (const r of M.RES) stock[r] = (stock[r] || 0) - (k[r] || 0); }
+      for (const r of M.RES) supplies[r] = (supplies[r] || 0) - (k[r] || 0);
     }
-    offen = offen.filter(d => d.von === null); if (!offen.length) break;
-    // Ist alles Material da, kommt es nur noch auf die Drucker an: gleich zum nächsten freien springen
-    const schritt = offen.every(d => d.bereit !== null) ? Math.max(ZYKLUS, Math.min(...pr.map(x => x.frei).filter(f => f > t)) - t) : ZYKLUS, wohin = offen.map(d => d.typ);
-    for (const z of verteile(ds, null, bedarf(wohin, kosten, stock), rest, ertrag, undefined, stock)) {
-      const d = ds.find(x => x.code === z.code), l = d.teile[d.teile.length - 1]; d.r = z.nach;
-      if (l && t - l.von < 1000) l.r = z.nach; else { if (l) l.bis = t; d.teile.push({ r: z.nach, von: t, bis: null }); }
+    open = open.filter(d => d.from === null); if (!open.length) break;
+    // If all material is there, only the printers matter: jump straight to the next free one
+    const step = open.every(d => d.ready !== null) ? Math.max(CYCLE, Math.min(...pr.map(x => x.free).filter(f => f > t)) - t) : CYCLE, whereTo = open.map(d => d.type);
+    for (const z of distribute(ds, null, demand(whereTo, costs, stock), rest, yields, undefined, stock)) {
+      const d = ds.find(x => x.code === z.code), l = d.parts[d.parts.length - 1]; d.r = z.to;
+      if (l && t - l.from < 1000) l.r = z.to; else { if (l) l.until = t; d.parts.push({ r: z.to, from: t, until: null }); }
     }
-    for (const d of ds) if (d.r) { const m = Math.min(ertrag[d.r], Math.max(0, rest[d.r])); rest[d.r] -= m; stock[d.r] = (stock[d.r] || 0) + m; }
-    t += Number.isFinite(schritt) ? schritt : ZYKLUS;
+    for (const d of ds) if (d.r) { const m = Math.min(yields[d.r], Math.max(0, rest[d.r])); rest[d.r] -= m; stock[d.r] = (stock[d.r] || 0) + m; }
+    t += Number.isFinite(step) ? step : CYCLE;
   }
-  return { drucke: alle.map(({ typ, code, von, bis }) => ({ typ, code, von, bis })), drohnen: Object.fromEntries(ds.map(d => [d.code, d.teile])) };
+  return { prints: all.map(({ type, code, from, until }) => ({ type, code, from, until })), drones: Object.fromEntries(ds.map(d => [d.code, d.parts])) };
 }
 
-// --- Handeln ---
-export class Planer {
-  constructor(sp) { this.sp = sp; sp.d.plan = { ...structuredClone(LEER), ...(sp.d.plan || {}) }; sp.d.plan.auto = { ...LEER.auto, ...sp.d.plan.auto }; this.bewegt = {}; this.sperre = {}; this.klage = {}; this.beschaeftigt = false; this.arbeit = false; }
+// --- Acting ---
+export class Planner {
+  constructor(sp) { this.sp = sp; sp.d.plan = { ...structuredClone(EMPTY), ...(sp.d.plan || {}) }; sp.d.plan.auto = { ...EMPTY.auto, ...sp.d.plan.auto }; this.movedAt = {}; this.lock = {}; this.complaints = {}; this.occupied = false; this.hasWork = false; }
   get p() { return this.sp.d.plan; }
-  notiz(text, wer = 'plan') { this.p.log.unshift({ t: this.sp.jetzt(), wer, text }); this.p.log.length = Math.min(this.p.log.length, 40); this.sp.sichern(); }
-  // Entscheidung ohne eigenen Befehl an den Server, etwa eine Pause
-  entscheidung(text, grund = null, automatik = null) { this.notiz(text); if (this.sp.protokoll) als(automatik ? { quelle: 'automation', automatik } : {}, () => this.sp.protokoll.notieren({ command: text, reason: grund })); }
-  halt(grund) { if (!this.p.an) return; this.p.an = false; this.arbeit = false; this.p.grund = grund; this.entscheidung('Plan paused', grund); }
+  note(text, who = 'plan') { this.p.log.unshift({ t: this.sp.now(), who, text }); this.p.log.length = Math.min(this.p.log.length, 40); this.sp.save(); }
+  // A decision without a command to the server, such as a pause
+  decision(text, reason = null, automation = null) { this.note(text); if (this.sp.decisionLog) runAs(automation ? { source: 'automation', automation } : {}, () => this.sp.decisionLog.record({ command: text, reason: reason })); }
+  halt(reason) { if (!this.p.on) return; this.p.on = false; this.hasWork = false; this.p.reason = reason; this.decision('Plan paused', reason); }
 
-  async stand() {
-    // Der Plan gehört einem Replikanten: Sein Schiff druckt und fliegt. Die Geräte der übrigen arbeiten mit, solange sie in Reichweite sind.
-    const L = await this.sp.lage(), p = this.p, E = L.einheiten.find(e => e.code === p.replikant) || L.einheiten[0], ort = E.rep.location, hier = p.ort || ort; if (!p.replikant) p.replikant = E.code;
-    const alle = [E, ...L.einheiten.filter(e => e !== E)], alles = [...new Map(alle.flatMap(e => e.geraete).reverse().map(d => [d.device_code, d])).values()].reverse(), mit = bestimmt(p, alles.filter(d => d.in_control_range !== false)), roh = alles.map(d => mit.has(d.device_code) ? { ...d, lieferung: mit.get(d.device_code), status: d.status === 'idle' ? 'reserved' : d.status } : d), vor = vormerken(p, E, roh.filter(d => d.in_control_range !== false)), sicht = roh.map(d => vor.has(d.device_code) ? { ...d, reserviert: true, status: d.status === 'idle' ? 'reserved' : d.status } : d), geraete = sicht.filter(d => d.in_control_range !== false), stern = M.starOf(hier);
-    // Ist kein Replikant im System der Basis, reicht die Steuerung über FTL Relays: der Server meldet, welche Geräte in Reichweite sind
-    const nah = alle.some(e => stern && M.starOf(e.rep.location) === stern), da = nah || geraete.some(d => d.location === hier && d.in_control_range === true), eigen = alle.find(e => e.system && e.stern === stern);
-    const system = eigen ? eigen.system : (da && await this.sp.get('/locations/' + stern).catch(() => null)) || E.system, einheit = c => alle.find(e => e.code === c);
-    // Darf ein Gerät an einem anderen arbeiten? Innerhalb eines Replikanten immer, sonst nur, wenn das Konto oder der andere Replikant es freigibt.
-    const darf = (a, b) => a.replicant_code === b.replicant_code || L.konto.replicant_cooperation === 'shared' || ((einheit(b.replicant_code) || { rep: {} }).rep.cohort_permission === 'public');
-    if ('marke' in p) { p.drucker[E.rep.hosted_device_code] ??= { marke: p.marke, auftrag: p.auftrag || null, gesendet: p.gesendet || 0 }; delete p.marke; delete p.auftrag; delete p.gesendet; } // ältere Speicherstände kannten nur das Schiff
-    for (const e of this.sp.d.ereignisse) { // Gesamtmengen aus Berichten lernen
+  async state() {
+    // The plan belongs to one replicant: its vessel prints and flies. The devices of the others work along while they are in range.
+    const L = await this.sp.situation(), p = this.p, E = L.units.find(e => e.code === p.replicant) || L.units[0], place = E.rep.location, here = p.place || place; if (!p.replicant) p.replicant = E.code;
+    const all = [E, ...L.units.filter(e => e !== E)], everything = [...new Map(all.flatMap(e => e.devices).reverse().map(d => [d.device_code, d])).values()].reverse(), reservedFor = assignedDevices(p, everything.filter(d => d.in_control_range !== false)), raw = everything.map(d => reservedFor.has(d.device_code) ? { ...d, delivery: reservedFor.get(d.device_code), status: d.status === 'idle' ? 'reserved' : d.status } : d), earmarked = earmark(p, E, raw.filter(d => d.in_control_range !== false)), sight = raw.map(d => earmarked.has(d.device_code) ? { ...d, reserved: true, status: d.status === 'idle' ? 'reserved' : d.status } : d), devices = sight.filter(d => d.in_control_range !== false), star = M.starOf(here);
+    // If no replicant is in the system of the base, control over FTL Relays is enough: the server reports which devices are in range
+    const near = all.some(e => star && M.starOf(e.rep.location) === star), present = near || devices.some(d => d.location === here && d.in_control_range === true), own = all.find(e => e.system && e.star === star);
+    const system = own ? own.system : (present && await this.sp.get('/locations/' + star).catch(() => null)) || E.system, unitOf = c => all.find(e => e.code === c);
+    // May one device work on another? Always within one replicant, otherwise only if the account or the other replicant allows it.
+    const may = (a, b) => a.replicant_code === b.replicant_code || L.account.replicant_cooperation === 'shared' || ((unitOf(b.replicant_code) || { rep: {} }).rep.cohort_permission === 'public');
+    if ('stamp' in p) { p.printer[E.rep.hosted_device_code] ??= { stamp: p.stamp, order: p.order || null, sent: p.sent || 0 }; delete p.stamp; delete p.order; delete p.sent; } // older saved states only knew the vessel
+    for (const e of this.sp.d.events) { // learn totals from reports
       const b = (e.payload || {}).report || {};
-      if (b.site && b.resources && !p.gesamt[b.site]) p.gesamt[b.site] = b.resources;
-      for (const s of (b.belt && b.belt.resource_sites) || []) if (!p.gesamt[s.designation]) p.gesamt[s.designation] = Object.fromEntries(Object.entries(s.resources).map(([r, x]) => [r, x.original]));
+      if (b.site && b.resources && !p.totals[b.site]) p.totals[b.site] = b.resources;
+      for (const s of (b.belt && b.belt.resource_sites) || []) if (!p.totals[s.designation]) p.totals[s.designation] = Object.fromEntries(Object.entries(s.resources).map(([r, x]) => [r, x.original]));
     }
-    for (const e of this.sp.d.ereignisse.slice().reverse()) { // Bergungsorte: Fund, Restmengen, Erschöpfung
-      const b = e.payload || {}, neu = e.event === 'salvage.discovered' ? [b] : ((b.report || {}).salvage || []);
-      for (const f of neu) if (!p.funde[f.designation]) { const m = f.resources || f.resources_remaining || {}; p.funde[f.designation] = { ort: f.location, name: f.name, mengen: m, leer: !!f.depleted }; p.gesamt[f.designation] = m; }
-      if (e.event === 'salvage.depleted' && p.funde[b.site]) p.funde[b.site].leer = true;
+    for (const e of this.sp.d.events.slice().reverse()) { // Salvage sites: find, what is left, depletion
+      const b = e.payload || {}, fresh = e.event === 'salvage.discovered' ? [b] : ((b.report || {}).salvage || []);
+      for (const f of fresh) if (!p.finds[f.designation]) { const m = f.resources || f.resources_remaining || {}; p.finds[f.designation] = { place: f.location, name: f.name, amounts: m, empty: !!f.depleted }; p.totals[f.designation] = m; }
+      if (e.event === 'salvage.depleted' && p.finds[b.site]) p.finds[b.site].empty = true;
     }
     // An FTL Beacon reports a new request only as an in-game message, so each new message makes the plan look at the list of active requests once
-    const post = Math.max(0, ...this.sp.d.ereignisse.filter(e => e.event === 'message.new').map(e => Date.parse(e.created_at))); if (post > (p.postSeit || 0) && roh.some(d => d.device_type === 'ftl_beacon')) { const r = await this.sp.get('/accounts/events?status=active&limit=20').catch(() => null); if (r) { for (const g of r.events || []) lerneGesuch(p, g); p.postSeit = post; } }
-    lerneHilfe(p, this.sp.d.ereignisse); lerneScans(p, this.sp.d.ereignisse); lernePflege(p, this.sp.d.ereignisse);
-    const guertel = system ? M.stations(system).find(s => s.code === hier && s.belt) : null, platz = guertel ? await this.sp.get('/locations/' + hier).catch(() => null) : null;
-    const ertrag = Object.fromEntries(M.RES.map(r => [r, ERTRAG[guertel && guertel.belt.resources[r]] || 5]));
-    const kosten = Object.fromEntries(L.plaene.map(b => [b.device_type, b.resources || {}])), dauer = Object.fromEntries(L.plaene.map(b => [b.device_type, b.print_time || 0]));
-    const drohnen = geraete.filter(d => d.device_type === 'mining_drone' && d.location === hier && !d.travel && !d.stowed_in_device_code && (d.mining || d.status === 'idle') && d.device_code !== (p.laeuft || {}).code && !(p.bergung && p.bergung.codes.includes(d.device_code)))
-      .map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null, fest: !!(d.mining && p.fest[d.device_code] === d.mining.resource_type) }));
-    const bots = geraete.filter(d => d.device_type === 'maintenance_drone' && d.location === hier && !d.travel && !d.stowed_in_device_code && !d.lieferung && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.laeuft || {}).bot) || bots.find(d => p.reparaturen.some(c => { const x = geraete.find(q => q.device_code === c); return x && x.location === hier && darf(d, x); })) || bots[0]; // eine laufende Reparatur gehört zu ihrem Bot
-    const laeuft = laufende(sicht, ...alle.map(e => e.rep)), dr = drucker(geraete, E.rep, hier, ort === hier && E.druckt);
-    return { L, E, alle, system, da, darf, rep: E.rep, geraete, fern: sicht.filter(d => !geraete.includes(d)), drucker: dr, laeuft, bald: dr.some(d => d.fabrik) ? null : fabrikBald(laeuft, this.sp.d.ereignisse, this.sp.jetzt()), ort, hier, guertel, platz, ertrag, kosten, dauer, drohnen, bot, stock: L.inv[hier] || {}, kommt: kommt(p, hier), rest: restmengen(platz, p.gesamt) };
+    const post = Math.max(0, ...this.sp.d.events.filter(e => e.event === 'message.new').map(e => Date.parse(e.created_at))); if (post > (p.mailSince || 0) && raw.some(d => d.device_type === 'ftl_beacon')) { const r = await this.sp.get('/accounts/events?status=active&limit=20').catch(() => null); if (r) { for (const g of r.events || []) learnRequest(p, g); p.mailSince = post; } }
+    learnRequests(p, this.sp.d.events); learnScans(p, this.sp.d.events); learnUpkeep(p, this.sp.d.events);
+    const belt = system ? M.stations(system).find(s => s.code === here && s.belt) : null, placeInfo = belt ? await this.sp.get('/locations/' + here).catch(() => null) : null;
+    const yields = Object.fromEntries(M.RES.map(r => [r, YIELD[belt && belt.belt.resources[r]] || 5]));
+    const costs = Object.fromEntries(L.plans.map(b => [b.device_type, b.resources || {}])), duration = Object.fromEntries(L.plans.map(b => [b.device_type, b.print_time || 0]));
+    const drones = devices.filter(d => d.device_type === 'mining_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && (d.mining || d.status === 'idle') && d.device_code !== (p.running || {}).code && !(p.salvage && p.salvage.codes.includes(d.device_code)))
+      .map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null, pinned: !!(d.mining && p.pinned[d.device_code] === d.mining.resource_type) }));
+    const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
+    const running = ongoing(sight, ...all.map(e => e.rep)), dr = printer(devices, E.rep, here, place === here && E.isPrinting);
+    return { L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
   }
 
-  async takt() {
-    if (!this.p.an) this.arbeit = false;
-    if (!this.p.an || this.beschaeftigt) return;
-    const weg = () => { const w = this.sp.stoerung(); if (w && !this.ohneServer) this.notiz('The game server is not available. The plan waits and tries again by itself.'); if (!w && this.ohneServer) this.notiz('The game server is back, the plan goes on.'); this.ohneServer = !!w; return w; };
-    const vorher = weg(); if (vorher && vorher.warten > 0) return; // nicht anklopfen, solange der Server weg ist
-    this.beschaeftigt = true;
-    try { await als({ quelle: 'plan', automatik: null, grund: null, taten: null }, async () => { const s = await this.stand(); if (!weg()) await this.schritt(s); }); this.p.fehler = 0; } // auf altem Stand nichts entscheiden
-    catch (e) { if (weg()) return; if (++this.p.fehler >= 5) this.halt('the game server refused several times: ' + e.message); else if (this.p.fehler === 1) this.notiz('Will try again: ' + e.message); }
-    finally { this.beschaeftigt = false; }
+  async tick() {
+    if (!this.p.on) this.hasWork = false;
+    if (!this.p.on || this.occupied) return;
+    const isDown = () => { const w = this.sp.outage(); if (w && !this.serverDown) this.note('The game server is not available. The plan waits and tries again by itself.'); if (!w && this.serverDown) this.note('The game server is back, the plan goes on.'); this.serverDown = !!w; return w; };
+    const before = isDown(); if (before && before.wait > 0) return; // do not knock while the server is down
+    this.occupied = true;
+    try { await runAs({ source: 'plan', automation: null, reason: null, actions: null }, async () => { const s = await this.state(); if (!isDown()) await this.step(s); }); this.p.failures = 0; } // decide nothing on old data
+    catch (e) { if (isDown()) return; if (++this.p.failures >= 5) this.halt('the game server refused several times: ' + e.message); else if (this.p.failures === 1) this.note('Will try again: ' + e.message); }
+    finally { this.occupied = false; }
   }
-  // Ein bestimmtes Vorkommen nimmt der Server nur bei start_mining an, und das nur bei stehender Drohne
-  async abbauen(code, bisher, r, target, grund = null) {
-    const tun = x => this.sp.tun('POST', '/devices/' + code, x, grund); if (!target) return tun({ command: bisher ? 'retarget' : 'start_mining', resource_type: r });
-    if (bisher) await tun({ command: 'deactivate' }); return tun({ command: 'start_mining', resource_type: r, target });
+  // The server accepts a specific site only with start_mining, and that only while the drone stands still
+  async startMining(code, soFar, r, target, reason = null) {
+    const act = x => this.sp.act('POST', '/devices/' + code, x, reason); if (!target) return act({ command: soFar ? 'retarget' : 'start_mining', resource_type: r });
+    if (soFar) await act({ command: 'deactivate' }); return act({ command: 'start_mining', resource_type: r, target });
   }
-  // Nebenarbeiten halten den Plan nicht auf: nach einem Fehler ruhen nur sie eine Weile
-  async versuch(was, pause, tun, automatik = null) { const t = this.sp.jetzt(); if (t < (this.sperre[was] || 0)) return; try { await als(automatik ? { quelle: 'automation', automatik } : {}, tun); } catch (e) { this.sperre[was] = t + pause; if (this.klage[was] !== e.message) this.entscheidung(was + ' had a problem and tries again in ' + pause / MIN + ' min: ' + e.message); this.klage[was] = e.message; } }
-  async schritt(s) {
-    const p = this.p, jetzt = this.sp.jetzt(), { rep } = s;
-    // Gibt es etwas, das ohne wachen Rechner liegen bliebe? Drucke, für die bekannte Vorkommen nicht reichen, zählen nur, solange dafür gesucht oder Fehlendes abgebaut wird.
-    const offen = bedarf(p.drucke, s.kosten, s.stock), sammelt = p.auto.wach && s.drucker.length && M.RES.some(r => offen[r] > 0) && s.geraete.some(d => (d.location === s.hier || (this.holt(s) && M.starOf(d.location) !== M.starOf(s.hier))) && (d.mining ? offen[d.mining.resource_type] > 0 : /^search/.test(d.status)));
-    this.arbeit = !!(sammelt || (p.vorort && p.vorort.liste.length && s.ort === p.vorort.ort) || s.laeuft.length || p.abflug || p.kundschaft || p.stuetzpunkt || (p.lieferung && ((p.lieferung.leihe || []).length || (p.lieferung.streife || []).length)) || s.geraete.some(d => d.lieferung) || p.helfen || klonbereit(p, s) || (p.umzug && (p.umzug.leihe || !naechster(p, s, jetzt).ruht)) || p.laeuft || p.bergung || (p.transporte.some(a => !a.fern || p.auto.wach) && s.geraete.some(istTransporter)) || (s.bot && p.reparaturen.some(c => s.geraete.some(d => d.device_code === c && d.location === s.hier))) || (s.drucker.length && p.drucke.length && !Object.entries(bedarf([p.drucke[0]], s.kosten, s.stock)).some(([r, n]) => n > 0 && n > s.rest[r])));
-    // Was der Nutzer dem Schiff zum Drucken an einen anderen Ort bringen ließ, ist wieder frei, sobald es dort fertig gedruckt hat
-    const druckt = !!(rep.printing || (rep.print_queue || []).length || (p.vorort && p.vorort.liste.length)); if (druckt && s.ort && s.ort !== s.hier && p.abgelegt.includes(s.ort)) p.druckort = s.ort; else if (!druckt && p.druckort) { p.abgelegt = p.abgelegt.filter(o => o !== p.druckort); p.druckort = null; this.sp.sichern(); }
-    if (p.vorort) await this.versuch('Printing on your vessel', MIN, () => this.vorOrt(s, jetzt));
-    this.weiter(s); if (p.auto.holen && s.guertel) heimholen(this, s); if (p.ort) versorgen(this, s);
-    if (p.auto.pflegen && p.ort) await this.versuch('The hub upkeep', 5 * MIN, () => pflegen(this, s, jetzt), 'auto upkeep');
-    if (p.bergung) await this.versuch('The salvage', MIN, () => this.bergen(s, jetzt));
-    if (auftraege(p).length) await this.versuch('The delivery', MIN, () => liefern(this, s, jetzt));
-    if (p.transporte.length) await this.versuch('The transport', MIN, () => transportieren(this, s, jetzt, p.drucke.length ? bedarf([p.drucke[0]], s.kosten, s.stock) : {}));
-    let fehlend; const luecken = async () => fehlend ??= await luecke(this, s);
-    if (p.auto.loslassen && p.auto.erkunden) await this.versuch('Giving up a site', 10 * MIN, async () => loslassen(this, s, jetzt, await luecken()), 'drop sites');
-    if (p.auto.erkunden && s.guertel && s.da) await this.versuch('Exploring', 10 * MIN, () => erkunden(this, s, jetzt, this.mangel(s), this.knapp(s).length > 0), 'explore');
-    if (p.auto.nachdrucken && p.auto.erkunden && s.guertel && s.da) nachdrucken(this, s, jetzt, this.mangel(s));
-    if (p.auto.erkunden && p.auto.versorgen) await this.versuch('Searching in another system', 10 * MIN, async () => fernsuche(this, s, jetzt, await luecken()), 'explore');
-    if (p.auto.raeumen) await this.versuch('Taking over idle drones', 5 * MIN, () => freigeben(this, s, jetzt), 'finish sites');
-    if (p.auto.raeumen && p.auto.versorgen) await this.versuch('Mining in another system', 5 * MIN, () => fernabbau(this, s, jetzt), 'finish sites');
-    if (p.klon) await this.versuch('Replicating', 5 * MIN, () => klonen(this, s, jetzt));
-    if (p.umzug) await this.versuch('Moving the System Hub', 5 * MIN, () => umziehen(this, s, jetzt));
-    if (p.umzug) await this.versuch('Reuniting the Surge Plate with its transporter', 5 * MIN, () => zuruecktauschen(this, s, jetzt));
-    if (p.abflug && !rep.printing && !rep.travel && !(p.vorort && p.vorort.ort === s.ort)) { // bestellter Abflug, sobald der Drucker fertig ist
-      const ziel = p.abflug; if (s.ort === ziel) p.abflug = null; else { await this.versuch('The departure', MIN, async () => { await this.sp.tun('POST', '/replicants/' + s.E.code + '/travel', { destination: ziel }, 'You ordered this departure for after the print'); p.abflug = null; this.notiz('Your vessel departs to ' + ziel); }); return; }
+  // Side jobs do not hold up the plan: after an error only they rest for a while
+  async attempt(what, pause, act, automation = null) { const t = this.sp.now(); if (t < (this.lock[what] || 0)) return; try { await runAs(automation ? { source: 'automation', automation } : {}, act); } catch (e) { this.lock[what] = t + pause; if (this.complaints[what] !== e.message) this.decision(what + ' had a problem and tries again in ' + pause / MIN + ' min: ' + e.message); this.complaints[what] = e.message; } }
+  async step(s) {
+    const p = this.p, now = this.sp.now(), { rep } = s;
+    // Is there anything that would be left undone without the computer awake? Prints that the known sites cannot cover only count while someone searches or mines for them.
+    const open = demand(p.prints, s.costs, s.stock), gathering = p.auto.awake && s.printer.length && M.RES.some(r => open[r] > 0) && s.devices.some(d => (d.location === s.here || (this.fetches(s) && M.starOf(d.location) !== M.starOf(s.here))) && (d.mining ? open[d.mining.resource_type] > 0 : /^search/.test(d.status)));
+    this.hasWork = !!(gathering || (p.onsite && p.onsite.list.length && s.place === p.onsite.place) || s.running.length || p.departure || p.scouting || p.foothold || (p.delivery && ((p.delivery.borrowed || []).length || (p.delivery.patrol || []).length)) || s.devices.some(d => d.delivery) || p.assist || readyToClone(p, s) || (p.hubMove && (p.hubMove.borrowed || !nextStep(p, s, now).dormant)) || p.running || p.salvage || (p.transports.some(a => !a.remote || p.auto.awake) && s.devices.some(isTransporter)) || (s.bot && p.repairs.some(c => s.devices.some(d => d.device_code === c && d.location === s.here))) || (s.printer.length && p.prints.length && !Object.entries(demand([p.prints[0]], s.costs, s.stock)).some(([r, n]) => n > 0 && n > s.rest[r])));
+    // What the user had taken to another place for the vessel to print is free again once it has finished printing there
+    const isPrinting = !!(rep.printing || (rep.print_queue || []).length || (p.onsite && p.onsite.list.length)); if (isPrinting && s.place && s.place !== s.here && p.dropped.includes(s.place)) p.printPlace = s.place; else if (!isPrinting && p.printPlace) { p.dropped = p.dropped.filter(o => o !== p.printPlace); p.printPlace = null; this.sp.save(); }
+    if (p.onsite) await this.attempt('Printing on your vessel', MIN, () => this.runOnsite(s, now));
+    this.advanceGoal(s); if (p.auto.fetch && s.belt) bringHome(this, s); if (p.place) supply(this, s);
+    if (p.auto.maintain && p.place) await this.attempt('The hub upkeep', 5 * MIN, () => maintain(this, s, now), 'auto upkeep');
+    if (p.salvage) await this.attempt('The salvage', MIN, () => this.salvaging(s, now));
+    if (orders(p).length) await this.attempt('The delivery', MIN, () => deliver(this, s, now));
+    if (p.transports.length) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));
+    let missingList; const gaps = async () => missingList ??= await findGaps(this, s);
+    if (p.auto.dropSites && p.auto.explore) await this.attempt('Giving up a site', 10 * MIN, async () => dropSites(this, s, now, await gaps()), 'drop sites');
+    if (p.auto.explore && s.belt && s.present) await this.attempt('Exploring', 10 * MIN, () => explore(this, s, now, this.shortage(s), this.shortOf(s).length > 0), 'explore');
+    if (p.auto.printSearchers && p.auto.explore && s.belt && s.present) printSearchers(this, s, now, this.shortage(s));
+    if (p.auto.explore && p.auto.supply) await this.attempt('Searching in another system', 10 * MIN, async () => remoteSearch(this, s, now, await gaps()), 'explore');
+    if (p.auto.clearSites) await this.attempt('Taking over idle drones', 5 * MIN, () => release(this, s, now), 'finish sites');
+    if (p.auto.clearSites && p.auto.supply) await this.attempt('Mining in another system', 5 * MIN, () => remoteMining(this, s, now), 'finish sites');
+    if (p.clone) await this.attempt('Replicating', 5 * MIN, () => replicate(this, s, now));
+    if (p.hubMove) await this.attempt('Moving the System Hub', 5 * MIN, () => moveHub(this, s, now));
+    if (p.hubMove) await this.attempt('Reuniting the Surge Plate with its transporter', 5 * MIN, () => swapBack(this, s, now));
+    if (p.departure && !rep.printing && !rep.travel && !(p.onsite && p.onsite.place === s.place)) { // ordered departure, as soon as the printer is done
+      const goal = p.departure; if (s.place === goal) p.departure = null; else { await this.attempt('The departure', MIN, async () => { await this.sp.act('POST', '/replicants/' + s.E.code + '/travel', { destination: goal }, 'You ordered this departure for after the print'); p.departure = null; this.note('Your vessel departs to ' + goal); }); return; }
     }
-    if (p.helfen) await this.versuch('The request', MIN, () => helfen(this, s));
-    if (p.kundschaft) await this.versuch('The scouting tour', MIN, () => kundschaften(this, s, jetzt));
-    if (p.stuetzpunkt) await this.versuch('The foothold', MIN, () => stuetzen(this, s, jetzt));
-    // Nur der Drucker des Schiffs braucht es an der Basis. Autofactory, Mining Drones und Reparaturen dort laufen weiter, solange irgendein Replikant im selben System steht oder Relays sie steuerbar halten.
-    if (!p.ort || !s.da) return;
-    await drucken(this, s, jetzt);
-    if (p.auto.reparieren) warten(this, s);
-    await this.reparieren(s, jetzt);
-    const dr1 = s.drohnen.filter(d => d.code !== (p.laeuft || {}).code), ruht = c => jetzt - (this.bewegt[c] || 0) < 70000;
-    const zuege = p.drucke.length ? verteile(dr1, null, bedarf(p.drucke, s.kosten, s.stock), s.rest, s.ertrag, ruht, s.stock) : [];
-    // Wer für die Druckliste nicht gebraucht wird und nichts tut, sammelt für das Ziel
-    const nach = Object.fromEntries(zuege.map(z => [z.code, z.nach])), z3 = this.fuersZiel(s);
-    // Alle Plätze am Gürtel belegt und trotzdem Mangel: erst das kleinste Vorkommen leeren, damit eine Suche wieder möglich ist
-    const erstRaeumen = p.auto.raeumen && voll(s.platz) && this.mangel(s).length;
-    if (!erstRaeumen) zuege.push(...verteile(dr1.map(d => ({ ...d, r: nach[d.code] || d.r })), null, z3, s.rest, s.ertrag, c => ruht(c) || !!nach[c] || (!!dr1.find(d => d.code === c).r && !p.raeumt[c]), s.stock));
-    for (const z of zuege) {
-      this.bewegt[z.code] = jetzt; delete p.fest[z.code]; delete p.raeumt[z.code];
-      await this.sp.tun('POST', '/devices/' + z.code, { command: z.von ? 'retarget' : 'start_mining', resource_type: z.nach }, nach[z.code] && bedarf(p.drucke, s.kosten, s.stock)[z.nach] > 0 ? 'The print list still needs ' + Math.ceil(bedarf(p.drucke, s.kosten, s.stock)[z.nach]) + ' ' + M.RES_NAME[z.nach] : 'The drone was free, and the goal ' + M.typeName(this.sp.d.ziel || 'none') + ' still needs ' + M.RES_NAME[z.nach]); this.notiz(z.code + ' now mines ' + M.RES_NAME[z.nach]);
+    if (p.assist) await this.attempt('The request', MIN, () => assist(this, s));
+    if (p.scouting) await this.attempt('The scouting tour', MIN, () => runScouting(this, s, now));
+    if (p.foothold) await this.attempt('The foothold', MIN, () => buildFoothold(this, s, now));
+    // Only the vessel's printer needs it at the base. Autofactory, Mining Drones and repairs there go on while any replicant is in the same system or relays keep them in reach.
+    if (!p.place || !s.present) return;
+    await runPrinters(this, s, now);
+    if (p.auto.repairWorn) maintainWorn(this, s);
+    await this.repairWorn(s, now);
+    const dr1 = s.drones.filter(d => d.code !== (p.running || {}).code), isIdle = c => now - (this.movedAt[c] || 0) < 70000;
+    const moves = p.prints.length ? distribute(dr1, null, demand(p.prints, s.costs, s.stock), s.rest, s.yields, isIdle, s.stock) : [];
+    // Whoever the print list does not need and who does nothing gathers for the goal
+    const to = Object.fromEntries(moves.map(z => [z.code, z.to])), z3 = this.forGoal(s);
+    // All places at the belt taken and still short: empty the smallest site first, so that searching is possible again
+    const clearFirst = p.auto.clearSites && full(s.placeInfo) && this.shortage(s).length;
+    if (!clearFirst) moves.push(...distribute(dr1.map(d => ({ ...d, r: to[d.code] || d.r })), null, z3, s.rest, s.yields, c => isIdle(c) || !!to[c] || (!!dr1.find(d => d.code === c).r && !p.clearing[c]), s.stock));
+    for (const z of moves) {
+      this.movedAt[z.code] = now; delete p.pinned[z.code]; delete p.clearing[z.code];
+      await this.sp.act('POST', '/devices/' + z.code, { command: z.from ? 'retarget' : 'start_mining', resource_type: z.to }, to[z.code] && demand(p.prints, s.costs, s.stock)[z.to] > 0 ? 'The print list still needs ' + Math.ceil(demand(p.prints, s.costs, s.stock)[z.to]) + ' ' + M.RES_NAME[z.to] : 'The drone was free, and the goal ' + M.typeName(this.sp.d.goal || 'none') + ' still needs ' + M.RES_NAME[z.to]); this.note(z.code + ' now mines ' + M.RES_NAME[z.to]);
     }
-    // Wer etwas abbaut, das niemand bestellt hat, wechselt zu dem, wovon weniger als halb so viel da ist
-    const b2 = bedarf(p.drucke, s.kosten, s.stock), unnoetig = r => !(b2[r] > 0 || z3[r] > 0) && M.RES.some(x => s.rest[x] > 0 && (s.stock[x] || 0) * 2 < (s.stock[r] || 0));
-    // Erst die Drucke, dann die Bergung, dann alles Übrige am Gürtel
-    const uebrig = () => dr1.filter(d => !zuege.some(z => z.code === d.code) && !(p.bergung && p.bergung.codes.includes(d.code)));
-    if (p.auto.bergen && s.platz) bergung(this, s, uebrig());
-    if (p.auto.raeumen && s.platz) await this.versuch('Finishing sites', 10 * MIN, () => raeumen(this, s, jetzt, uebrig().filter(d => !d.fest && (!d.r || p.raeumt[d.code] || unnoetig(d.r))), ruht, !!erstRaeumen), 'finish sites');
+    // Whoever mines something nobody ordered switches to what is less than half as plentiful
+    const b2 = demand(p.prints, s.costs, s.stock), needless = r => !(b2[r] > 0 || z3[r] > 0) && M.RES.some(x => s.rest[x] > 0 && (s.stock[x] || 0) * 2 < (s.stock[r] || 0));
+    // First the prints, then the salvage, then everything else at the belt
+    const leftover = () => dr1.filter(d => !moves.some(z => z.code === d.code) && !(p.salvage && p.salvage.codes.includes(d.code)));
+    if (p.auto.salvaging && s.placeInfo) salvage(this, s, leftover());
+    if (p.auto.clearSites && s.placeInfo) await this.attempt('Finishing sites', 10 * MIN, () => clearSites(this, s, now, leftover().filter(d => !d.pinned && (!d.r || p.clearing[d.code] || needless(d.r))), isIdle, !!clearFirst), 'finish sites');
   }
-  // Steht das Schiff woanders als an der Basis, druckt es dort eine eigene Liste vom Vorrat dieses Orts. Sein Drucker nimmt immer nur einen Auftrag an.
-  async vorOrt(s, jetzt) {
-    const p = this.p, v = p.vorort, { rep } = s, l = rep.printing; if (v.unklar && l && l.device_type === v.unklar.typ && Date.parse(l.started_at) > v.unklar.t - 5000) v.liste.shift(); // die Antwort ging verloren, der Druck läuft aber
-    delete v.unklar; if (!v.liste.length) { p.vorort = null; this.sp.sichern(); return; }
-    const typ = v.liste[0], da = s.L.inv[v.ort] || {}; if (rep.travel || s.ort !== v.ort || l || (rep.print_queue || []).length || M.RES.some(r => ((s.kosten[typ] || {})[r] || 0) > (da[r] || 0))) return;
-    v.unklar = { typ, t: jetzt }; await this.sp.tun('POST', '/replicants/' + s.E.code + '/print', { device_type: typ }, 'You ordered it for your vessel at ' + v.ort); delete v.unklar; v.liste.shift(); this.notiz('Your vessel prints ' + M.typeName(typ) + ' at ' + v.ort);
+  // If the vessel is not at the base, it prints its own list there from the stock of that place. Its printer only ever takes one job.
+  async runOnsite(s, now) {
+    const p = this.p, v = p.onsite, { rep } = s, l = rep.printing; if (v.unclear && l && l.device_type === v.unclear.type && Date.parse(l.started_at) > v.unclear.t - 5000) v.list.shift(); // the reply was lost, but the print is running
+    delete v.unclear; if (!v.list.length) { p.onsite = null; this.sp.save(); return; }
+    const type = v.list[0], present = s.L.inv[v.place] || {}; if (rep.travel || s.place !== v.place || l || (rep.print_queue || []).length || M.RES.some(r => ((s.costs[type] || {})[r] || 0) > (present[r] || 0))) return;
+    v.unclear = { type, t: now }; await this.sp.act('POST', '/replicants/' + s.E.code + '/print', { device_type: type }, 'You ordered it for your vessel at ' + v.place); delete v.unclear; v.list.shift(); this.note('Your vessel prints ' + M.typeName(type) + ' at ' + v.place);
   }
-  vorOrtBild(s, jetzt) {
-    const v = this.p.vorort; if (!v) return []; const da = { ...(s.L.inv[v.ort] || {}) }, l = s.rep.printing; let t = s.ort === v.ort ? Math.max(jetzt, l ? Date.parse(l.completes_at) : 0) : null;
-    return v.liste.map(typ => {
-      const k = s.kosten[typ] || {}, reicht = M.RES.every(r => (k[r] || 0) <= (da[r] || 0)); if (reicht) for (const r of M.RES) da[r] = (da[r] || 0) - (k[r] || 0); else t = null; const von = t; if (t !== null) t += (s.dauer[typ] || 0) * 1000;
-      return { typ, code: s.rep.hosted_device_code, wo: 'Your vessel at ' + v.ort, vorort: true, status: this.p.an ? 'planned' : 'paused', von, bis: t, ...(von === null ? { grund: s.ort !== v.ort ? 'Waits for your vessel' : reicht ? 'Waits for the print before it' : 'Waits for materials there' } : {}) };
+  onsiteView(s, now) {
+    const v = this.p.onsite; if (!v) return []; const present = { ...(s.L.inv[v.place] || {}) }, l = s.rep.printing; let t = s.place === v.place ? Math.max(now, l ? Date.parse(l.completes_at) : 0) : null;
+    return v.list.map(type => {
+      const k = s.costs[type] || {}, enough = M.RES.every(r => (k[r] || 0) <= (present[r] || 0)); if (enough) for (const r of M.RES) present[r] = (present[r] || 0) - (k[r] || 0); else t = null; const from = t; if (t !== null) t += (s.duration[type] || 0) * 1000;
+      return { type, code: s.rep.hosted_device_code, where: 'Your vessel at ' + v.place, onsite: true, status: this.p.on ? 'planned' : 'paused', from, until: t, ...(from === null ? { reason: s.place !== v.place ? 'Waits for your vessel' : enough ? 'Waits for the print before it' : 'Waits for materials there' } : {}) };
     });
   }
-  // Was die Druckliste braucht oder jeder Druck braucht, die offenen Vorkommen am Gürtel aber nicht mehr hergeben
-  mangel(s) { const k = this.knapp(s); return s.platz ? M.RES.filter(r => (['structural', 'conductive', 'carbon'].includes(r) && !(s.rest[r] > 0)) || k.includes(r)) : []; }
-  // Davon das, was für Bestelltes und langfristige Ziele wirklich fehlt
-  knapp(s) { const n = this.p.fern.length ? this.fuersZiel(s) : bedarf(this.p.drucke, s.kosten, s.stock); return s.platz ? M.RES.filter(r => n[r] > 0 && n[r] > s.rest[r] + (s.kommt[r] || 0)) : []; }
-  // Ziele der Reihe nach: das aktuelle, dann die langfristigen. Was schon auf der Druckliste steht, zählt nicht doppelt, und was gerade gedruckt wird, ist bezahlt.
-  ziele(s) { return [this.sp.d.ziel, ...this.p.fern].filter(t => s.kosten[t]); }
-  wunschliste(s, zahl = Infinity) { const l = [...this.p.drucke, ...s.laeuft.map(x => x.typ)], z = this.ziele(s).slice(0, zahl).filter(t => { const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); return i < 0; }); return [...this.p.drucke, ...z]; }
-  fuersZiel(s, zahl) { return bedarf(this.wunschliste(s, zahl), s.kosten, s.stock); }
-  // Fehlbedarf bis zum ersten, zweiten, dritten … Stück der Liste
-  stufen(s) { return this.wunschliste(s).map((_, i, l) => bedarf(l.slice(0, i + 1), s.kosten, s.stock)); }
-  // Bringt gerade jemand von selbst Material aus einem anderen Sternsystem?
-  holt(s) { return this.p.an && this.p.auto.versorgen && s.geraete.some(d => istTransporter(d) && !this.p.fest[d.device_code] && sternweit(d, s.geraete)) && Object.entries(s.L.inv).some(([o, m]) => M.starOf(o) !== M.starOf(s.hier) && menge(m)); }
-  setzeZiele(typen) { this.sp.d.ziel = typen[0] || null; this.p.fern = typen.slice(1); this.p.zielSeit = this.sp.jetzt(); this.sp.sichern(); }
-  weiter(s) { // Ziel gedruckt: das nächste rückt nach
-    const p = this.p, z = this.sp.d.ziel; if (!p.fern.length || !this.sp.d.ereignisse.some(e => e.event === 'print.completed' && (e.payload || {}).device_type === z && Date.parse(e.created_at) > p.zielSeit)) return;
-    this.setzeZiele(p.fern.slice()); this.entscheidung('Next goal: ' + M.typeName(this.sp.d.ziel), M.typeName(z) + ' is printed');
+  // What the print list or every print needs, but the open sites at the belt no longer yield
+  shortage(s) { const k = this.shortOf(s); return s.placeInfo ? M.RES.filter(r => (['structural', 'conductive', 'carbon'].includes(r) && !(s.rest[r] > 0)) || k.includes(r)) : []; }
+  // Of that, what is really missing for orders and long-term goals
+  shortOf(s) { const n = this.p.remote.length ? this.forGoal(s) : demand(this.p.prints, s.costs, s.stock); return s.placeInfo ? M.RES.filter(r => n[r] > 0 && n[r] > s.rest[r] + (s.incoming[r] || 0)) : []; }
+  // Goals in order: the current one, then the long-term ones. What is on the print list does not count twice, and what is being printed is paid for.
+  goals(s) { return [this.sp.d.goal, ...this.p.remote].filter(t => s.costs[t]); }
+  wishlist(s, count = Infinity) { const l = [...this.p.prints, ...s.running.map(x => x.type)], z = this.goals(s).slice(0, count).filter(t => { const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); return i < 0; }); return [...this.p.prints, ...z]; }
+  forGoal(s, count) { return demand(this.wishlist(s, count), s.costs, s.stock); }
+  // What is missing up to the first, second, third … item of the list
+  levels(s) { return this.wishlist(s).map((_, i, l) => demand(l.slice(0, i + 1), s.costs, s.stock)); }
+  // Is someone bringing material from another star system on their own?
+  fetches(s) { return this.p.on && this.p.auto.supply && s.devices.some(d => isTransporter(d) && !this.p.pinned[d.device_code] && interstellar(d, s.devices)) && Object.entries(s.L.inv).some(([o, m]) => M.starOf(o) !== M.starOf(s.here) && amount(m)); }
+  setGoals(types) { this.sp.d.goal = types[0] || null; this.p.remote = types.slice(1); this.p.goalSince = this.sp.now(); this.sp.save(); }
+  advanceGoal(s) { // Goal printed: the next one moves up
+    const p = this.p, z = this.sp.d.goal; if (!p.remote.length || !this.sp.d.events.some(e => e.event === 'print.completed' && (e.payload || {}).device_type === z && Date.parse(e.created_at) > p.goalSince)) return;
+    this.setGoals(p.remote.slice()); this.decision('Next goal: ' + M.typeName(this.sp.d.goal), M.typeName(z) + ' is printed');
   }
-  // Bergung: hinschicken, alles abbauen, zurückholen. Jede Drohne bekommt je Schritt höchstens einen Befehl.
-  async bergen(s, jetzt) {
-    const p = this.p, b = p.bergung, tun = async (c, x) => { this.bewegt[c] = jetzt; await this.sp.tun('POST', '/devices/' + c, x, b.zurueck ? 'The salvage at ' + b.ort + ' has ended' : 'Salvage order for ' + b.ort); };
-    if (!b.codes.some(c => s.geraete.some(d => d.device_code === c))) { if (b.codes.some(c => s.fern.some(d => d.device_code === c)) || !s.da || jetzt - (b.weg ??= jetzt) < 10 * MIN) return; } else delete b.weg; // außer Reichweite oder kurz nicht gemeldet ist nicht verloren
-    const da = b.codes.map(c => s.geraete.find(d => d.device_code === c)).filter(Boolean), platz = da.some(d => d.location === b.ort && !d.travel) ? await this.sp.get('/locations/' + b.ort) : null;
-    const rest = platz ? restmengen(platz, p.gesamt) : null; if (rest && !(platz.resource_sites || []).length) for (const r of M.RES) rest[r] = 0;
-    if (rest && !b.zurueck && !M.RES.some(r => rest[r] > 0)) { b.zurueck = true; for (const f of Object.values(p.funde)) if (f.ort === b.ort) f.leer = true; this.entscheidung('Salvage at ' + b.ort + ' is finished, the drones return to ' + b.heim, 'All salvage sites there are empty'); }
-    b.codes = da.filter(d => !(b.zurueck && d.location === b.heim && !d.travel)).map(d => d.device_code);
-    if (!b.codes.length) { p.bergung = null; this.sp.sichern(); return; }
-    const frei = da.filter(d => b.codes.includes(d.device_code) && !d.travel && d.device_code !== (p.laeuft || {}).code && jetzt - (this.bewegt[d.device_code] || 0) > 30000), ziel = b.zurueck ? b.heim : b.ort;
-    for (const d of frei) if (d.location !== ziel) { await tun(d.device_code, { command: 'travel', destination: ziel }); this.notiz(d.device_code + ' travels to ' + ziel); }
-    if (b.zurueck || !rest) return;
-    const dort = da.filter(d => d.location === b.ort && !d.travel).map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null })), e = Object.fromEntries(M.RES.map(r => [r, 5]));
-    for (const z of verteile(dort, rest, rest, rest, e, c => !frei.some(d => d.device_code === c))) { this.bewegt[z.code] = jetzt; await this.abbauen(z.code, z.von, z.nach, stelle(platz, z.nach, p.gesamt).target, 'Salvage at ' + b.ort + ': ' + Math.floor(rest[z.nach]) + ' ' + M.RES_NAME[z.nach] + ' left there'); this.notiz(z.code + ' now salvages ' + M.RES_NAME[z.nach] + ' at ' + b.ort); }
+  // Salvage: send them there, mine everything, bring them back. Every drone gets at most one command per step.
+  async salvaging(s, now) {
+    const p = this.p, b = p.salvage, act = async (c, x) => { this.movedAt[c] = now; await this.sp.act('POST', '/devices/' + c, x, b.back ? 'The salvage at ' + b.place + ' has ended' : 'Salvage order for ' + b.place); };
+    if (!b.codes.some(c => s.devices.some(d => d.device_code === c))) { if (b.codes.some(c => s.remote.some(d => d.device_code === c)) || !s.present || now - (b.dismissed ??= now) < 10 * MIN) return; } else delete b.dismissed; // out of range or briefly not reported does not mean lost
+    const present = b.codes.map(c => s.devices.find(d => d.device_code === c)).filter(Boolean), placeInfo = present.some(d => d.location === b.place && !d.travel) ? await this.sp.get('/locations/' + b.place) : null;
+    const rest = placeInfo ? remainingAmounts(placeInfo, p.totals) : null; if (rest && !(placeInfo.resource_sites || []).length) for (const r of M.RES) rest[r] = 0;
+    if (rest && !b.back && !M.RES.some(r => rest[r] > 0)) { b.back = true; for (const f of Object.values(p.finds)) if (f.place === b.place) f.empty = true; this.decision('Salvage at ' + b.place + ' is finished, the drones return to ' + b.home, 'All salvage sites there are empty'); }
+    b.codes = present.filter(d => !(b.back && d.location === b.home && !d.travel)).map(d => d.device_code);
+    if (!b.codes.length) { p.salvage = null; this.sp.save(); return; }
+    const free = present.filter(d => b.codes.includes(d.device_code) && !d.travel && d.device_code !== (p.running || {}).code && now - (this.movedAt[d.device_code] || 0) > 30000), goal = b.back ? b.home : b.place;
+    for (const d of free) if (d.location !== goal) { await act(d.device_code, { command: 'travel', destination: goal }); this.note(d.device_code + ' travels to ' + goal); }
+    if (b.back || !rest) return;
+    const there = present.filter(d => d.location === b.place && !d.travel).map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null })), e = Object.fromEntries(M.RES.map(r => [r, 5]));
+    for (const z of distribute(there, rest, rest, rest, e, c => !free.some(d => d.device_code === c))) { this.movedAt[z.code] = now; await this.startMining(z.code, z.from, z.to, richestSite(placeInfo, z.to, p.totals).target, 'Salvage at ' + b.place + ': ' + Math.floor(rest[z.to]) + ' ' + M.RES_NAME[z.to] + ' left there'); this.note(z.code + ' now salvages ' + M.RES_NAME[z.to] + ' at ' + b.place); }
   }
-  async reparieren(s, jetzt) {
-    const p = this.p, finde = c => s.geraete.find(d => d.device_code === c); if (!s.bot) return;
-    if (p.laeuft) {
-      if (s.bot.status !== 'idle' || jetzt - p.laeuft.seit < 20000) return;
-      const d = finde(p.laeuft.code), nun = d ? d.operational_capacity : null;
-      if (nun > p.laeuft.von) p.tempo = (jetzt - p.laeuft.seit) / (nun - p.laeuft.von);
-      this.notiz(p.laeuft.code + (nun > p.laeuft.von ? ' repaired, now at ' + Math.round(nun) + '%' : ' was not repaired, still at ' + Math.round(nun) + '%')); p.laeuft = null;
+  async repairWorn(s, now) {
+    const p = this.p, lookup = c => s.devices.find(d => d.device_code === c); if (!s.bot) return;
+    if (p.running) {
+      if (s.bot.status !== 'idle' || now - p.running.since < 20000) return;
+      const d = lookup(p.running.code), levelNow = d ? d.operational_capacity : null;
+      if (levelNow > p.running.from) p.tempo = (now - p.running.since) / (levelNow - p.running.from);
+      this.note(p.running.code + (levelNow > p.running.from ? ' repaired, now at ' + Math.round(levelNow) + '%' : ' was not repaired, still at ' + Math.round(levelNow) + '%')); p.running = null;
     }
-    while (s.bot.status === 'idle' && p.reparaturen.length && !p.laeuft) {
-      // Wer gerade woanders ist, behält seinen Platz in der Liste und kommt nach der Rückkehr dran
-      const code = p.reparaturen.find(c => { const x = finde(c); return !x || x.operational_capacity >= 100 || (x.location === s.hier && !x.travel && s.darf(s.bot, x)); }), d = finde(code); if (!code) return;
-      const weg = () => { p.reparaturen = p.reparaturen.filter(c => c !== code); };
-      if (!d || d.operational_capacity >= 100) { weg(); this.entscheidung('Repair of ' + code + ' skipped', d ? 'no wear' : 'device not found'); continue; }
-      await this.sp.tun('POST', '/devices/' + s.bot.device_code, { command: 'repair', target: code }, 'Planned repair, ' + code + ' is at ' + Math.round(d.operational_capacity) + '%');
-      weg(); p.laeuft = { code, bot: s.bot.device_code, seit: jetzt, von: d.operational_capacity }; this.notiz('Repair of ' + code + ' started');
+    while (s.bot.status === 'idle' && p.repairs.length && !p.running) {
+      // Whoever is elsewhere keeps their place in the list and gets their turn after coming back
+      const code = p.repairs.find(c => { const x = lookup(c); return !x || x.operational_capacity >= 100 || (x.location === s.here && !x.travel && s.may(s.bot, x)); }), d = lookup(code); if (!code) return;
+      const isDown = () => { p.repairs = p.repairs.filter(c => c !== code); };
+      if (!d || d.operational_capacity >= 100) { isDown(); this.decision('Repair of ' + code + ' skipped', d ? 'no wear' : 'device not found'); continue; }
+      await this.sp.act('POST', '/devices/' + s.bot.device_code, { command: 'repair', target: code }, 'Planned repair, ' + code + ' is at ' + Math.round(d.operational_capacity) + '%');
+      isDown(); p.running = { code, bot: s.bot.device_code, since: now, from: d.operational_capacity }; this.note('Repair of ' + code + ' started');
     }
   }
-  // Was der Nutzer selbst drückt, geht vor
-  vonHand(pfad, b) {
-    const wer = (pfad.match(/^\/replicants\/(\w+)\/(travel|teleport)$/) || [])[1]; if (wer && this.p.kundschaft && (!this.p.replikant || wer === this.p.replikant)) { this.p.kundschaft = null; this.notiz('The scouting tour ends, because you steer your vessel yourself'); }
-    if (wer && this.p.stuetzpunkt && (!this.p.replikant || wer === this.p.replikant)) { this.notiz('The foothold at ' + this.p.stuetzpunkt.stern + ' is called off, because you steer your vessel yourself'); this.p.stuetzpunkt = null; }
-    const code = (pfad.match(/^\/devices\/(\w+)$/) || [])[1];
-    if (code && this.p.lieferung && this.p.lieferung.traeger === code) { this.notiz('The delivery to ' + this.p.lieferung.stern + ' is called off, because you steer its carrier yourself'); this.p.lieferung = null; this.p.lieferungen = []; }
-    if ((['clear_queue', 'cancel', 'dequeue_print'].includes(b.command) || (b.command === 'deactivate' && this.p.drucker[code])) && this.p.drucke.length) this.halt('you changed the printer by hand');
-    if (code && ['start_mining', 'retarget'].includes(b.command)) { this.p.fest[code] = b.resource_type; delete this.p.raeumt[code]; this.sp.sichern(); }
-    if (code && ['travel', 'collect_resources', 'deposit_resources', 'recall'].includes(b.command)) this.selbst(code);
+  // What the user presses comes first
+  manual(path, b) {
+    const who = (path.match(/^\/replicants\/(\w+)\/(travel|teleport)$/) || [])[1]; if (who && this.p.scouting && (!this.p.replicant || who === this.p.replicant)) { this.p.scouting = null; this.note('The scouting tour ends, because you steer your vessel yourself'); }
+    if (who && this.p.foothold && (!this.p.replicant || who === this.p.replicant)) { this.note('The foothold at ' + this.p.foothold.star + ' is called off, because you steer your vessel yourself'); this.p.foothold = null; }
+    const code = (path.match(/^\/devices\/(\w+)$/) || [])[1];
+    if (code && this.p.delivery && this.p.delivery.carrier === code) { this.note('The delivery to ' + this.p.delivery.star + ' is called off, because you steer its carrier yourself'); this.p.delivery = null; this.p.deliveries = []; }
+    if ((['clear_queue', 'cancel', 'dequeue_print'].includes(b.command) || (b.command === 'deactivate' && this.p.printer[code])) && this.p.prints.length) this.halt('you changed the printer by hand');
+    if (code && ['start_mining', 'retarget'].includes(b.command)) { this.p.pinned[code] = b.resource_type; delete this.p.clearing[code]; this.sp.save(); }
+    if (code && ['travel', 'collect_resources', 'deposit_resources', 'recall'].includes(b.command)) this.self(code);
   }
-  // Ein Transporter, den der Nutzer selbst schickt oder belädt, macht erst mit dem nächsten Transportauftrag wieder mit
-  selbst(code) { const alle = Object.values(this.sp.d.antworten).filter(a => a.art === 'geraete' && a.data.devices).flatMap(a => a.data.devices).filter(Boolean), d = alle.find(x => x.device_code === code); for (const c of [d && istTransporter(d) ? code : null, ...((d || {}).attached_devices || []).filter(x => alle.some(y => y.device_code === x.device_code && istTransporter(y))).map(x => x.device_code)]) if (c) { this.p.fest[c] = 'hand'; delete this.p.fracht[c]; this.sp.sichern(); } }
-  async dazu(typ, zuerst) {
-    const p = this.p, s = await this.stand();
-    if (ohneAuftrag(p)) Object.assign(p, { an: true, grund: '', ort: basis(p, s.ort) || p.ort });
-    if (!p.drucke.length) schonDa(p, s.drucker);
-    zuerst ? p.drucke.splice(vorn(p, s.drucker, s.dauer[typ] || 0, this.sp.jetzt()), 0, typ) : p.drucke.push(typ); this.sp.sichern();
+  // A transporter the user sends or loads only joins in again with the next transport order
+  self(code) { const all = Object.values(this.sp.d.responses).filter(a => a.kind === 'devices' && a.data.devices).flatMap(a => a.data.devices).filter(Boolean), d = all.find(x => x.device_code === code); for (const c of [d && isTransporter(d) ? code : null, ...((d || {}).attached_devices || []).filter(x => all.some(y => y.device_code === x.device_code && isTransporter(y))).map(x => x.device_code)]) if (c) { this.p.pinned[c] = 'manual'; delete this.p.freight[c]; this.sp.save(); } }
+  async addPrint(type, firstUp) {
+    const p = this.p, s = await this.state();
+    if (unassigned(p)) Object.assign(p, { on: true, reason: '', place: base(p, s.place) || p.place });
+    if (!p.prints.length) alreadyThere(p, s.printer);
+    firstUp ? p.prints.splice(frontIndex(p, s.printer, s.duration[type] || 0, this.sp.now()), 0, type) : p.prints.push(type); this.sp.save();
   }
 
-  // --- Bild für Oberfläche und Eingabefeld ---
-  async bild() {
-    const s = await this.stand(), p = this.p, jetzt = this.sp.jetzt(), { rep } = s, zeit = x => x ? Date.parse(x) : null;
-    // Ist das Schiff fort und keine Autofactory da, rechnet der Zeitplan, als wäre es zurück
-    const dr = s.drucker.length ? s.drucker : drucker(s.fern.map(d => ({ ...d, in_control_range: true })), rep, s.hier, false), alle = [...(dr.length ? dr : [schiff(rep)]), ...(s.bald ? [{ code: 'bald', fabrik: true, druck: null, schlange: [], bis: s.bald }] : [])], fabriken = alle.filter(d => d.fabrik), wer = zuordnung(p, alle, jetzt), wo = c => !c || !fabriken.length ? '' : c === rep.hosted_device_code ? 'Your vessel' : s.alle.some(e => e !== s.E && e.rep.hosted_device_code === c) ? s.alle.find(e => e.rep.hosted_device_code === c).rep.name : 'Autofactory' + (fabriken.length > 1 ? ' ' + c : '');
-    const laufende = s.laeuft.map(x => ({ ...x, wo: wo(x.code) })), laufend = laufende.find(x => x.code === rep.hosted_device_code) || null;
-    const fremd = alle.flatMap(d => { const eigene = p.drucke.filter((_, i) => wer[i] === d.code); return d.schlange.filter(t => { const i = eigene.indexOf(t); if (i >= 0) eigene.splice(i, 1); return i < 0; }).map(typ => ({ typ, code: d.code })); }); // von Hand eingereiht
-    const reihe = [...fremd, ...p.drucke.map((typ, i) => ({ typ, code: wer[i] }))], v = vorschau({ jetzt, drohnen: s.drohnen, stock: s.stock, rest: s.rest, drucke: reihe, kosten: s.kosten, dauer: s.dauer, drucker: alle.map(d => ({ code: d.code, fabrik: d.fabrik, bis: d.bis, ...(p.stuetzpunkt && !d.fabrik ? { nur: nochDrucken(p, s) } : {}), ...laufende.find(x => x.code === d.code) })), ertrag: s.ertrag });
-    const drucke = v.drucke.map((d, i) => {
-      const b = bedarf(v.drucke.slice(0, i + 1).map(q => q.typ), s.kosten, s.stock), kann = alle.filter(x => waehle(alle, [x], s.dauer[d.typ] || 0)), code = d.code || (kann.length === 1 ? kann[0].code : null); // ein Name nur, wenn es feststeht
-      return { ...d, code, wo: wo(code), status: reihe[i].code ? 'waiting for resources' : p.an ? 'planned' : 'paused', ...(d.von ? {} : { grund: M.RES.some(r => b[r] > s.rest[r] + (s.kommt[r] || 0)) ? this.holt(s) ? 'Waits for materials on the way from another star system' : 'Known sites hold too little' : M.RES.some(r => b[r] > s.rest[r]) ? 'Waits for materials on the way' : p.stuetzpunkt && kann.some(x => !x.fabrik) ? 'Once your vessel is back from ' + p.stuetzpunkt.stern : 'More than 5 hours ahead' }) };
+  // --- Snapshot for dashboard and prompt box ---
+  async snapshot() {
+    const s = await this.state(), p = this.p, now = this.sp.now(), { rep } = s, time = x => x ? Date.parse(x) : null;
+    // If the vessel is away and there is no Autofactory, the schedule calculates as if it were back
+    const dr = s.printer.length ? s.printer : printer(s.remote.map(d => ({ ...d, in_control_range: true })), rep, s.here, false), all = [...(dr.length ? dr : [ship(rep)]), ...(s.soon ? [{ code: 'soon', factory: true, printJob: null, waitingPrints: [], until: s.soon }] : [])], factories = all.filter(d => d.factory), who = assignment(p, all, now), where = c => !c || !factories.length ? '' : c === rep.hosted_device_code ? 'Your vessel' : s.all.some(e => e !== s.E && e.rep.hosted_device_code === c) ? s.all.find(e => e.rep.hosted_device_code === c).rep.name : 'Autofactory' + (factories.length > 1 ? ' ' + c : '');
+    const ongoing = s.running.map(x => ({ ...x, where: where(x.code) })), ongoingPrint = ongoing.find(x => x.code === rep.hosted_device_code) || null;
+    const foreign = all.flatMap(d => { const ownOnes = p.prints.filter((_, i) => who[i] === d.code); return d.waitingPrints.filter(t => { const i = ownOnes.indexOf(t); if (i >= 0) ownOnes.splice(i, 1); return i < 0; }).map(type => ({ type, code: d.code })); }); // queued by hand
+    const rows = [...foreign, ...p.prints.map((type, i) => ({ type, code: who[i] }))], v = forecast({ now, drones: s.drones, stock: s.stock, rest: s.rest, prints: rows, costs: s.costs, duration: s.duration, printer: all.map(d => ({ code: d.code, factory: d.factory, until: d.until, ...(p.foothold && !d.factory ? { only: stillToPrint(p, s) } : {}), ...ongoing.find(x => x.code === d.code) })), yields: s.yields });
+    const prints = v.prints.map((d, i) => {
+      const b = demand(v.prints.slice(0, i + 1).map(q => q.type), s.costs, s.stock), can = all.filter(x => choose(all, [x], s.duration[d.type] || 0)), code = d.code || (can.length === 1 ? can[0].code : null); // a name only if it is certain
+      return { ...d, code, where: where(code), status: rows[i].code ? 'waiting for resources' : p.on ? 'planned' : 'paused', ...(d.from ? {} : { reason: M.RES.some(r => b[r] > s.rest[r] + (s.incoming[r] || 0)) ? this.fetches(s) ? 'Waits for materials on the way from another star system' : 'Known sites hold too little' : M.RES.some(r => b[r] > s.rest[r]) ? 'Waits for materials on the way' : p.foothold && can.some(x => !x.factory) ? 'Once your vessel is back from ' + p.foothold.star : 'More than 5 hours ahead' }) };
     });
-    const dort = this.vorOrtBild(s, jetzt), botAb = s.bot ? jetzt : [...laufende, ...drucke].filter(d => d.typ === 'maintenance_drone').map(d => d.bis)[0] || null;
-    // Ende der laufenden Reparatur meldet der Server, die folgenden rechnen mit dem gemessenen Tempo
-    const rb = s.bot && s.bot.repair, ende = !p.laeuft ? null : rb && rb.progress_percent < 100 ? zeit(rb.started_at) + rb.eta_seconds * 1000 / (1 - rb.progress_percent / 100) : p.tempo ? p.laeuft.seit + p.tempo * (100 - p.laeuft.von) : null;
-    const tempo = p.tempo || (ende && p.laeuft.von < 100 ? (ende - p.laeuft.seit) / (100 - p.laeuft.von) : null), start = {};
-    let naechste = p.laeuft ? ende : botAb;
-    for (const c of p.reparaturen) { if (s.geraete.some(x => x.device_code === c && x.location !== s.hier)) continue; start[c] = naechste; const d = s.geraete.find(x => x.device_code === c); naechste = naechste && tempo && d ? naechste + tempo * (100 - d.operational_capacity) : null; }
-    const rep_ = c => { const i = p.reparaturen.indexOf(c); return i < 0 ? null : s.geraete.some(x => x.device_code === c && x.location !== s.hier) ? { text: 'Repair once it is back' } : { text: 'Repair', ...(start[c] ? { ab: start[c], etwa: true } : i || p.laeuft ? { nach: i ? p.reparaturen[i - 1] : p.laeuft.code } : {}) }; };
-    const mehrere = s.alle.length > 1, name = c => (s.alle.find(e => e.code === c) || { rep: { name: c } }).rep.name;
-    const geraete = [...s.geraete, ...s.fern].map(d => {
-      const c = d.device_code, wirt = s.alle.find(e => e.rep.hosted_device_code === c), x = { code: c, typ: d.device_type, kap: d.operational_capacity, danach: [], ...(mehrere ? { von: name(d.replicant_code) } : {}), ...(mehrere && wirt ? { bewohnt: wirt.rep.name } : {}) }, teile = v.drohnen[c];
-      if (s.fern.includes(d)) { // was es zuletzt tat, das läuft beim Server weiter
-        const f = d.travel || d.printing || d.search || d.scan, tut = d.travel ? 'Travelling to ' + (d.travel.final_destination || d.travel.destination) : d.printing ? 'Printing ' + M.typeName(d.printing.device_type) : d.mining ? 'Mining ' + M.RES_NAME[d.mining.resource_type] + ' at ' + d.location : d.tracking_site ? 'Keeps ' + d.tracking_site.replace(/^.*-SITE-/, 'Site ') + ' open' : d.stowed_in_device_code ? 'On board' : wort(d.status) + (d.location ? ' at ' + d.location : '');
-        return { ...x, jetzt: { text: tut + ', out of control range', ...(f && (f.final_arrives_at || f.arrives_at || f.completes_at) ? { bis: zeit(f.final_arrives_at || f.arrives_at || f.completes_at) } : {}) } };
+    const there = this.onsiteView(s, now), botOff = s.bot ? now : [...ongoing, ...prints].filter(d => d.type === 'maintenance_drone').map(d => d.until)[0] || null;
+    // The server reports the end of the running repair, the following ones are estimated from the measured pace
+    const rb = s.bot && s.bot.repair, end = !p.running ? null : rb && rb.progress_percent < 100 ? time(rb.started_at) + rb.eta_seconds * 1000 / (1 - rb.progress_percent / 100) : p.tempo ? p.running.since + p.tempo * (100 - p.running.from) : null;
+    const tempo = p.tempo || (end && p.running.from < 100 ? (end - p.running.since) / (100 - p.running.from) : null), start = {};
+    let upcoming = p.running ? end : botOff;
+    for (const c of p.repairs) { if (s.devices.some(x => x.device_code === c && x.location !== s.here)) continue; start[c] = upcoming; const d = s.devices.find(x => x.device_code === c); upcoming = upcoming && tempo && d ? upcoming + tempo * (100 - d.operational_capacity) : null; }
+    const rep_ = c => { const i = p.repairs.indexOf(c); return i < 0 ? null : s.devices.some(x => x.device_code === c && x.location !== s.here) ? { text: 'Repair once it is back' } : { text: 'Repair', ...(start[c] ? { start: start[c], approx: true } : i || p.running ? { to: i ? p.repairs[i - 1] : p.running.code } : {}) }; };
+    const several = s.all.length > 1, name = c => (s.all.find(e => e.code === c) || { rep: { name: c } }).rep.name;
+    const devices = [...s.devices, ...s.remote].map(d => {
+      const c = d.device_code, host = s.all.find(e => e.rep.hosted_device_code === c), x = { code: c, type: d.device_type, capacity: d.operational_capacity, afterwards: [], ...(several ? { from: name(d.replicant_code) } : {}), ...(several && host ? { inhabited: host.rep.name } : {}) }, parts = v.drones[c];
+      if (s.remote.includes(d)) { // what it was doing last goes on at the server
+        const f = d.travel || d.printing || d.search || d.scan, doing = d.travel ? 'Travelling to ' + (d.travel.final_destination || d.travel.destination) : d.printing ? 'Printing ' + M.typeName(d.printing.device_type) : d.mining ? 'Mining ' + M.RES_NAME[d.mining.resource_type] + ' at ' + d.location : d.tracking_site ? 'Keeps ' + d.tracking_site.replace(/^.*-SITE-/, 'Site ') + ' open' : d.stowed_in_device_code ? 'On board' : word(d.status) + (d.location ? ' at ' + d.location : '');
+        return { ...x, now: { text: doing + ', out of control range', ...(f && (f.final_arrives_at || f.arrives_at || f.completes_at) ? { until: time(f.final_arrives_at || f.arrives_at || f.completes_at) } : {}) } };
       }
-      if (d.stowed_in_device_code) return { ...x, jetzt: { text: 'On board' } };
-      const fr = p.fracht[c], tj = fr && p.transporte.find(a => a.id === fr.job), rb_ = rep_(c), dann = [...(tj ? [{ text: fr.l ? 'Unload ' + mengen(fr.l) + (d.travel ? '' : ' at ' + tj.nach) : 'Load at ' + tj.von }] : []), ...(rb_ ? [rb_] : [])];
-      const fahrt = d.travel && ((zug(d, s.geraete) || {}).travel || d.travel); // über mehrere Etappen zählt das Ziel am Ende
-      if (fahrt) return { ...x, jetzt: { text: 'Travelling to ' + (fahrt.final_destination || fahrt.destination), bis: zeit(fahrt.final_arrives_at || fahrt.arrives_at) }, danach: dann };
-      if (istTransporter(d) && (p.laeuft || {}).code !== c) return { ...x, jetzt: { text: wort(d.status) + ' at ' + d.location + (p.fest[c] ? ' (set by you)' : '') }, danach: dann };
-      if ((p.laeuft || {}).code === c) return { ...x, jetzt: { text: 'Being repaired', ...(ende ? { bis: ende, etwa: true } : {}) }, danach: p.drucke.length ? [{ text: 'Back to mining' }] : [] };
-      if (c === rep.hosted_device_code || d.device_type === 'autofactory') { const l = laufende.find(q => q.code === c), y = alle.find(q => q.code === c); return { ...x, jetzt: l ? { text: 'Printing ' + M.typeName(l.typ), bis: l.bis } : { text: y && y.schlange.length ? 'Waiting for resources' : wort(d.status) }, danach: [...dort, ...drucke].filter(q => q.code === c).slice(0, 1).map(q => ({ text: 'Print ' + M.typeName(q.typ), ab: q.von, etwa: true })) }; }
-      if (d.device_type === 'maintenance_drone' && s.bot && c !== s.bot.device_code) return { ...x, jetzt: { text: wort(d.status) } };
-      if (d.device_type === 'maintenance_drone') return { ...x, jetzt: { text: p.laeuft ? 'Repairing ' + p.laeuft.code : wort(d.status), ...(ende ? { bis: ende, etwa: true } : {}) }, danach: p.reparaturen.slice(0, 3).map(r => ({ text: 'Repair ' + r, ...(start[r] ? { ab: start[r], etwa: true } : {}) })) };
-      if (d.device_type === 'system_ward') return { ...x, jetzt: { text: d.status === 'warding' ? 'Keeps other players from mining here' : wort(d.status) } };
-      if (d.device_type === 'system_hub' && hubs(p, s).includes(d)) { const l = pflegelage(p, s, d); return { ...x, jetzt: { text: wort(d.status) + ' at ' + d.location }, danach: [{ text: 'Upkeep stock for ' + l.reicht + (l.reicht === 1 ? ' service' : ' services') + (l.streife ? '' : ', no patrol') }] }; }
-      if (d.tracking_site) return { ...x, jetzt: { text: 'Keeps ' + d.tracking_site.replace(/^.*-SITE-/, 'Site ') + ' open' } };
-      const bg = p.bergung && p.bergung.codes.includes(c) ? p.bergung : null;
-      if (d.mining && d.location !== s.hier) return { ...x, jetzt: { text: 'Mining ' + M.RES_NAME[d.mining.resource_type] + ' at ' + d.location }, danach: bg ? [{ text: 'Back to ' + bg.heim }] : [] };
-      if (bg) return { ...x, jetzt: { text: wort(d.status) }, danach: [{ text: 'Salvage at ' + bg.ort }] };
-      if (teile && teile.length) {
-        const abbau = r => r ? 'Mining ' + M.RES_NAME[r] : 'Idle', [a, ...n] = teile, r = rep_(c);
-        const dn = n.slice(0, 2).map(q => ({ text: abbau(q.r), ab: q.von, etwa: true })); if (r) dn.push(r);
-        dn.sort((q, w) => (q.ab ?? 9e15) - (w.ab ?? 9e15)); return { ...x, jetzt: { text: abbau(a.r) + (s.drohnen.find(q => q.code === c).fest ? ' (set by you)' : a.r && p.raeumt[c] ? ' at ' + kurz(p.raeumt[c]) : ''), ...(a.bis ? { bis: a.bis, etwa: true } : {}) }, danach: dn };
+      if (d.stowed_in_device_code) return { ...x, now: { text: 'On board' } };
+      const fr = p.freight[c], tj = fr && p.transports.find(a => a.id === fr.job), rb_ = rep_(c), nextUp = [...(tj ? [{ text: fr.l ? 'Unload ' + amounts(fr.l) + (d.travel ? '' : ' at ' + tj.to) : 'Load at ' + tj.from }] : []), ...(rb_ ? [rb_] : [])];
+      const trip = d.travel && ((move(d, s.devices) || {}).travel || d.travel); // with several legs the final destination counts
+      if (trip) return { ...x, now: { text: 'Travelling to ' + (trip.final_destination || trip.destination), until: time(trip.final_arrives_at || trip.arrives_at) }, afterwards: nextUp };
+      if (isTransporter(d) && (p.running || {}).code !== c) return { ...x, now: { text: word(d.status) + ' at ' + d.location + (p.pinned[c] ? ' (set by you)' : '') }, afterwards: nextUp };
+      if ((p.running || {}).code === c) return { ...x, now: { text: 'Being repaired', ...(end ? { until: end, approx: true } : {}) }, afterwards: p.prints.length ? [{ text: 'Back to mining' }] : [] };
+      if (c === rep.hosted_device_code || d.device_type === 'autofactory') { const l = ongoing.find(q => q.code === c), y = all.find(q => q.code === c); return { ...x, now: l ? { text: 'Printing ' + M.typeName(l.type), until: l.until } : { text: y && y.waitingPrints.length ? 'Waiting for resources' : word(d.status) }, afterwards: [...there, ...prints].filter(q => q.code === c).slice(0, 1).map(q => ({ text: 'Print ' + M.typeName(q.type), start: q.from, approx: true })) }; }
+      if (d.device_type === 'maintenance_drone' && s.bot && c !== s.bot.device_code) return { ...x, now: { text: word(d.status) } };
+      if (d.device_type === 'maintenance_drone') return { ...x, now: { text: p.running ? 'Repairing ' + p.running.code : word(d.status), ...(end ? { until: end, approx: true } : {}) }, afterwards: p.repairs.slice(0, 3).map(r => ({ text: 'Repair ' + r, ...(start[r] ? { start: start[r], approx: true } : {}) })) };
+      if (d.device_type === 'system_ward') return { ...x, now: { text: d.status === 'warding' ? 'Keeps other players from mining here' : word(d.status) } };
+      if (d.device_type === 'system_hub' && hubs(p, s).includes(d)) { const l = upkeepStatus(p, s, d); return { ...x, now: { text: word(d.status) + ' at ' + d.location }, afterwards: [{ text: 'Upkeep stock for ' + l.enough + (l.enough === 1 ? ' service' : ' services') + (l.patrol ? '' : ', no patrol') }] }; }
+      if (d.tracking_site) return { ...x, now: { text: 'Keeps ' + d.tracking_site.replace(/^.*-SITE-/, 'Site ') + ' open' } };
+      const bg = p.salvage && p.salvage.codes.includes(c) ? p.salvage : null;
+      if (d.mining && d.location !== s.here) return { ...x, now: { text: 'Mining ' + M.RES_NAME[d.mining.resource_type] + ' at ' + d.location }, afterwards: bg ? [{ text: 'Back to ' + bg.home }] : [] };
+      if (bg) return { ...x, now: { text: word(d.status) }, afterwards: [{ text: 'Salvage at ' + bg.place }] };
+      if (parts && parts.length) {
+        const miningText = r => r ? 'Mining ' + M.RES_NAME[r] : 'Idle', [a, ...n] = parts, r = rep_(c);
+        const dn = n.slice(0, 2).map(q => ({ text: miningText(q.r), start: q.from, approx: true })); if (r) dn.push(r);
+        dn.sort((q, w) => (q.start ?? 9e15) - (w.start ?? 9e15)); return { ...x, now: { text: miningText(a.r) + (s.drones.find(q => q.code === c).pinned ? ' (set by you)' : a.r && p.clearing[c] ? ' at ' + shortName(p.clearing[c]) : ''), ...(a.until ? { until: a.until, approx: true } : {}) }, afterwards: dn };
       }
-      const f = d.search || d.scan; return { ...x, jetzt: { text: wort(d.status), ...(f && f.completes_at ? { bis: zeit(f.completes_at) } : {}) } };
+      const f = d.search || d.scan; return { ...x, now: { text: word(d.status), ...(f && f.completes_at ? { until: time(f.completes_at) } : {}) } };
     });
-    const offeneZiele = zahl => { const l = s.laeuft.map(x => x.typ); return this.ziele(s).slice(0, zahl).filter(t => { const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); return i < 0; }); }; // nur die Ziele selbst, die übrige Druckliste steht daneben
-    return { an: p.an, ort: p.ort, replikanten: s.alle.map(e => ({ code: e.code, name: e.rep.name, plan: e === s.E, ort: e.rep.location || (e.rep.travel || {}).destination || null, faehrt: !!e.rep.travel, wirt: e.wirt ? { code: e.wirt.device_code, typ: e.wirt.device_type } : null, geraete: e.geraete.length })), abflug: p.abflug, kundschaft: p.kundschaft ? lauf(p, s) : null, stuetzpunkt: p.stuetzpunkt ? { stern: p.stuetzpunkt.stern, text: fussNaechster(p, s, jetzt).text } : null, stuetzpunkte: bestand(p, s, jetzt), lieferung: p.lieferung ? { stern: p.lieferung.stern, text: naechsteLieferung(p, s).text } : null, lieferungen: auftraege(p).map(a => ({ stern: a.stern, bake: !!a.bake, text: a === p.lieferung ? naechsteLieferung(p, s).text : s.geraete.some(d => d.lieferung === a.stern) ? 'waits for the Surge Plate, ' + nochZu(a.offen) + ' to go' : 'waits until ' + (a.bake ? 'it is' : 'the next drone is') + ' printed, ' + nochZu(a.offen) + ' to go' })), helfen: p.helfen && p.hilfe[p.helfen] ? { titel: p.hilfe[p.helfen].titel, ort: p.hilfe[p.helfen].ort } : null, klon: p.klon ? worauf(p, s) : null, umzug: p.umzug && !p.umzug.fertig ? { ziel: p.umzug.ziel, text: naechster(p, s, jetzt).text } : null, auto: AUTO.map(([k, wort, text]) => ({ text, an: !!p.auto[k], befehl: wort + (p.auto[k] ? ' off' : ' on') })), wach: this.arbeit && !!this.wachhalten, bergung: p.bergung, transporte: p.transporte.map(a => ({ von: a.von, nach: a.nach, fern: !!a.fern, pflege: !!a.pflege, offen: mengen(a.offen), geliefert: mengen(a.geliefert) })), grund: p.grund, wartet: p.an && !dr.length ? 'The printer continues when your vessel is back at ' + p.ort : p.an && p.ort && !s.da && !rep.travel ? 'The plan waits. None of your replicants is in the system of ' + p.ort + '.' : '',
-      ziele: this.ziele(s).map((typ, i) => ({ typ, druckt: (laufende.find(x => x.typ === typ) || {}).bis || null, fehlt: mengen(Object.fromEntries(Object.entries(bedarf(offeneZiele(i + 1), s.kosten, s.stock)).filter(([, n]) => n > 0).map(([r, n]) => [r, Math.ceil(n)]))) })), laufend, laufende, drucke: [...dort, ...drucke], geraete, vorkommen: await vorkommen(this, s, p.drucke.length ? bedarf(p.drucke, s.kosten, s.stock) : {}), empfehlungen: this.empfehlungen(s, { drucke, laufende, botAb, jetzt }), log: p.log };
+    const openGoals = count => { const l = s.running.map(x => x.type); return this.goals(s).slice(0, count).filter(t => { const i = l.indexOf(t); if (i >= 0) l.splice(i, 1); return i < 0; }); }; // only the goals themselves, the rest of the print list is shown next to it
+    return { on: p.on, place: p.place, replicants: s.all.map(e => ({ code: e.code, name: e.rep.name, plan: e === s.E, place: e.rep.location || (e.rep.travel || {}).destination || null, driving: !!e.rep.travel, host: e.host ? { code: e.host.device_code, type: e.host.device_type } : null, devices: e.devices.length })), departure: p.departure, scouting: p.scouting ? tourStatus(p, s) : null, foothold: p.foothold ? { star: p.foothold.star, text: nextFootholdStep(p, s, now).text } : null, footholds: footholdList(p, s, now), delivery: p.delivery ? { star: p.delivery.star, text: nextDelivery(p, s).text } : null, deliveries: orders(p).map(a => ({ star: a.star, beacon: !!a.beacon, text: a === p.delivery ? nextDelivery(p, s).text : s.devices.some(d => d.delivery === a.star) ? 'waits for the Surge Plate, ' + toGoText(a.open) + ' to go' : 'waits until ' + (a.beacon ? 'it is' : 'the next drone is') + ' printed, ' + toGoText(a.open) + ' to go' })), assist: p.assist && p.helpRequests[p.assist] ? { title: p.helpRequests[p.assist].title, place: p.helpRequests[p.assist].place } : null, clone: p.clone ? waitsFor(p, s) : null, hubMove: p.hubMove && !p.hubMove.finished ? { goal: p.hubMove.goal, text: nextStep(p, s, now).text } : null, auto: AUTO.map(([k, word, text]) => ({ text, on: !!p.auto[k], command: word + (p.auto[k] ? ' off' : ' on') })), awake: this.hasWork && !!this.keepAwake, salvage: p.salvage, transports: p.transports.map(a => ({ from: a.from, to: a.to, remote: !!a.remote, upkeep: !!a.upkeep, open: amounts(a.open), delivered: amounts(a.delivered) })), reason: p.reason, waiting: p.on && !dr.length ? 'The printer continues when your vessel is back at ' + p.place : p.on && p.place && !s.present && !rep.travel ? 'The plan waits. None of your replicants is in the system of ' + p.place + '.' : '',
+      goals: this.goals(s).map((type, i) => ({ type, isPrinting: (ongoing.find(x => x.type === type) || {}).until || null, missing: amounts(Object.fromEntries(Object.entries(demand(openGoals(i + 1), s.costs, s.stock)).filter(([, n]) => n > 0).map(([r, n]) => [r, Math.ceil(n)]))) })), ongoingPrint, ongoing, prints: [...there, ...prints], devices, deposits: await deposits(this, s, p.prints.length ? demand(p.prints, s.costs, s.stock) : {}), recommendations: this.recommendations(s, { prints, ongoing, botOff, now }), log: p.log };
   }
-  empfehlungen(s, { drucke, laufende, botAb, jetzt }) {
-    const p = this.p, neu = [], add = (id, text, befehl = null, am = null) => neu.push({ id, text, befehl, am });
-    if (!p.an && (p.grund || !ohneAuftrag(p))) add('resume', 'Resume the plan. It is paused: ' + p.grund, 'resume');
-    if (p.ort && s.ort && !s.drucker.length && !p.abflug && M.starOf(s.ort) === M.starOf(p.ort) && !Object.values(p.hilfe).some(h => !h.erledigt && h.ort === s.ort)) add('back', 'Fly back to ' + p.ort + '. The printer waits for your vessel there.', 'travel to ' + p.ort);
-    const offen = p.drucke.length ? bedarf(p.drucke, s.kosten, s.stock) : {}, knapp = M.RES.filter(r => offen[r] > 0 && offen[r] > s.rest[r] + (s.kommt[r] || 0)), sucher = s.geraete.filter(d => d.device_type === 'survey_drone' && !d.stowed_in_device_code && !d.travel);
-    // Suchen kann nur eine freie Survey Drone am Gürtel. Ist die freie woanders, muss sie erst zurück.
-    const amOrt = sucher.some(d => d.location === s.hier && d.status === 'idle' && !d.tracking_site), fern = !amOrt && sucher.find(d => d.status === 'idle' && !d.tracking_site && M.starOf(d.location) === M.starOf(s.hier)), suche = fern ? 'travel ' + fern.device_code + ' to ' + s.hier : 'search', erst = fern ? ' First bring Survey Drone ' + fern.device_code + ' back from ' + fern.location + '.' : amOrt ? '' : ' Your Survey Drones are busy, so this takes another one.', selbst = p.an && p.auto.erkunden, sucheJetzt = amOrt || fern ? suche : 'print survey drone', suchtSelbst = selbst && (amOrt || fern);
-    const sucht = s.geraete.some(d => d.device_type === 'survey_drone' && d.location === s.hier && /^search/.test(d.status)), fehltDort = s.platz ? ['structural', 'conductive', 'carbon'].filter(r => !(s.rest[r] > 0)) : [];
-    if (!knapp.length && fehltDort.length && !sucht && !suchtSelbst && (amOrt || fern || !p.drucke.includes('survey_drone'))) add('site-leer', 'Search the belt for another site. The open sites have no ' + fehltDort.map(r => M.RES_NAME[r]).join(', ').replace(/, ([^,]*)$/, ' or $1') + ' left.' + erst, sucheJetzt);
-    if (knapp.length && !sucht && !suchtSelbst && (amOrt || fern || !p.drucke.includes('survey_drone'))) add('site-' + knapp.join('-'), 'Search the belt for another site. The open sites hold too little ' + knapp.map(r => M.RES_NAME[r]).join(' and ') + ' for your print list.' + erst, sucheJetzt);
-    for (const [id, text, b] of [...hilfeTipps(p, s), ...pflegetipps(p, s)]) add(id, text, b);
-    const orte = p.bergung ? [] : [...new Set(Object.values(p.funde).filter(f => !f.leer).map(f => f.ort))].filter(o => M.starOf(o) === M.starOf(s.hier));
-    if (s.guertel && s.drohnen.length > 1 && !(p.an && p.auto.bergen)) for (const o of orte) { const f = Object.values(p.funde).filter(x => x.ort === o && !x.leer), m = summe(f); add('salvage-' + o, 'Salvage ' + o + ': ' + f.map(x => x.name).join(' and ') + ' hold ' + mengen(m) + '.', 'salvage ' + o + ' with ' + Math.min(3, s.drohnen.length - 1) + (s.drohnen.length > 2 ? ' drones' : ' drone')); }
-    const planeten = ((s.system || {}).planets || []).filter(x => x.scanned === false).sort((a, b) => !!b.in_habitable_zone - !!a.in_habitable_zone), ziel = planeten[0];
-    const frei = sucher.find(d => d.status === 'idle' && d.location === s.hier), dort = sucher.find(d => d.status === 'idle' && planeten.some(x => x.designation === d.location));
-    if (selbst) { /* erkundet von allein */ }
-    else if (dort) add('scan-' + dort.location, 'Scan ' + dort.location + ' with Survey Drone ' + dort.device_code + '.', 'scan ' + dort.device_code);
-    else if (ziel && frei && sucher.some(d => d !== frei && d.location === s.hier)) add('explore-' + frei.device_code, 'Send Survey Drone ' + frei.device_code + ' to ' + ziel.designation + (ziel.in_habitable_zone ? ', the planet in the habitable zone' : '') + ', to look for salvage.', 'travel ' + frei.device_code + ' to ' + ziel.designation);
-    else if (ziel) { const n = [...laufende, ...drucke].find(d => d.typ === 'survey_drone'); if (n && sucher.length) add('explore', 'Send the new Survey Drone to ' + ziel.designation + (ziel.in_habitable_zone ? ', the planet in the habitable zone' : '') + ', to look for salvage.', null, n.bis); }
-    for (const d of s.geraete) if (d.device_type === 'mining_drone' && d.operational_capacity < 95 && !(p.an && p.auto.reparieren) && botAb && !p.reparaturen.includes(d.device_code) && (p.laeuft || {}).code !== d.device_code) add('repair-' + d.device_code, 'Repair Mining Drone ' + d.device_code + ', it is at ' + Math.round(d.operational_capacity) + '%.', 'repair ' + d.device_code, botAb > jetzt ? botAb : null);
-    const ruhig = s.drohnen.filter(d => !d.r).map(d => d.code), z3 = this.fuersZiel(s), was = M.RES.filter(r => s.rest[r] > 0 && s.rest[r] < Infinity).sort((a, b) => Math.max(0, z3[b]) - Math.max(0, z3[a]) || (s.stock[a] || 0) - (s.stock[b] || 0))[0];
-    if (ruhig.length && was && s.guertel && !(p.an && (p.auto.raeumen || z3[was] > 0))) add('idle', (ruhig.length > 1 ? ruhig.length + ' Mining Drones are' : 'Mining Drone ' + ruhig[0] + ' is') + ' idle. The belt still has ' + M.RES_NAME[was] + '.', 'mine ' + was + ' with ' + ruhig.join(' '));
-    if (!p.drucke.length) { // was gerade gedruckt wird, ist kein Vorschlag mehr
-      const z = this.ziele(s).find(t => !laufende.some(x => x.typ === t)), kann = s.drucker.filter(d => waehle(s.drucker, [d], z ? s.dauer[z] || 0 : 0)), am = kann.length && kann.every(d => d.druck) ? Math.min(...kann.map(d => (laufende.find(x => x.code === d.code) || {}).bis || jetzt)) : null;
-      add('next-print', 'Choose the next print, the list is empty.' + (z ? ' Your goal is ' + M.typeName(z) + '.' : ''), z ? 'print ' + M.typeName(z) : null, am);
+  recommendations(s, { prints, ongoing, botOff, now }) {
+    const p = this.p, fresh = [], add = (id, text, command = null, dueAt = null) => fresh.push({ id, text, command, dueAt });
+    if (!p.on && (p.reason || !unassigned(p))) add('resume', 'Resume the plan. It is paused: ' + p.reason, 'resume');
+    if (p.place && s.place && !s.printer.length && !p.departure && M.starOf(s.place) === M.starOf(p.place) && !Object.values(p.helpRequests).some(h => !h.settled && h.place === s.place)) add('back', 'Fly back to ' + p.place + '. The printer waits for your vessel there.', 'travel to ' + p.place);
+    const open = p.prints.length ? demand(p.prints, s.costs, s.stock) : {}, shortOf = M.RES.filter(r => open[r] > 0 && open[r] > s.rest[r] + (s.incoming[r] || 0)), searchers = s.devices.filter(d => d.device_type === 'survey_drone' && !d.stowed_in_device_code && !d.travel);
+    // Only a free Survey Drone at the belt can search. If the free one is elsewhere, it has to come back first.
+    const onSpot = searchers.some(d => d.location === s.here && d.status === 'idle' && !d.tracking_site), remote = !onSpot && searchers.find(d => d.status === 'idle' && !d.tracking_site && M.starOf(d.location) === M.starOf(s.here)), searchText = remote ? 'travel ' + remote.device_code + ' to ' + s.here : 'search', first = remote ? ' First bring Survey Drone ' + remote.device_code + ' back from ' + remote.location + '.' : onSpot ? '' : ' Your Survey Drones are busy, so this takes another one.', self = p.on && p.auto.explore, searchNow = onSpot || remote ? searchText : 'print survey drone', searchesItself = self && (onSpot || remote);
+    const searching = s.devices.some(d => d.device_type === 'survey_drone' && d.location === s.here && /^search/.test(d.status)), missingThere = s.placeInfo ? ['structural', 'conductive', 'carbon'].filter(r => !(s.rest[r] > 0)) : [];
+    if (!shortOf.length && missingThere.length && !searching && !searchesItself && (onSpot || remote || !p.prints.includes('survey_drone'))) add('site-empty', 'Search the belt for another site. The open sites have no ' + missingThere.map(r => M.RES_NAME[r]).join(', ').replace(/, ([^,]*)$/, ' or $1') + ' left.' + first, searchNow);
+    if (shortOf.length && !searching && !searchesItself && (onSpot || remote || !p.prints.includes('survey_drone'))) add('site-' + shortOf.join('-'), 'Search the belt for another site. The open sites hold too little ' + shortOf.map(r => M.RES_NAME[r]).join(' and ') + ' for your print list.' + first, searchNow);
+    for (const [id, text, b] of [...requestTips(p, s), ...upkeepTips(p, s)]) add(id, text, b);
+    const places = p.salvage ? [] : [...new Set(Object.values(p.finds).filter(f => !f.empty).map(f => f.place))].filter(o => M.starOf(o) === M.starOf(s.here));
+    if (s.belt && s.drones.length > 1 && !(p.on && p.auto.salvaging)) for (const o of places) { const f = Object.values(p.finds).filter(x => x.place === o && !x.empty), m = sum(f); add('salvage-' + o, 'Salvage ' + o + ': ' + f.map(x => x.name).join(' and ') + ' hold ' + amounts(m) + '.', 'salvage ' + o + ' with ' + Math.min(3, s.drones.length - 1) + (s.drones.length > 2 ? ' drones' : ' drone')); }
+    const planets = ((s.system || {}).planets || []).filter(x => x.scanned === false).sort((a, b) => !!b.in_habitable_zone - !!a.in_habitable_zone), goal = planets[0];
+    const free = searchers.find(d => d.status === 'idle' && d.location === s.here), there = searchers.find(d => d.status === 'idle' && planets.some(x => x.designation === d.location));
+    if (self) { /* explores on its own */ }
+    else if (there) add('scan-' + there.location, 'Scan ' + there.location + ' with Survey Drone ' + there.device_code + '.', 'scan ' + there.device_code);
+    else if (goal && free && searchers.some(d => d !== free && d.location === s.here)) add('explore-' + free.device_code, 'Send Survey Drone ' + free.device_code + ' to ' + goal.designation + (goal.in_habitable_zone ? ', the planet in the habitable zone' : '') + ', to look for salvage.', 'travel ' + free.device_code + ' to ' + goal.designation);
+    else if (goal) { const n = [...ongoing, ...prints].find(d => d.type === 'survey_drone'); if (n && searchers.length) add('explore', 'Send the new Survey Drone to ' + goal.designation + (goal.in_habitable_zone ? ', the planet in the habitable zone' : '') + ', to look for salvage.', null, n.until); }
+    for (const d of s.devices) if (d.device_type === 'mining_drone' && d.operational_capacity < 95 && !(p.on && p.auto.repairWorn) && botOff && !p.repairs.includes(d.device_code) && (p.running || {}).code !== d.device_code) add('repair-' + d.device_code, 'Repair Mining Drone ' + d.device_code + ', it is at ' + Math.round(d.operational_capacity) + '%.', 'repair ' + d.device_code, botOff > now ? botOff : null);
+    const quiet = s.drones.filter(d => !d.r).map(d => d.code), z3 = this.forGoal(s), what = M.RES.filter(r => s.rest[r] > 0 && s.rest[r] < Infinity).sort((a, b) => Math.max(0, z3[b]) - Math.max(0, z3[a]) || (s.stock[a] || 0) - (s.stock[b] || 0))[0];
+    if (quiet.length && what && s.belt && !(p.on && (p.auto.clearSites || z3[what] > 0))) add('idle', (quiet.length > 1 ? quiet.length + ' Mining Drones are' : 'Mining Drone ' + quiet[0] + ' is') + ' idle. The belt still has ' + M.RES_NAME[what] + '.', 'mine ' + what + ' with ' + quiet.join(' '));
+    if (!p.prints.length) { // what is being printed is no longer a suggestion
+      const z = this.goals(s).find(t => !ongoing.some(x => x.type === t)), can = s.printer.filter(d => choose(s.printer, [d], z ? s.duration[z] || 0 : 0)), dueAt = can.length && can.every(d => d.printJob) ? Math.min(...can.map(d => (ongoing.find(x => x.code === d.code) || {}).until || now)) : null;
+      add('next-print', 'Choose the next print, the list is empty.' + (z ? ' Your goal is ' + M.typeName(z) + '.' : ''), z ? 'print ' + M.typeName(z) : null, dueAt);
     }
-    const ward = s.geraete.find(d => d.device_type === 'system_ward' && d.status !== 'warding' && !d.travel && !d.stowed_in_device_code && !s.geraete.some(h => h.device_type === 'system_hub' && M.starOf(h.location) === M.starOf(d.location))); if (ward) add('ward', 'Activate System Ward ' + ward.device_code + ', other players can mine here right now.', 'activate ' + ward.device_code);
-    const alt = p.empf; p.empf = Object.fromEntries(neu.map(e => [e.id, alt[e.id] || jetzt])); p.weg = p.weg.filter(id => p.empf[id]);
-    if (Object.keys(alt).join() !== Object.keys(p.empf).join()) this.sp.sichern();
-    return neu.filter(e => !p.weg.includes(e.id)).map(e => ({ ...e, t: p.empf[e.id] }));
+    const ward = s.devices.find(d => d.device_type === 'system_ward' && d.status !== 'warding' && !d.travel && !d.stowed_in_device_code && !s.devices.some(h => h.device_type === 'system_hub' && M.starOf(h.location) === M.starOf(d.location))); if (ward) add('ward', 'Activate System Ward ' + ward.device_code + ', other players can mine here right now.', 'activate ' + ward.device_code);
+    const old = p.recs; p.recs = Object.fromEntries(fresh.map(e => [e.id, old[e.id] || now])); p.dismissed = p.dismissed.filter(id => p.recs[id]);
+    if (Object.keys(old).join() !== Object.keys(p.recs).join()) this.sp.save();
+    return fresh.filter(e => !p.dismissed.includes(e.id)).map(e => ({ ...e, t: p.recs[e.id] }));
   }
 }
-export const summe = funde => { const m = {}; for (const f of funde) for (const r in f.mengen) m[r] = (m[r] || 0) + f.mengen[r]; return m; };
-// Die Basis bleibt, solange das Schiff im selben System ist. Sonst zöge eine Bestellung von unterwegs den ganzen Betrieb um.
-export const basis = (p, ort) => p.ort && ort && M.starOf(p.ort) === M.starOf(ort) ? p.ort : ort;
-export const ohneAuftrag = p => !p.drucke.length && !p.reparaturen.length && !p.transporte.length && !p.bergung;
-const wort = s => String(s || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+export const sum = finds => { const m = {}; for (const f of finds) for (const r in f.amounts) m[r] = (m[r] || 0) + f.amounts[r]; return m; };
+// The base stays while the vessel is in the same system. Otherwise an order given on the way would move the whole operation.
+export const base = (p, place) => p.place && place && M.starOf(p.place) === M.starOf(place) ? p.place : place;
+export const unassigned = p => !p.prints.length && !p.repairs.length && !p.transports.length && !p.salvage;
+const word = s => String(s || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
