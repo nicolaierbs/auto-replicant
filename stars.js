@@ -3,6 +3,7 @@ import * as M from './dashboard/model.js';
 import { network, reachOf, queue } from './next-foothold.js';
 import { observatory, emptiest } from './observatory.js';
 
+const NEAR = 40; // light years: after the trip to Sol the star list reaches across the galaxy, and the chart would shrink to a dot
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), round = n => Math.round(n * 1000) / 1000;
 
 export function chartData(p, s, sp) {
@@ -13,6 +14,7 @@ export function chartData(p, s, sp) {
     const n = (k.match(/^\/locations\/([^/-]+)$/) || [])[1], d = a.data; if (!n || !d || !d.system_scanned || !(d.star || {}).position) continue;
     l.set(n, { star: n, position: d.star.position, color: d.star.color, type: d.star.spectral_type, explored: true, planets: (d.planets || []).length, belt: M.stations(d).some(q => q.belt), life: !!d.life_detected });
   }
+  const middle = l.get(base); if (middle) for (const [n, x] of l) if (distance(middle.position, x.position) > NEAR) l.delete(n);
   const reach = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); if (l.has(x)) reach.set(x, Math.max(reach.get(x) || 0, reachOf(d))); }
   const home = l.get(base), stars = [...l.values()].map(x => ({ ...x, position: ['x', 'y', 'z'].map(k => x.position[k]), ly: home ? Math.round(distance(home.position, x.position) * 10) / 10 : null, kind: x.star === base ? 'base' : reach.has(x.star) ? 'foothold' : [p.foothold, ...queue(p)].some(q => q && q.star === x.star) ? 'planned' : null }));
   const names = [...reach.keys()], links = names.flatMap((a, i) => names.slice(i + 1).filter(b => distance(l.get(a).position, l.get(b).position) <= Math.max(reach.get(a), reach.get(b))).map(b => [a, b]));

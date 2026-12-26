@@ -8,6 +8,7 @@ import { waitsFor } from './replicate.js';
 import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.js';
 import { KIT, RANGE, chosen, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
 import { seekStatus, queue, due, copied, noCopy } from './next-foothold.js';
+import { nextStep as nextSolStep, slingshot, shares, away } from './sol.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { observatory, nextSearch } from './observatory.js';
 import { interruptible, parseDelivery, parseBeacons, toGoText, starName, orders, owed, footholdWaits, aboard, capacity, carriers } from './delivery.js';
@@ -28,6 +29,7 @@ export const HELP = [
   'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, next foothold (finds the system itself, scouts new stars if none is free), next foothold with 3 survey drones and 2 mining drones, then foothold ARAELAR (waits until the one under way is set up), foothold ARAELAR once a second replicant lives in the System Hub, cancel foothold, cancel foothold ARAELAR, footholds (lists yours), keep at least 2 mining drones (no trip takes more away from a system), deliveries (lists what is on the way), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Cargo Vessel or Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), place FTL beacons at HALPLON-4 and CERKEUS-3 (tell you when the locals ask for help), cancel delivery, cancel delivery to ALUBIANA',
   'Travel: stay (cancels a planned departure), travel to belt, travel 7FC3A741 to planet 2',
   'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
+  'Sol: travel to Sol (teleports there, scans it and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
   'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), cancel observatory',
   'Plan: pause, resume, goal autofactory'
@@ -64,7 +66,7 @@ export function describe(text, all) {
 }
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && p.scouting.open, p.foothold && [p.foothold.star, p.foothold.kit], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && p.scouting.open, p.foothold && [p.foothold.star, p.foothold.kit], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
@@ -255,10 +257,29 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.hubMove = { ...((p.hubMove || {}).borrowed ? { borrowed: p.hubMove.borrowed } : {}), goal, hub: h ? h.device_code : null, since: sp.now() }; sp.save();
     return { text: 'The move to ' + goal + ' is planned. The System Hub ' + nextStep(p, s, sp.now()).text.replace(/^next: /, 'starts now: ') + '. Type “cancel hub move” to call it off.' + pausedNote };
   }
-  if (/^(stay|cancel (the )?(departure|flight|travel|trip))$/.test(k)) { const z = p.departure || p.scouting || p.foothold || p.nextFoothold || queue(p).length; p.footholdQueue = []; p.departure = p.scouting = p.foothold = p.nextFoothold = null; sp.save(); return { text: z ? E.rep.travel ? 'Nothing more is planned after this flight.' : 'Your vessel stays here.' : 'No departure is planned.' }; }
+  if (/^(stay|cancel (the )?(departure|flight|travel|trip))$/.test(k)) { const z = p.departure || p.scouting || p.foothold || p.nextFoothold || queue(p).length || (p.sol && !p.sol.sent); p.footholdQueue = []; if (p.sol && !p.sol.sent) p.sol = null; p.departure = p.scouting = p.foothold = p.nextFoothold = null; sp.save(); return { text: z ? E.rep.travel ? 'Nothing more is planned after this flight.' : 'Your vessel stays here.' : 'No departure is planned.' }; }
+  if ((m = k.match(/^(?:let (?:my |the )?replicants? )?share (?:my |their |all )?devices(?: (on|off))?$/))) { // an account setting, so it always asks
+    const to = m[1] === 'off' ? 'individual' : 'shared', now = s.L.account.replicant_cooperation || 'individual'; if (now === to) return { text: to === 'shared' ? 'Your replicants share all devices already.' : 'Every replicant uses only its own devices already.' };
+    if (!ok) return { text: to === 'shared' ? 'Let all your replicants use each other’s devices? This changes a setting of your account at replicant.space, for all devices and replicants. Nothing changes owner, other players get no access, and “share devices off” takes it back.' : 'Let every replicant use only its own devices again? This changes a setting of your account at replicant.space.' + (p.sol ? ' The trip to Sol then waits.' : ''), question: to === 'shared' ? 'Share devices' : 'Stop sharing' };
+    await sp.act('PATCH', '/accounts/me', { replicant_cooperation: to }, 'You decided how your replicants share devices'); sp.expire(['account']); sp.save(); return { text: to === 'shared' ? 'Your replicants now share all devices. Type “share devices off” to take it back.' : 'Every replicant uses only its own devices again.' };
+  }
+  if (/^(?:stop|cancel|end) (?:the |my )?(?:(?:trip|course|travel|journey) (?:to|for) )?sol(?: trip)?$/.test(k)) {
+    const u = p.sol; if (!u) return { text: 'No trip to Sol is planned.' }; if (away(p)) { u.stay = true; sp.save(); return { text: E.rep.name + ' stays at Sol. Until it is back, its vessel at home stands empty and its orders wait. Type “come back from Sol” to bring it back.' }; }
+    p.sol = null; sp.save(); return { text: u.sent ? 'The order is over. The Maintenance Drone still repairs the slingshot.' : 'The trip to Sol is called off. The slingshot stays where it is.' };
+  }
+  if (/^(?:come|get|go|travel|bring me|return|teleport) (?:back |home |back home )?from sol$/.test(k)) { if (!away(p)) return { text: E.rep.name + ' is not at Sol.' }; Object.assign(p.sol, { stay: false, anyway: !p.sol.stay, backTries: 0, back: null, reported: null }); sp.save(); return { text: E.rep.name + ' comes back through the slingshot at Sol, once it is scanned. Type “plan” to follow it.' }; }
+  if ((m = k.match(/^(?:(?:set|plot|take) (?:a |the )?course (?:for|to)|(?:travel|fly|go|jump|teleport|return|trip|journey)(?: back)? to) (?:the )?sol(?: system)?( and stay(?: there)?)?$/))) { // the last tutorial
+    if (p.sol) return { text: 'The trip to Sol is ordered already: ' + nextSolStep(p, s, sp.now()).text.replace(/^next: /, 'next it will ') + '.' };
+    if (!E.isPrinting) return { text: E.rep.name + ' has to live in a vessel for that.' }; const sling = slingshot(p, s), home = p.place || s.place, star = M.starOf(home); if (!sling) return { text: 'You have no FTL Slingshot, and Sol is too far to fly there.' };
+    const what = E.rep.name + ' teleports to Sol through ' + name(sling) + ', scans the system and ' + (m[1] ? 'stays there until you type “come back from Sol”' : 'comes straight back through the slingshot there') + '. If the tutorials are not finished yet, that ends the last one and releases your account into the wider game for good. It only leaves once a second replicant lives in ' + star + ' and may use the devices of ' + E.rep.name + ', the orders of your vessel are done, footholds too, and a Maintenance Drone is on patrol for the slingshot. A shot leaves it at 5%, and it needs 80% for the next one.'
+      + (p.solTrip ? ' Careful: the slingshot at Sol was used on your last trip. If nobody has repaired it, ' + E.rep.name + ' can’t come back with it.' : '');
+    if (!ok) return { text: what, question: 'Travel to Sol' };
+    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: home }); p.sol = { home, since: sp.now(), slingshot: sling.device_code, stay: !!m[1] }; sp.save(); return { text: what + ' Now: it ' + nextSolStep(p, s, sp.now()).text.replace(/^next: /, 'will ') + '. Type “cancel trip to Sol” to call it off.' + (p.on ? '' : pausedNote) };
+  }
   if (/^(?:stop|cancel|end) (?:the )?scout\w*(?: tour)?$/.test(k)) { const z = p.scouting; p.scouting = null; sp.save(); return { text: z ? 'The scouting tour is cancelled.' + (E.rep.travel ? ' Your vessel still finishes its flight to ' + E.rep.travel.destination + '.' : '') + ' Type “travel to ' + z.home + '” to bring it back.' : 'No scouting tour is planned.' }; }
   if (/^(?:compare )?(?:the )?(?:scanned |explored |known )?systems$|^scout\w* (?:report|results?)$/.test(k)) { const l = knownSystems(sp, p.place || s.place); return { text: l.map(x => x.name + (x.ly ? ', ' + x.ly + ' light years from ' + M.starOf(p.place || s.place) : '') + ': ' + x.text).join('\n') || 'No system is scanned yet.' }; }
   if ((m = k.match(/^(?:start )?(?:the |a )?scout(?:ing)?(?: tour)?(?:(?: to)? (.+))?$/))) { // fly to unexplored stars one by one and scan them
+    if (away(p)) return { text: E.rep.name + ' is at Sol, and its vessel at home stands empty. Order the tour once it is back.' };
     if (who !== E) return { text: 'The plan flies a scouting tour only with the vessel of ' + E.rep.name + '.' };
     if (!E.isPrinting) return { text: E.rep.name + ' lives in a device that can’t fly between stars.' };
     const r = await sp.get('/replicants/' + E.code + '/stars?per_page=50'), knows = x => x.explored || ((sp.d.responses['/locations/' + x.designation] || {}).data || {}).system_scanned, all = r.stars || [], pos = n => (all.find(x => x.designation === n) || {}).position;
@@ -293,6 +314,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (who !== E) return { text: 'The plan sets up a foothold only with the vessel of ' + E.rep.name + '.' };
     if (!E.isPrinting) return { text: E.rep.name + ' lives in a device that can’t fly between stars.' };
     if (!m[1] || /^with$/i.test(m[1])) return { text: 'Name a scanned system, for example “foothold ALUBIANA”. Type “systems” to compare them.' };
+    if (away(p)) return { text: E.rep.name + ' is at Sol, and its vessel at home stands empty. Order the foothold once it is back.' };
     if (p.scouting) return { text: 'Your vessel is on a scouting tour. Type “cancel scouting” first, or wait until it is done.' };
     const star = m[1].toUpperCase(), base = p.place || s.place; if (star === M.starOf(base)) return { text: star + ' is your base already.' };
     const system = await sp.get('/locations/' + star).catch(() => null), goal = await resolvePoint(sp, s, star); if (!goal) return { text: 'I don’t know the planets of ' + star + ' yet. Type “scout ' + star + '” first.' };
@@ -397,6 +419,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (b.foothold) z.push('Foothold at ' + b.foothold.star + ': ' + b.foothold.text);
     for (const q of b.footholdQueue || []) z.push('Foothold at ' + q.star + ': ' + q.text);
     if (b.nextFoothold) z.push('Next foothold: ' + b.nextFoothold);
+    if (b.sol) z.push('Trip to Sol: ' + b.sol.text);
     if (p.running) z.push('Repairing ' + p.running.code); if (p.repairs.length) z.push('Repairs planned: ' + p.repairs.join(', ')); if (!p.on && !unassigned(p)) z.push('Paused: ' + p.reason);
     return { text: z.join('\n') };
   }

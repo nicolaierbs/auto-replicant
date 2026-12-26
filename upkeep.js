@@ -12,7 +12,7 @@ const learn = (k, m) => { k.amount = Object.fromEntries(M.RES.map(r => [r, Math.
 export function learnUpkeep(p, events) { for (const e of events) if (e.event === 'hub.maintained' && e.device_code) { const m = numbers((e.payload || {}).resources_consumed); if (amount(m)) learn(p.upkeep[e.device_code] ||= {}, m); } }
 
 // State of a hub: cost of a service, supplies, patrol, and what is missing if something is
-const patrol = d => (d.ami_directive || {}).name === 'patrol' && !/paus|inactive|stopp/i.test(d.ami_directive_status || '');
+export const patrol = d => (d.ami_directive || {}).name === 'patrol' && !/paus|inactive|stopp/i.test(d.ami_directive_status || '');
 export function upkeepStatus(p, s, h) {
   const k = p.upkeep[code(h)] || {}, per = k.amount || ASSUMED, present = s.L.inv[h.location] || {}, star = M.starOf(h.location), bots = [...s.devices, ...s.remote].filter(d => d.device_type === 'maintenance_drone' && !d.stowed_in_device_code && M.starOf(d.travel ? d.travel.destination : d.location) === star);
   return { per, present, known: !!k.amount, bots, patrol: bots.some(patrol), enough: Math.min(...Object.keys(per).map(r => Math.floor((present[r] || 0) / per[r]))) };

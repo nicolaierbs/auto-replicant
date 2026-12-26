@@ -53,7 +53,7 @@ export async function runPrinters(planner, s, now) {
   }
   const who = assignment(p, all, now), supplies = { ...s.stock }, lock = d => 'Autofactory ' + d.code;
   const only = p.foothold ? stillToPrint(p, s) : null; // before leaving for a foothold the vessel prints only what goes along
-  const free = all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (d.factory ? now >= (planner.lock[lock(d)] || 0) : !p.departure && !p.scouting && (!only || only.length)));
+  const free = all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (d.factory ? now >= (planner.lock[lock(d)] || 0) : !p.departure && !p.scouting && !(p.sol && p.sol.ready) && (!only || only.length)));
   // The order is the priority: what is further up keeps its material. Only the first one that has to wait is ordered ahead.
   let waiting = false;
   for (const [i, type] of [...p.prints].entries()) {

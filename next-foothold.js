@@ -6,7 +6,7 @@ import { knownSystems } from './scout.js';
 import { running } from './hub-move.js';
 import { readyToClone } from './replicate.js';
 
-const HUB_RANGE = 15; // light years, according to the guide twice as far as an FTL Relay
+const HUB_RANGE = 15, FAR = 50; // light years: a hub reaches twice as far as an FTL Relay (guide). Beyond FAR nothing is looked for, even if the trip to Sol has shown the whole galaxy.
 const dataOf = (sp, star) => (sp.d.responses['/locations/' + star] || {}).data || {}, position = (sp, star) => (dataOf(sp, star).star || {}).position;
 
 export const reachOf = d => d.device_type === 'system_hub' ? HUB_RANGE : RANGE;
@@ -15,12 +15,12 @@ export const network = s => [...s.devices, ...s.remote].filter(d => /^(ftl_relay
 export function candidates(p, s, sp) {
   const reach = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); reach.set(x, Math.max(reach.get(x) || 0, reachOf(d))); }
   const base = p.place || s.here, linked = a => !!a && [...reach].some(([x, ly]) => { const b = position(sp, x); return b && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= ly; });
-  return knownSystems(sp, base).filter(x => x.name !== M.starOf(base) && !reach.has(x.name) && !((p.nextFoothold || {}).skip || []).includes(x.name) && M.stations(dataOf(sp, x.name)).some(q => q.belt)).map(x => ({ name: x.name, inReach: linked(position(sp, x.name)) }));
+  return knownSystems(sp, base).filter(x => x.ly <= FAR && x.name !== M.starOf(base) && !reach.has(x.name) && !((p.nextFoothold || {}).skip || []).includes(x.name) && M.stations(dataOf(sp, x.name)).some(q => q.belt)).map(x => ({ name: x.name, inReach: linked(position(sp, x.name)) }));
 }
 // Stars nobody has scanned yet. What this order has sent the vessel to already does not count again.
 async function unexplored(p, s, sp) {
   const r = await sp.get('/replicants/' + s.E.code + '/stars?per_page=50').catch(() => null);
-  return ((r && r.stars) || []).filter(x => !x.explored && !dataOf(sp, x.designation).system_scanned && !(p.nextFoothold.tried || []).includes(x.designation)).sort((a, b) => a.distance_from_replicant - b.distance_from_replicant).map(x => x.designation).slice(0, 12);
+  return ((r && r.stars) || []).filter(x => !x.explored && !(x.distance_from_replicant > FAR) && !dataOf(sp, x.designation).system_scanned && !(p.nextFoothold.tried || []).includes(x.designation)).sort((a, b) => a.distance_from_replicant - b.distance_from_replicant).map(x => x.designation).slice(0, 12);
 }
 
 // Named footholds ordered while another one is under way (p.footholdQueue): one after the other, before the plan looks for one by itself
