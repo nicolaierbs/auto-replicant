@@ -341,7 +341,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     }
     const what = 'Your vessel takes ' + Object.entries(kit).filter(([, n]) => n).map(([t, n]) => piece(t, n)).join(', ') + ' to ' + star + (kit.ftl_relay ? ', switches the relay on at ' + goal : '') + ' and sets the drones down ' + (belt ? 'at ' + belt : 'there, although the system has no belt') + '. Then it returns to ' + base + '.' + (printJob.length ? ' First it prints ' + Object.entries(count).map(([t, n]) => piece(t, n)).join(' and ') + ' (' + cond + ' Conductive).' : '') + (places.size ? ' The rest are free ones from ' + [...places].join(' and ') + '.' : '') + careful;
     if (!ok) return { text: what, question: 'Set it up' };
-    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); if (printJob.length) p.prints.splice(frontIndex(p, s.printer, 0, sp.now()), 0, ...printJob);
+    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); if (printJob.length) { let i = frontIndex(p, s.printer, 0, sp.now()); while (p.prints[i] === 'ftl_beacon') i++; p.prints.splice(i, 0, ...printJob); } // beacons take under two minutes and stay ahead
     p.footholdQueue = queue(p).filter(q => q.star !== star); // ordered directly now, so it need not wait any more
     p.foothold = { star, point: goal, belt, home: base, kit, fetch: toFetch, print, visited: [], refused: {}, since: sp.now() }; sp.save(); const upNow = (await planner.snapshot()).foothold;
     return { text: what + ' ' + (upNow ? 'Now: ' + upNow.text.replace(/^next: /, '') + '. ' : '') + 'Type “cancel foothold” to call it off.' + (p.on ? '' : pausedNote) };
