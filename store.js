@@ -19,8 +19,8 @@ const placesOf = p => [...new Set(['location', 'scan_target', 'search_target', '
 
 export class Store {
   constructor(source, file, now = Date.now) {
-    this.source = source; this.file = file; this.now = now; this.live = false; this.decisionLog = null; this.open = new Map(); this.stamp = {}; this.timer = null;
-    this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], requestTimes: [] };
+    this.source = source; this.file = file; this.now = now; this.live = false; this.decisionLog = null; this.open = new Map(); this.timer = null;
+    this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], requestTimes: [], stamp: {} }; // stamp: when an event made a part or a place out of date, kept because the event itself is not sent again after a restart
     try { const old = JSON.parse(readFileSync(file, 'utf8')); if (old.version === 1) this.d = { ...this.d, ...old }; } catch { /* first start */ }
     for (const a of Object.values(this.d.responses)) if (DYNAMIC.includes(a.kind)) a.t = 0; // check again after a restart
   }
@@ -48,7 +48,7 @@ export class Store {
     let [kind, ttl] = this.kind(path); const age = this.now() - a.t;
     if (!this.live && DYNAMIC.includes(kind)) ttl = Math.min(ttl, MIN); // without the event stream only young data is reliable
     if (age >= ttl || (a.overdue && this.now() > a.overdue + 1000)) return false;
-    if (a.t > Math.max(this.stamp[kind] || 0, this.stamp[path] || 0)) return true;
+    if (a.t > Math.max(this.d.stamp[kind] || 0, this.d.stamp[path] || 0)) return true;
     return age < (REST_MS[kind] || 0);
   }
 
@@ -80,7 +80,10 @@ export class Store {
   // Our own commands: afterwards devices, vessel and stock count as out of date, for a Survey Drone its place too, because it keeps sites open. Events report the rest; without them everything counts as out of date.
   async act(method, path, body, reason = null) {
     const outageNow = this.outage(); if (!outageNow || !outageNow.wait) this.tally(); const real = !(body && body.dry_run), logCommand = (r, e) => { if (real && this.decisionLog) this.decisionLog.action(method, path, body, reason, r, e); };
-    const r = await this.source[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[method]](path, body).catch(e => { logCommand(null, e); throw e; }); logCommand(r);
+    const r = await this.source[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[method]](path, body).catch(e => {
+      if (/depleted or removed/.test(e.message)) for (const o of placesOf({ site: (body || {}).target })) if (this.d.responses['/locations/' + o]) this.d.responses['/locations/' + o].t = 0; // we remembered a site that is gone: look again before the next try
+      logCommand(null, e); throw e;
+    }); logCommand(r);
     if (real) this.afterCommand(path);
     if (/^\/replicants\/\w+\/scan$/.test(path) && r && r.star && r.planets) this.remember('/locations/' + r.star.designation, { location_type: 'star', system_scanned: true, ...r });
     this.save(); return r;
@@ -103,7 +106,7 @@ export class Store {
     const area = String(e.category || e.event || '').split('.')[0], kinds = ALL.includes(area) ? [] : this.affected(e, area), now = this.now(), places = placesOf(e.payload);
     if (ALL.includes(area)) this.expire([...DYNAMIC, 'place', 'stars']);
     if (/depleted/.test(e.event)) kinds.push('place');
-    for (const kind of new Set(kinds)) if (kind !== 'place' || !places.length) this.stamp[kind] = now; else for (const o of places) this.stamp['/locations/' + o] = now;
+    for (const kind of new Set(kinds)) if (kind !== 'place' || !places.length) this.d.stamp[kind] = now; else for (const o of places) this.d.stamp['/locations/' + o] = now;
     this.save(); return true;
   }
 

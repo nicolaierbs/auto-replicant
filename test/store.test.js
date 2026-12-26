@@ -10,6 +10,13 @@ import { Store, suggestions } from '../store.js';
 import { service, permitted, own, needsConsent } from '../control.js';
 
 const S = 'TESTA', B = S + '-BELT-1';
+test('what an event has made out of date stays so after a restart', async () => {
+  let t = 1e12; const file = join(mkdtempSync(join(tmpdir(), 'store-')), 'state.json'), source = { get: async () => ({ resource_sites: [] }) }, s = new Store(source, file, () => t), P = '/locations/' + B, Q = '/locations/' + S + '-2'; s.live = true;
+  await s.get(P); await s.get(Q); t += 5000; s.applyEvent({ id: '1', event: 'site.depleted', category: 'site', payload: { site: B + '-SITE-3' } }); s.writeOut(); t += 1000;
+  const again = new Store(source, file, () => t); again.live = true; assert.ok(!again.isFresh(P), 'the closed site has to go'); assert.ok(again.isFresh(Q), 'other places stay as they are');
+  await again.get(P); t += 1000; assert.ok(again.isFresh(P));
+  source.post = async () => { throw new ApiError(409, 'Resource site is depleted or removed'); }; await assert.rejects(again.act('POST', '/devices/D0000001', { command: 'start_mining', target: B + '-SITE-4' })); assert.ok(!again.isFresh(P), 'a refusal shows that the memory is wrong'); assert.ok(again.isFresh(Q)); clearTimeout(again.timer);
+});
 function world() {
   const w = { calls: [], broken: false, scanned: false, place: S + '-KUIPER', travel: null, supplies: {}, minedBy: null, send: null };
   const drone = c => ({ device_code: c, device_type: 'mining_drone', status: w.minedBy ? 'mining' : 'stowed', location: w.minedBy ? B : null, stowed_in_device_code: w.minedBy ? null : 'SHIP0001', mining: w.minedBy ? { resource_type: w.minedBy } : null });
