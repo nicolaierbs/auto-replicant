@@ -189,6 +189,13 @@ test('Maintenance Drones fly before Mining Drones, within an order and between o
   rotate(p, s); assert.equal(p.delivery.star, 'Z'); rotate(p, s); assert.equal(p.delivery.star, 'Z', 'stays until it is done');
 });
 
+test('a Maintenance Drone that “auto maintenance” already put on patrol does not hold up the next order', async () => {
+  const u = world(), { planner, tell, run } = u; planner.p.auto = { guard: true }; await tell('deliver 1 maintenance drone and 1 mining drone to anna'); planner.p.prints = ['maintenance_drone', 'maintenance_drone']; await run(130);
+  assert.equal(bots(u, 'ANNA')[0].ami_directive.name, 'patrol'); assert.equal(planner.p.delivery.star, 'ANNA', 'its Mining Drone is still missing'); assert.deepEqual(planner.p.delivery.patrol, []);
+  planner.p.prints = []; planner.p.deliveries = [{ star: 'BEN', goal: 'BEN-BELT-1', home: B, open: { maintenance_drone: 1 }, delivered: {}, carrier: null, borrowed: [], since: u.w.t }]; u.w.dev.push(device('maintenance_drone', B, { created_at: iso(u.w.t + 1000) })); await run(60);
+  assert.equal(bots(u, 'BEN').length, 1); assert.equal(bots(u, 'BEN')[0].ami_directive.name, 'patrol'); assert.equal(planner.p.delivery.star, 'ANNA', 'then it is the turn of the first order again'); assert.equal(planner.p.delivery.open.mining_drone, 1); assert.deepEqual(complaints(u), []);
+});
+
 test('a delivery of existing drones leaves the minimum in their system', async () => {
   const u = world({ dev: [1, 2, 3].map(() => device('mining_drone', 'ANNA-BELT-1')) }), { w, planner, tell } = u; planner.p.minimum = { mining_drone: 2 };
   assert.match((await tell('deliver 2 mining drones from anna to home')).text, /picks up Mining Drone \w+ in ANNA .* More are not free there\. Every system keeps at least 2 Mining Drones\./); assert.equal(planner.p.delivery.open.mining_drone, 1);

@@ -93,7 +93,9 @@ export function rotate(p, s) {
 }
 const logFinished = (planner, a) => planner.decision('Delivery to ' + a.star + ' finished: ' + toGoText(a.delivered), 'The order is complete');
 export async function deliver(planner, s, now) {
-  const p = planner.p, finishedOrder = rotate(p, s); if (finishedOrder) { logFinished(planner, finishedOrder); planner.sp.save(); } const a = p.delivery; if (!a) return; const n = nextDelivery(p, s);
+  // Whoever is on patrol already is done, even if “auto maintenance” was quicker: otherwise the order would keep the carrier and hold up all others
+  const p = planner.p, all = [...s.devices, ...s.remote]; for (const a of orders(p)) if (a.patrol) a.patrol = a.patrol.filter(c => !((all.find(d => code(d) === c) || {}).ami_directive || {}).name);
+  const finishedOrder = rotate(p, s); if (finishedOrder) { logFinished(planner, finishedOrder); planner.sp.save(); } const a = p.delivery; if (!a) return; const n = nextDelivery(p, s);
   if (n.carrier && n.carrier !== a.carrier) { a.carrier = n.carrier; planner.sp.save(); }
   if (n.finished) { p.delivery = null; logFinished(planner, a); planner.sp.save(); return; }
   if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
