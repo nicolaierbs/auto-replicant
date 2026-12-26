@@ -224,7 +224,7 @@ function drawHolds() {
     return html`<button class="hold" data-a="view" data-v="${x.stern}" aria-pressed="${(S.view || starOf(here())) === x.stern}" title="Show ${x.stern} on the map"><span><b>${x.stern}</b> <small>${[x.geplant ? 'being set up' : x.basis ? 'home base' : 'foothold', x.wer.length ? x.wer.join(', ') + (x.wer.length > 1 ? ' are here' : ' is here') : '', x.kontakt ? '' : 'out of control range'].filter(Boolean).join(', ')}</small></span>
       ${x.geplant ? html`<span>${x.geplant.replace(/^next: /, 'Next: ').replace(/^./, c => c.toUpperCase())}</span>` : ''}
       ${x.miner ? html`<span><b>${x.miner.zahl}</b> ${x.miner.zahl === 1 ? 'Mining Drone' : 'Mining Drones'} <small>${[x.miner.zahl ? (x.miner.baut === x.miner.zahl ? 'all' : x.miner.baut || 'none') + ' mining' : '', x.miner.kommt ? x.miner.kommt + ' to come' : ''].filter(Boolean).join(', ')}</small></span>` : ''}
-      ${x.geraete.length || x.anzahl ? html`<span>${x.geraete.join(', ')}${x.anzahl ? html` <small title="${x.mehr.join(', ')}">and ${x.anzahl} more</small>` : ''}</span>` : ''}
+      ${x.geraete.length || x.anzahl ? html`<span>${x.geraete.join(', ')}${x.anzahl ? html` <small title="${x.mehr.join(', ')}">and ${x.anzahl} more</small>` : ''}${x.zugang ? html` <small>${x.zugang} to come</small>` : ''}</span>` : ''}
       ${x.netz.length || n || sucht ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.geraete.length ? 'no open site' : '', sucht ? sucht + ' searching' : ''].filter(Boolean).join(', ')}${x.netz.map((q, i) => html`${i || x.geraete.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
 }
 function drawLine() {
@@ -358,6 +358,7 @@ function drawJobs() {
     ${p.abflug ? order('Departure to ' + p.abflug, 'once the printer is done', 'stay', 'Stay here') : ''}
     ${p.helfen ? order('Complete “' + p.helfen.titel + '” at ' + p.helfen.ort, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}
     ${p.kundschaft ? order('Scouting tour', p.kundschaft, 'cancel scouting', 'Cancel') : ''}
+    ${p.lieferung ? order('Drones for ' + p.lieferung.stern, p.lieferung.text, 'cancel delivery', 'Cancel') : ''}
     ${p.stuetzpunkt ? order('Foothold at ' + p.stuetzpunkt.stern, p.stuetzpunkt.text, 'cancel foothold', 'Cancel') : ''}
     ${(p.ziele || []).length > 1 ? html`<div><h3>Goals</h3>${p.ziele.map((z, i) => html`<div class="job"><span><b>${typeName(z.typ)}</b> <small>${z.druckt ? html`Being printed until ${when(z.druckt)}` : z.fehlt ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.fehlt : 'All materials are here'}</small></span></div>`)}</div>` : ''}
     ${p.transporte.length ? html`<div><h3>Transports</h3>${p.transporte.map(a => html`<div class="job"><span>${a.von} to ${a.nach} <small>${[a.fern ? 'automatic supply' : a.pflege ? 'hub upkeep' : '', a.geliefert ? 'delivered ' + a.geliefert : ''].filter(Boolean).join(', ')}</small></span><span>${a.offen ? a.offen + ' to load' : 'last load on the way'}</span></div>`)}</div>` : ''}

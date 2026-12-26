@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import * as M from './leitstand/model.js';
 import { befehl } from './befehle.js';
 import { leseTransport } from './transport.js';
+import { leseLieferung } from './lieferung.js';
 import { AUTO } from './automatik.js';
 import { summe, mengen } from './planer.js';
 
@@ -22,6 +23,7 @@ const BEFEHLE = `- print TYPE | print 2 TYPE | print TYPE next: add to the print
 - complete PLACE: hands the materials over for a request at that place, as soon as they and the vessel are there. It moves neither of them, so add transport and travel if needed. The player is asked to confirm. cancel complete
 - scout | scout STAR and STAR | scout 3: the vessel visits all unexplored stars, the named ones or the nearest 3 on the shortest route, scans each system and returns to the base. Meanwhile the other devices keep working but get no new orders, because the vessel has no link to them from a system without an FTL Relay. It starts after prints, a planned departure and a planned handover. The player is asked to confirm. cancel scouting. systems: compares the scanned systems, use it to choose a place for a new foothold
 - foothold STAR | foothold STAR with 3 survey drones and 4 mining drones: the vessel takes an FTL Relay and these drones to a scanned system, switches the relay on, sets the drones down at the belt and returns to the base. It prints what is missing first and otherwise takes free drones, also from other systems. The player is asked to confirm. cancel foothold. footholds: lists all systems with a foothold
+- deliver 3 survey drones and 5 mining drones to STAR: prints them at the base, and a Surge Plate takes them to the belt of a system with a foothold, one per flight, without the vessel. Maintenance Drones too, they go on patrol there. Drones of that kind already on the print list count. Use it whenever the player wants drones printed for or at another system, nothing can be printed there. cancel delivery
 - search: a Survey Drone at a belt looks for a new resource site
 - travel to PLACE: moves the vessel, the player is asked to confirm. While it prints, it leaves after that print. stay: cancels a planned departure. travel CODE to PLACE: moves one device
   PLACE is belt, planet 1 (or another number), kuiper, oort, or a full name such as a star
@@ -69,7 +71,7 @@ ${WISSEN}`;
 
 export const finde = () => [join(homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(existsSync) || null;
 // Lange Sätze gehören zu Claude: sonst reagiert ein einzelnes Stichwort falsch. Gerätecodes zählen nicht mit.
-export const istFrei = text => !leseTransport(text) && !/^(goals?|give|hand over|scout|complete|foothold|(set ?up|establish) (an? |the )?(new |next |first )?foothold)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
+export const istFrei = text => !leseTransport(text) && !leseLieferung(text) && !/^(goals?|give|hand over|scout|complete|foothold|(set ?up|establish) (an? |the )?(new |next |first )?foothold)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
 
 export class Berater {
   constructor({ pfad = finde(), frist = 90000, modell = process.env.LEITSTAND_MODELL || 'sonnet' } = {}) { this.pfad = pfad; this.frist = frist; this.modell = modell; this.ordner = null; this.laeuft = false; }

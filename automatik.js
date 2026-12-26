@@ -1,6 +1,7 @@
 // Selbstläufer für Geräte ohne Auftrag, jeder einzeln abschaltbar: Erkunden, Vorkommen räumen, Vorkommen aufgeben, Reparieren, Bergen, Heimholen.
 // Geräte, die der Nutzer gestellt hat oder die ein brauchbares Vorkommen offen halten, bleiben unberührt.
 import { gewaehlt } from './stuetzpunkt.js';
+import { belegt } from './lieferung.js';
 import * as M from './leitstand/model.js';
 import { menge, mengen, frei as freiAn, kommt, fehlt, istTransporter, kannHin, sternweit, nachschub, zug } from './transport.js';
 import { hubs, pflegelage } from './pflege.js';
@@ -106,7 +107,7 @@ export function versorgen(planer, s) {
   const p = planer.p; if (!p.auto.versorgen) { for (const a of p.transporte) if (a.fern) a.offen = {}; return; } // was schon geladen ist, kommt noch an
   const orte = Object.keys(s.L.inv).filter(o => M.starOf(o) !== M.starOf(s.hier) && !hubOrte.includes(o) && !p.abgelegt.includes(o) && !Object.values(p.hilfe).some(h => !h.erledigt && h.ort === o)); if (!orte.length) return;
   for (const d of s.geraete) {
-    const c = d.device_code; if (!istTransporter(d) || !sternweit(d, s.geraete) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.fest[c] || p.fracht[c] || (p.umzug || {}).traeger === zug(d, s.geraete).device_code) continue;
+    const c = d.device_code; if (!istTransporter(d) || !sternweit(d, s.geraete) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.fest[c] || p.fracht[c] || (p.umzug || {}).traeger === zug(d, s.geraete).device_code || belegt(p, s.geraete, zug(d, s.geraete).device_code)) continue;
     if (p.transporte.some(a => a.fern ? a.codes.includes(c) : menge(a.offen) && (!a.codes || a.codes.includes(c)))) continue; // Aufträge des Nutzers gehen vor
     const erst = planer.stufen(s)[0] || {}, da = kommt(p, s.hier), eilig = l => M.RES.reduce((n, r) => n + Math.min(l[r] || 0, Math.max(0, (erst[r] || 0) - (da[r] || 0))), 0);
     const x = orte.map(o => ({ o, l: nachschub(planer, s, o, d.cargo_capacity) })).filter(q => menge(q.l)).sort((a, b) => eilig(b.l) - eilig(a.l) || menge(b.l) - menge(a.l) || (b.o === d.location) - (a.o === d.location))[0]; if (!x) continue;

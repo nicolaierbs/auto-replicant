@@ -1,5 +1,6 @@
 // Transporte zwischen Orten und Hilfsgesuche fremder Arten. Handelt über den Planer, nur mit Geräten, die Fracht tragen.
 import * as M from './leitstand/model.js';
+import { belegt } from './lieferung.js';
 
 export const mengen = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const menge = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
@@ -23,11 +24,13 @@ export function frei(p, inv, ort) { const m = {}; for (const r of M.RES) m[r] = 
 // Eine Ladung für die Basis: erst, was dem nächsten Druck fehlt, dann dem übernächsten und so weiter bis zu den Zielen. Leer, wenn sich der Flug noch nicht lohnt.
 export function nachschub(planer, s, von, platz, lager = s.L.inv[von], eigen = null) {
   const p = planer.p, q = { transporte: p.transporte.filter(a => a !== eigen), fracht: p.fracht }, da = frei(q, { [von]: lager }, von), k = kommt(q, s.hier), stufen = planer.stufen(s), l = {}; let fehlt = {};
-  for (const b of stufen) {
+  let gleich = false; // reicht die Ladung, damit der nächste Druck anfangen kann?
+  for (const [i, b] of stufen.entries()) {
     fehlt = Object.fromEntries(M.RES.map(r => [r, Math.max(0, Math.ceil(b[r]) - (k[r] || 0))]));
     const rest = m => Object.fromEntries(M.RES.map(r => [r, (m[r] || 0) - (l[r] || 0)])); plus(l, ladung(rest(fehlt), rest(da), platz - menge(l), fehlt));
+    if (!i) gleich = menge(fehlt) > 0 && M.RES.every(r => (l[r] || 0) >= fehlt[r]);
   }
-  return menge(l) >= Math.max(1, Math.min(platz, menge(fehlt)) / 2) ? l : {}; // halb voll, oder die Hälfte von allem, was noch fehlt
+  return gleich || menge(l) >= Math.max(1, Math.min(platz, menge(fehlt)) / 2) ? l : {}; // halb voll, die Hälfte von allem, was noch fehlt, oder genug für den nächsten Druck
 }
 
 // Ein Schritt für jeden Transporter: abliefern, Auftrag wählen, hinfliegen oder laden und losfliegen
@@ -43,6 +46,7 @@ export async function transportieren(planer, s, jetzt, vorrang) {
       if (d.location !== a.nach) { await fliegen(d, a.nach, a); continue; }
       await tun(c, { command: 'deposit_resources' }, a); plus(a.geliefert, f.l || {}); delete p.fracht[c]; a = null;
     }
+    if (belegt(p, s.geraete, z.device_code) && d.location === p.lieferung.heim) { delete p.fracht[c]; continue; } // gleich hängt eine Drohne daran
     if ((p.umzug || {}).traeger === z.device_code && !(a && menge(a.offen))) { delete p.fracht[c]; continue; } // der Träger wird für den System Hub gebraucht
     const zugesagt = x => alle.filter(y => y.device_code !== c && (p.fracht[y.device_code] || {}).job === x.id && !(y.cargo_used > 0) && !geladen.has(y.device_code)).reduce((n, y) => n + y.cargo_capacity, 0);
     if (!a || !menge(a.offen) || !kannHin(d, s.geraete, a.von, a.nach)) a = p.transporte.find(x => menge(x.offen) > zugesagt(x) && (!x.codes || x.codes.includes(c)) && kannHin(d, s.geraete, x.von, x.nach));

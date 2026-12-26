@@ -8,6 +8,7 @@ import { worauf } from './klonen.js';
 import { lauf, route, systeme, HOECHSTENS, MIN_JE_LY } from './kundschaft.js';
 import { SATZ, REICHWEITE, stueck, aussuchen, bestand, minertext } from './stuetzpunkt.js';
 import { naechster, punkt, warte, laeuft } from './umzug.js';
+import { leseLieferung, nochZu } from './lieferung.js';
 import { menge, istTransporter, frei, leseTransport, fehlt, kannHin, sternweit, uebergeben } from './transport.js';
 
 export const HILFE = [
@@ -22,7 +23,7 @@ export const HILFE = [
   'Requests: complete planet 4 (handed over as soon as your vessel and the materials are there), cancel complete',
   'Automatic, each on or off: explore, finish sites, print searchers (new Survey Drones when all are busy), drop sites (that hold nothing you lack), auto repair, auto salvage, auto transport, auto supply (from other star systems), auto upkeep (of your System Hubs), stay awake (for example “auto repair off”)',
   'Scout: scout (your vessel visits all unexplored systems and scans them), scout ARAELAR and EELDUNYR, cancel scouting, systems (compares the scanned ones)',
-  'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, cancel foothold, footholds (lists yours)',
+  'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, cancel foothold, footholds (lists yours), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Surge Plate takes them there), deliver a maintenance drone to ALUBIANA (goes on patrol there), cancel delivery',
   'Travel: stay (cancels a planned departure), travel to belt, travel 7FC3A741 to planet 2',
   'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
@@ -59,7 +60,7 @@ export function nenne(text, alle) {
 }
 
 // Was eine Eingabe am Plan ändern kann. Verschiebt sich hier etwas, war es eine Entscheidung und kommt ins Protokoll.
-const abdruck = (p, ziel) => JSON.stringify([ziel, p.fern, p.an, p.drucke, p.reparaturen, (p.transporte || []).map(a => [a.id, a.offen]), p.auto, p.fest, p.abflug, p.helfen, p.kundschaft && p.kundschaft.offen, p.stuetzpunkt && [p.stuetzpunkt.stern, p.stuetzpunkt.satz], p.klon, p.umzug && [p.umzug.ziel, p.umzug.fertig], p.bergung, p.weg]);
+const abdruck = (p, ziel) => JSON.stringify([ziel, p.fern, p.an, p.drucke, p.reparaturen, (p.transporte || []).map(a => [a.id, a.offen]), p.auto, p.fest, p.abflug, p.helfen, p.kundschaft && p.kundschaft.offen, p.stuetzpunkt && [p.stuetzpunkt.stern, p.stuetzpunkt.satz], p.lieferung && [p.lieferung.stern, p.lieferung.offen], p.klon, p.umzug && [p.umzug.ziel, p.umzug.fertig], p.bergung, p.weg]);
 export async function befehl(roh, k) {
   const pr = k.sp.protokoll; if (!pr) return ausfuehren(roh, k);
   return pr.auftrag(String(roh || '').trim().slice(0, 400), !!k.ok, () => abdruck(k.planer.p, k.sp.d.ziel), () => ausfuehren(roh, k));
@@ -97,6 +98,23 @@ async function ausfuehren(roh, { sp, planer, ok = false }) {
   if ((m = k.match(/^(.+?) (on|off)$/))) {
     const w = m[1].replace(/^(?:auto(?:matic(?:ally)?)? )?(explor\w*|finish.*sites?|(?:drop|release|give up).*sites?|(?:print )?(?:searchers|survey drones)|repairs?|salvage|transports?|suppl(?:y|ies)|(?:hub )?upkeep)$/, '$1'), e = AUTO.find(([key]) => ({ erkunden: /^explor/, raeumen: /^finish/, loslassen: /^(drop|release|give up) /, nachdrucken: /^(print )?(searchers|survey drones)$/, reparieren: /^repair/, bergen: /^salvage/, holen: /^transport/, versorgen: /^suppl(y|ies)$/, pflegen: /^(hub )?upkeep$/, wach: /^(stay|keep)( (my |the )?mac)? awake$/ })[key].test(w));
     if (e && !codes.length) { const ein = m[2] === 'on'; p.auto = { ...p.auto, [e[0]]: ein }; if (ein && ohneAuftrag(p) && !p.grund) Object.assign(p, { an: true, ort: p.ort || s.ort }); sp.sichern(); return { text: (ein ? 'On: ' : 'Off: ') + e[2] + '.' + (p.an ? '' : ' The plan is paused, type “resume” to continue it.') }; }
+  }
+
+  if (/^(?:stop|cancel|end) (?:the )?deliver(?:y|ies)$/.test(k)) {
+    const a = p.lieferung; if (!a) return { text: 'No delivery is running.' }; for (const t in a.offen) a.offen[t] = s.geraete.filter(d => d.device_type === t && d.attached_to_device_code && d.attached_to_device_code === a.traeger).length;
+    const noch = nochZu(a.offen); if (!noch && !(a.leihe || []).length && !(a.streife || []).length && !a.traeger) p.lieferung = null; sp.sichern(); return { text: 'The delivery to ' + a.stern + ' is called off. ' + (noch ? 'What is on the way still arrives. ' : '') + 'Prints on the list stay on it.' };
+  }
+  const lief = leseLieferung(text); if (lief) { // Neu Gedrucktes mit der Surge Plate zu einem Stützpunkt
+    const alle = bestand(p, s, sp.jetzt()), x = alle.find(q => q.stern === lief.stern), heim = p.ort || s.ort;
+    if (x && x.basis && lief.druck) { for (const [t, n] of Object.entries(lief.was)) for (let i = 0; i < n; i++) await planer.dazu(t); return { text: nochZu(lief.was) + ' added to the print list.' + (p.an ? '' : an) }; }
+    if (!x || x.basis || !x.netz.length) return { text: lief.stern + (x && x.basis ? ' is your base, and new drones are printed there already.' : ' has no foothold of yours yet. Type “foothold ' + lief.stern + '” to set one up.') };
+    if (p.lieferung && p.lieferung.stern !== lief.stern) return { text: 'A delivery to ' + p.lieferung.stern + ' is still running, ' + (nochZu(p.lieferung.offen) || 'nothing') + ' to go. Type “cancel delivery” first, or wait until it is done.' };
+    const traeger = [...geraete, ...s.fern].find(d => ['surge', 'attach'].every(f => (d.features || []).includes(f))); if (!traeger) return { text: 'That needs a Surge Plate, and you have none. Type “print surge plate”.' };
+    const guertel = (M.stations(await sp.get('/locations/' + lief.stern).catch(() => null)).find(q => q.belt) || {}).code; if (!guertel) return { text: 'I know no belt in ' + lief.stern + ', so there is nowhere to set the drones down.' };
+    const a = p.lieferung ||= { stern: lief.stern, ziel: guertel, heim, offen: {}, geliefert: {}, traeger: null, leihe: [], seit: sp.jetzt() }, druck = []; let schon = 0;
+    for (const [t, n] of Object.entries(lief.was)) { a.offen[t] = (a.offen[t] || 0) + n; const da = p.drucke.filter(q => q === t).length + s.laeuft.filter(q => q.typ === t).length + geraete.filter(d => d.device_type === t && d.lieferung).length; schon += Math.min(n, Math.max(0, da - (a.offen[t] - n))); for (let i = da; i < a.offen[t]; i++) druck.push(t); }
+    if (druck.length) { if (ohneAuftrag(p)) Object.assign(p, { an: true, grund: '', ort: basis(p, s.ort) || p.ort }); const i = p.drucke.findIndex(t => (s.dauer[t] || 0) > 3600); p.drucke.splice(i < 0 ? p.drucke.length : i, 0, ...druck); } sp.sichern();
+    return { text: M.typeName(traeger.device_type) + ' ' + traeger.device_code + ' takes ' + nochZu(a.offen) + ' from ' + heim + ' to ' + guertel + ' as they are printed' + ((traeger.attach_capacity || 1) === 1 ? ', one per flight' : '') + '. ' + (schon ? schon + ' of them ' + (schon === 1 ? 'was' : 'were') + ' on the print list already. ' : '') + (druck.length ? druck.length + ' more ' + (druck.length === 1 ? 'is' : 'are') + ' on it now. ' : '') + ((traeger.attached_devices || []).length ? 'The transporter on it waits at the base during a delivery. ' : '') + 'Type “cancel delivery” to call it off.' + (p.an ? '' : an) };
   }
 
   if ((m = k.match(/^(?:print|build|queue|add)\s+(.+)$/)) && !/^(queue|list|plan)$/.test(m[1])) {
@@ -198,7 +216,7 @@ async function ausfuehren(roh, { sp, planer, ok = false }) {
     if (ohneAuftrag(p) && !p.grund) Object.assign(p, { an: true, ort: p.ort || s.ort }); p.kundschaft = { offen: weg.namen, gesehen: [], heim, seit: sp.jetzt() }; sp.sichern(); return { text: was + ' Scouting tour: ' + lauf(p, s) + '. Type “cancel scouting” to stop it.' + (p.an ? '' : an) };
   }
   if (/^(?:stop|cancel|end) (?:the )?foothold\b/.test(k)) { const f = p.stuetzpunkt; p.stuetzpunkt = null; sp.sichern(); return { text: f ? 'The foothold at ' + f.stern + ' is called off. What is on board stays there, and prints already on the list stay on it.' : 'No foothold is being set up.' }; }
-  if (/^(?:show |list )?(?:my |the |all )?footholds$/.test(k)) return { text: bestand(p, s, sp.jetzt()).map(x => x.stern + (x.geplant ? ', being set up: ' + x.geplant : x.basis ? ', your base' : '') + (x.netz.length ? '. ' + x.netz.join(', ') : '') + '. ' + minertext(x.miner) + (x.geraete.length || x.mehr.length ? '. ' + [...x.geraete, ...x.mehr].join(', ') : '')).join('\n') || 'You have no foothold yet.' };
+  if (/^(?:show |list )?(?:my |the |all )?footholds$/.test(k)) return { text: bestand(p, s, sp.jetzt()).map(x => x.stern + (x.geplant ? ', being set up: ' + x.geplant : x.basis ? ', your base' : '') + (x.netz.length ? '. ' + x.netz.join(', ') : '') + '. ' + minertext(x.miner) + (x.geraete.length || x.mehr.length ? '. ' + [...x.geraete, ...x.mehr].join(', ') : '') + (x.zugang ? '. To come: ' + x.zugang : '')).join('\n') || 'You have no foothold yet.' };
   if ((m = text.match(/^(?:(?:set ?up|establish|build|start|create|make|plan|open)\s+)?(?:(?:an?|the|my|another)\s+)?(?:(?:new|next|first)\s+)?foothold(?:\s+(?:at|in|on|to))?(?:\s+([A-Z][A-Z0-9_]*))?(?:\s+with\s+(.+))?$/i))) { // Relay und Drohnen in ein anderes System bringen
     if (wer !== E) return { text: 'The plan sets up a foothold only with the vessel of ' + E.rep.name + '.' };
     if (!E.druckt) return { text: E.rep.name + ' lives in a device that can’t fly between stars.' };
