@@ -1,7 +1,7 @@
 import { createApi } from './api.js';
 import { createDemo } from './demo.js';
 import { layout } from './star-chart.js';
-import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName } from './model.js';
+import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName } from './model.js';
 
 const $ = id => document.getElementById(id);
 const KEY = 'control-room.key', PIN = 'control-room.goal';
@@ -302,19 +302,21 @@ function drawFleet() {
       ${more.length ? html`<div class="type"><h3>${(S.plan.replicants || []).length > 1 ? 'Other replicants' : 'Also yours'}</h3>${more.map(j => html`<div class="dev"><i></i><code>${j.code}</code><span>${typeName(j.type)}${j.from ? ' of ' + j.from : ''}: ${job(j)}</span>${worn(j.capacity)}</div>`)}</div>` : ''}</div>`);
 }
 function drawMake() {
-  const loc = here(), stock = S.inv[loc] || {}, r = S.rep || {}, P = planFor(), miners = loc ? minersAt(loc).filter(d => d.mining) : [];
+  // While your vessel travels, the stock at the base counts: that is where it prints again
+  const loc = here(), store = loc || (S.plan && S.plan.place), stock = S.inv[store] || {}, all = everywhere(S.inv), r = S.rep || {}, P = planFor(), miners = loc ? minersAt(loc).filter(d => d.mining) : [];
   const rate = loc && rates(S.hist, loc), sum = rate ? RES.reduce((a, k) => a + rate[k], 0) : 0;
   const drone = S.bps.find(b => b.device_type === 'mining_drone'), back = drone && miners.length && sum > 0 ? Object.values(drone.resources).reduce((a, b) => a + b, 0) / (sum / miners.length) : null;
   const row = b => { const miss = shortfall(b.resources, stock), n = Object.keys(miss).length, pin = b.device_type === S.pin; return html`<tr class="${pin ? 'pin' : ''}"><th>${typeName(b.device_type)}</th>${RES.map(k => html`<td class="${miss[k] ? 'no' : ''}">${(b.resources || {})[k] ? num(b.resources[k]) : ''}</td>`)}<td>${span(b.print_time || 0)}</td><td class="do">${btn('print', b.device_type, n ? 'Queue' : 'Print', { off: !loc })}${btn('pin', b.device_type, pin ? 'No goal' : 'Goal', { c: 'link' })}</td></tr>`; };
-  const goal = b => { const miss = shortfall(b.resources, stock), n = Object.keys(miss).length, w = n ? eta(miss, rate) : 0; return html`<p><b>Goal ${typeName(b.device_type)}</b>: ${!n ? 'everything is here, ready to print.' : 'missing ' + Object.entries(miss).map(([k, v]) => num(v) + ' ' + (RES_NAME[k] || k)).join(', ') + '. ' + (w !== null ? 'At the current mining rate, ready in about ' + span(w * 60) + '.' : !rate ? 'Measuring the mining rate.' : 'Not being mined here: ' + Object.keys(miss).filter(k => !(rate[k] > 0)).map(k => RES_NAME[k] || k).join(', ') + '.')}${P.moves.length && !S.plan ? html` <small>Suggestion: ${P.moves.map(m => m.d.device_code + ' to ' + RES_NAME[m.to]).join(', ')}</small> ${btn('spread', '', P.moves.length === 1 ? 'Retarget 1 drone' : 'Retarget ' + P.moves.length + ' drones')}` : ''}</p>`; };
+  const goal = b => { const miss = shortfall(b.resources, stock), n = Object.keys(miss).length, w = n ? eta(miss, rate) : 0; return html`<p><b>Goal ${typeName(b.device_type)}</b>: ${!n ? 'everything is in stock, ready to print.' : 'missing ' + Object.entries(miss).map(([k, v]) => num(v) + ' ' + (RES_NAME[k] || k)).join(', ') + '. ' + (w !== null ? 'At the current mining rate, ready in about ' + span(w * 60) + '.' : !rate ? 'Measuring the mining rate.' : 'Not being mined here: ' + Object.keys(miss).filter(k => !(rate[k] > 0)).map(k => RES_NAME[k] || k).join(', ') + '.')}${P.moves.length && !S.plan ? html` <small>Suggestion: ${P.moves.map(m => m.d.device_code + ' to ' + RES_NAME[m.to]).join(', ')}</small> ${btn('spread', '', P.moves.length === 1 ? 'Retarget 1 drone' : 'Retarget ' + P.moves.length + ' drones')}` : ''}</p>`; };
   const list = S.bps.slice().sort((a, b) => (b.device_type === S.pin) - (a.device_type === S.pin) || Object.keys(shortfall(a.resources, stock)).length - Object.keys(shortfall(b.resources, stock)).length);
+  const amounts = (title, m) => html`<tr class="sum"><th>${title}</th>${RES.map(k => html`<td>${num(Math.floor(m[k] || 0))}</td>`)}<td colspan="2">${num(total(m))} in total</td></tr>`;
   if (!isPrinting(S.host)) return put('make', html`<h2>Printer</h2><p>${r.name} lives in a ${home_()}, which has no printer. The print list in the schedule runs on your other printers.</p>`);
-  put('make', html`<div class="row between"><h2>Printer</h2><small>${loc ? 'Inventory at ' + loc : 'The printer rests while travelling'}</small></div>
+  put('make', html`<div class="row between"><h2>Printer</h2><small>${store ? num(total(stock)) + ' units in stock at ' + store : ''}${loc ? '' : (store ? '. ' : '') + 'The printer rests while travelling'}</small></div>
     ${r.printing ? html`<div class="box"><span>Printing <b>${typeName(r.printing.device_type)}</b>, ${left(r.printing.completes_at)}</span>${prog(r.printing.started_at, r.printing.completes_at)}${btn('cancel', '', 'Cancel', { sure: 1 })}</div>` : ''}
     ${(r.print_queue || []).length ? html`<div class="box"><span>Print queue: ${r.print_queue.map(q => typeName(q.device_type)).join(', ')}</span>${btn('clearq', '', 'Clear queue', { sure: 1 })}</div>` : ''}
     ${back ? html`<p><small>Another Mining Drone would pay for itself here in about ${span(back * 60)}, at ${num(sum)} per minute from ${miners.length} working ${miners.length === 1 ? 'drone' : 'drones'}.</small></p>` : ''}
     ${P.bp ? goal(P.bp) : ''}
-    ${list.length ? html`<div class="scrolly"><table>${heads('Blueprint', html`<th>Time</th><th></th>`)}<tbody>${list.map(row)}</tbody></table></div>` : html`<p>No blueprints yet.</p>`}`);
+    ${list.length ? html`<div class="scrolly"><table>${heads('Blueprint', html`<th>Time</th><th></th>`)}<tbody>${amounts('In stock', stock)}${total(all) > total(stock) ? amounts('In stock everywhere', all) : ''}${list.map(row)}</tbody></table></div>` : html`<p>No blueprints yet.</p>`}`);
 }
 const heads = (first, more = '') => html`<thead><tr><th>${first}</th>${RES.map(r => html`<th>${RES_NAME[r]}</th>`)}${more}</tr></thead>`;
 function drawSites() {

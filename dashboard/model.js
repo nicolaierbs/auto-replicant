@@ -19,6 +19,10 @@ export function inventory(res) {
   return out;
 }
 
+// Stock of several places added up per resource, and all resources of a stock as one number. Only whole units count.
+export const everywhere = inv => Object.fromEntries(RES.map(r => [r, Object.values(inv || {}).reduce((a, m) => a + Math.floor((m || {})[r] || 0), 0)]));
+export const total = stock => RES.reduce((a, r) => a + Math.floor((stock || {})[r] || 0), 0);
+
 // Star system as ordered stops, from the inside out
 export function stations(sys) {
   if (!sys || !sys.star) return [];

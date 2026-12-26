@@ -35,3 +35,7 @@ assert.equal(Math.round(M.rates(start, 'L').carbon * 10) / 10, 5); assert.equal(
 const switched = Array.from({ length: 16 }, (_, k) => ({ t: k * 60000, inv: { L: { carbon: Math.min(k, 6) * 5, silicates: Math.max(0, k - 13) * 7 } } }));
 assert.equal(M.rates(switched, 'L').silicates, 7); assert.equal(M.rates(switched, 'L').carbon, 0);
 });
+test('stock in total: per resource over all places, and everything as one number', () => {
+  const inv = M.inventory({ locations: [{ location: 'A-BELT-1', items: [{ resource_type: 'structural', quantity: 100 }, { resource_type: 'rares', quantity: 5 }] }, { location: 'B-1', items: { structural: 20.7, volatiles: 3 } }] });
+  assert.deepEqual(M.everywhere(inv), { structural: 120, conductive: 0, silicates: 0, carbon: 0, volatiles: 3, rares: 5 }); assert.equal(M.total(M.everywhere(inv)), 128); assert.equal(M.total(inv['A-BELT-1']), 105); assert.equal(M.total(undefined), 0); assert.equal(M.total(M.everywhere({})), 0);
+});
