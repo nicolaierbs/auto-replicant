@@ -1,0 +1,97 @@
+# Control Room for replicant.space
+
+A dashboard, a prompt box and an autopilot for your account at [replicant.space](https://replicant.space/), a game about self-replicating space probes that you play through an API.
+
+The Control Room runs on your own computer. It remembers what it has seen of the game, so it needs few requests, and it keeps working through your plan while you do something else.
+
+This is a private hobby project and not affiliated with replicant.space.
+
+## What it does
+
+- **Dashboard:** star systems and footholds, devices, printers, stock, sites, the schedule and recommendations on one page.
+- **Prompt box:** type commands such as `print survey drone next` or `why A1B2C3D4`. `help` lists them all.
+- **Print list:** splits your prints between the vessel and the Autofactories at your base, and says what is missing.
+- **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, and missing materials are fetched, also from other star systems. Each can be switched on or off.
+- **Long orders:** scout unexplored stars, set up footholds, deliver drones to them, place FTL Beacons, replicate into a System Hub, and move a System Hub or a Galactic Observatory. They survive restarts.
+- **Decision log:** every move is recorded with its reason, and you can query the log with SQL.
+
+## What you need
+
+- [Node.js](https://nodejs.org/), developed with version 26. There are no packages to install.
+- An account at replicant.space and its API key, see [how to register](https://replicant.space/docs/authentication/).
+- macOS for the background service (`service.sh`) and for keeping the computer awake. The rest is plain Node.js, but has only been used on a Mac.
+
+Optional:
+
+- [DuckDB](https://duckdb.org/) for SQL queries on the decision log (`brew install duckdb`). Without it, decisions are only written to a text file.
+- [Claude Code](https://claude.com/claude-code), signed in, to answer free text in the prompt box. It gets the game status and your recent messages, no tools and no API key, and can only suggest commands from the fixed list. The fixed commands work without it.
+
+## Getting started
+
+```bash
+git clone https://github.com/nicolaierbs/auto-replicant.git
+cd auto-replicant
+./set-key.sh
+node control.js serve
+```
+
+`set-key.sh` asks for your API key with hidden input, checks it with the game server and saves it in `.env`. Then open <http://localhost:4173>.
+
+To keep the Control Room running in the background on a Mac, also after a restart, use this instead of `node control.js serve`:
+
+```bash
+./service.sh on
+```
+
+`./service.sh off`, `restart` and `status` do what they say.
+
+### Practice without an account
+
+The dashboard has a practice mode with made-up data. It needs a web server, but no key:
+
+```bash
+python3 -m http.server 8080 --bind 127.0.0.1 --directory dashboard
+```
+
+Open <http://localhost:8080> and choose “Practice without an account”.
+
+## Using it
+
+Everything works in the prompt box of the dashboard, and in the terminal with `node control.js say "…"`. Some examples:
+
+| Command | What happens |
+| --- | --- |
+| `plan` | Shows what is printing, waiting and on its way |
+| `print 2 mining drones` | Adds them to the print list |
+| `goal autofactory` | Collects materials for it |
+| `transport 40 conductive from planet 1 to belt` | Sends free transporters until it is done |
+| `scout` | Your vessel visits all unexplored stars and returns |
+| `foothold SYSTEM` | Takes an FTL Relay and drones there and sets them up |
+| `deliver 3 survey drones to SYSTEM` | Prints them at the base and flies them over |
+| `auto repair off` | Switches one automation off |
+| `pause`, `resume` | Stops and restarts the whole plan |
+
+Orders with large consequences ask first. In the terminal, add `--yes` to confirm.
+
+More commands for the terminal:
+
+```bash
+node control.js                                # status report
+node control.js get /path                      # look something up, from memory if it is fresh
+node control.js travel UNIT PLACE --dry-run    # check a trip without flying
+node control.js sql "SELECT source, count(*) FROM decisions GROUP BY 1"
+```
+
+## Your key and your data
+
+- The API key is only in `.env`, and your game data only in `state/`. Git ignores both.
+- The service only listens on your own computer (127.0.0.1) and refuses requests from other websites.
+- The key is only sent to `api.replicant.space`.
+
+## Development
+
+```bash
+node --test
+```
+
+The tests play against simulated servers, so they need neither a key nor a connection. [CLAUDE.md](CLAUDE.md) describes the structure of the code, the commands in detail and what was learned about the rules of the game. `spinoff/engine.js` is a separate small rules engine that the Control Room does not use.
