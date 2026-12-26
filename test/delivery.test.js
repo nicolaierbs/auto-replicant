@@ -8,7 +8,7 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
-import { parseDelivery, toGoText, nextDelivery, starName, parseBeacons } from '../delivery.js';
+import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const COST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], ftl_beacon: [100, { conductive: 15 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
@@ -169,4 +169,22 @@ test('Cargo Vessel: fetches existing drones from another system, all at once', a
   const busy = () => device('mining_drone', Z, { status: 'mining (conductive)', mining: { resource_type: 'conductive' } }), u = world({ dev: [cargo(), busy(), busy(), busy()] });
   u.w.sites = { [Z]: [{ designation: Z + '-SITE-1', resources: { conductive: { remaining: 9000 } } }] }; assert.match((await u.tell('deliver 2 mining drones from anna to home')).text, /Cargo Vessel FFFFFFFF picks up Mining Drone \w+, Mining Drone \w+ in ANNA and takes them to HOME-BELT-1\./);
   await u.run(80); assert.deepEqual(flights(u), [Z, B]); assert.equal(u.on(B).length, 2); assert.equal(u.planner.p.delivery, null); assert.deepEqual(complaints(u), []);
+});
+
+const bots = (u, o) => u.w.dev.filter(d => d.device_type === 'maintenance_drone' && star(d.location) === o), printed = u => u.w.post.filter(x => x[0] === 'print').map(x => x[1]);
+test('auto maintenance: every system gets exactly one, before the Mining Drones, on patrol away from the base', async () => {
+  const u = world(), { planner, tell, run } = u; await tell('print 2 mining drones'); assert.match((await tell('auto maintenance on')).text, /^On: Every system with a foothold gets a Maintenance Drone/); await run(1);
+  assert.deepEqual(planner.p.prints, ['maintenance_drone', 'maintenance_drone', 'mining_drone', 'mining_drone']); assert.ok(planner.p.log.some(x => /^A Maintenance Drone will go to ANNA$/.test(x.text)));
+  await run(450); assert.equal(bots(u, 'HOME').length, 1); assert.equal(bots(u, 'ANNA').length, 1); assert.equal(bots(u, 'ANNA')[0].ami_directive.name, 'patrol'); assert.ok(!bots(u, 'HOME')[0].ami_directive, 'the one at the base stays free for repairs'); assert.deepEqual(printed(u), ['maintenance_drone', 'maintenance_drone', 'mining_drone', 'mining_drone']); assert.equal(planner.p.delivery, null); assert.deepEqual(complaints(u), []);
+});
+test('auto maintenance: calling the delivery off counts, switching it on again orders anew, and one with nothing to do goes on patrol', async () => {
+  const u = world({ dev: [device('maintenance_drone', B)] }), { planner, tell, run } = u; await tell('auto maintenance on'); await run(1); assert.equal(planner.p.delivery.star, 'ANNA'); await tell('cancel delivery to ANNA'); await tell('remove maintenance drone'); await run(20); assert.equal(planner.p.delivery, null, 'not ordered again');
+  await tell('auto maintenance on'); await run(1); assert.equal(planner.p.delivery.star, 'ANNA');
+  const v = world({ dev: [device('maintenance_drone', B), device('maintenance_drone', 'ANNA-2')] }); await v.tell('auto maintenance on'); await v.run(3); assert.equal(v.planner.p.delivery, null); assert.deepEqual(v.w.post, [['maintenance_drone', 'set_directive', '']]); assert.equal(bots(v, 'ANNA')[0].ami_directive.name, 'patrol');
+});
+test('Maintenance Drones fly before Mining Drones, within an order and between orders', async () => {
+  const u = world({ dev: [device('maintenance_drone', B)] }), { planner, tell, run } = u; await tell('deliver 1 mining drone and 1 maintenance drone to anna'); planner.p.prints = []; u.w.dev.push(device('mining_drone', B, { created_at: iso(u.w.t + 1000) }), device('maintenance_drone', B, { created_at: iso(u.w.t + 2000) })); u.w.t += 5000; await run(5);
+  assert.deepEqual(u.w.post.filter(x => x[1] === 'attach').map(x => x[2]), ['maintenance_drone']);
+  const d = (t, o) => ({ ...device(t, B), delivery: o }), order = (s, t) => ({ star: s, open: { [t]: 1 }, carrier: null }), p = { delivery: order('X', 'mining_drone'), deliveries: [order('Y', 'survey_drone'), order('Z', 'maintenance_drone')] }, s = { devices: [d('mining_drone', 'X'), d('survey_drone', 'Y'), d('maintenance_drone', 'Z')], remote: [] };
+  rotate(p, s); assert.equal(p.delivery.star, 'Z'); rotate(p, s); assert.equal(p.delivery.star, 'Z', 'stays until it is done');
 });

@@ -29,7 +29,7 @@ function world() {
   };
   const post = async (p, b) => { if (w.broken) throw new Error('refused'); const g = w.dev.find(q => p === '/devices/' + q.device_code); if (b.command === 'retarget' && 'target' in b) throw new Error('target: Unknown field.'); if (b.command === 'start_mining' && g.mining) throw new Error('Already mining'); if (b.command === 'search' && g.tracking_site) throw new Error('Cannot search while tracking a site'); if (b.command === 'search' && (w.sites || []).length >= 5) throw new Error('Maximum active sites (5) reached at this belt'); if (b.command === 'deactivate') { g.mining = null; g.status = 'idle'; if (g.tracking_site) { for (const k of ['sites', 'remoteSites']) if (w[k]) w[k] = w[k].filter(x => x.designation !== g.tracking_site); g.tracking_site = null; } } if (p.endsWith('/travel') && !b.dry_run && w.print) throw new Error('Cannot travel while printing'); w.post.push([p, b]); if (p.endsWith('/print')) w.queue.push(b.device_type); const x = w.dev.find(q => p === '/devices/' + q.device_code); if (x && b.resource_type) { x.mining = { resource_type: b.resource_type }; x.status = 'mining'; } if (b.command === 'repair') x.status = 'repairing'; return b.dry_run ? { total_time_seconds: 60 } : { status: 'ok' }; };
   const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'plan-')), 'state.json'), () => w.t); sp.live = true;
-  const planner = new Planner(sp), tell = (t, ok) => runCommand(t, { sp, planner, ok });
+  const planner = new Planner(sp); planner.p.auto.guard = false; const tell = (t, ok) => runCommand(t, { sp, planner, ok });
   const advance = async ms => { w.t += ms; for (const a of Object.values(sp.d.responses)) a.t = 0; await planner.tick(); };
   return { w, sp, planner, tell, advance };
 }
@@ -197,8 +197,8 @@ test('clearing: smallest site first, then the next, prints and manual ones come 
 });
 
 test('automations: each can be switched, new ones are on after a restart, giving up sites only on request', async () => {
-  const { planner, tell } = world(); assert.deepEqual(Object.entries(planner.p.auto).filter(([, at]) => !at).map(([k]) => k), ['dropSites']); assert.equal(Object.keys(planner.p.auto).length, 10);
-  for (const [t, k] of [['explore off', 'explore'], ['finish sites off', 'clearSites'], ['drop sites off', 'dropSites'], ['print searchers off', 'printSearchers'], ['auto repair off', 'repairWorn'], ['auto salvage off', 'salvaging'], ['auto transport off', 'fetch'], ['auto supply off', 'supply'], ['auto upkeep off', 'maintain'], ['stay awake off', 'awake']]) { assert.match((await tell(t)).text, /^Off/, t); assert.equal(planner.p.auto[k], false); }
+  const { planner, tell } = world(); planner.p.auto = {}; new Planner(planner.sp); assert.deepEqual(Object.entries(planner.p.auto).filter(([, at]) => !at).map(([k]) => k), ['dropSites']); assert.equal(Object.keys(planner.p.auto).length, 11);
+  for (const [t, k] of [['explore off', 'explore'], ['finish sites off', 'clearSites'], ['drop sites off', 'dropSites'], ['print searchers off', 'printSearchers'], ['auto repair off', 'repairWorn'], ['auto salvage off', 'salvaging'], ['auto transport off', 'fetch'], ['auto supply off', 'supply'], ['auto upkeep off', 'maintain'], ['auto maintenance off', 'guard'], ['stay awake off', 'awake']]) { assert.match((await tell(t)).text, /^Off/, t); assert.equal(planner.p.auto[k], false); }
   assert.match((await tell('auto repair on')).text, /^On/); assert.deepEqual((await planner.snapshot()).auto.filter(a => a.on).map(a => a.command), ['auto repair off']); planner.p.auto = { fetch: false }; assert.equal(new Planner(planner.sp).p.auto.fetch, false); assert.equal(planner.sp.d.plan.auto.salvaging, true);
 });
 test('repairing on its own: only badly worn ones, one at a time, not those set by hand', async () => {

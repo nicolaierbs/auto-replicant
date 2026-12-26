@@ -44,7 +44,7 @@ export function nextDelivery(p, s) {
   // If there is a second, empty Surge Plate at the base, the transporter no longer waits but flies on with that one
   const parked = (a.borrowed || []).map(lookup).find(d => d && !d.attached_to_device_code && !d.travel && d.status === 'idle' && !p.pinned[code(d)]), spare = parked && s.devices.find(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && code(x) !== a.carrier && !largeLoad(p, code(x)) && !last(x).length && !x.travel && x.status === 'idle' && !x.stowed_in_device_code && !x.attached_to_device_code && !p.pinned[code(x)] && x.location === parked.location);
   if (spare) return { text: 'next: attach ' + name(parked) + ' to ' + name(spare), act: [code(spare), { command: 'attach', device: code(parked) }, name(parked) + ' flies with ' + name(spare) + ' from now on'], rehomed: code(parked) };
-  const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel), toFetch = a.fetch || {};
+  const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel).sort((x, y) => (y.device_type === 'maintenance_drone') - (x.device_type === 'maintenance_drone')), toFetch = a.fetch || {};
   let t = a.carrier && lookup(a.carrier); if (a.carrier && !t) return { text: 'waits until its carrier ' + a.carrier + ' is in contact again' };
   if (t && holds(t) && grounded(p, t) && !t.travel) { const [d] = last(t); if (d) return launch(d, { command: 'deploy' }, 'unload ' + name(d) + ', because ' + name(t) + ' can’t fly'); t = null; }
   // whoever is still mining stops first
@@ -83,12 +83,12 @@ export function nextDelivery(p, s) {
   return d.location === t.location ? at(t, d, patch) : launch(t, { command: 'travel', destination: d.location }, 'fly to ' + d.location + ' for ' + name(d), patch);
 }
 
-// Whose turn is it? It only changes while nothing of this order hangs on the carrier. Beacons go first, they are placed quickly; otherwise the order that has something ready. Carrier and waiting transporter pass on to the next one.
+// Whose turn is it? It only changes while nothing of this order hangs on the carrier. Beacons go first, they are placed quickly, then Maintenance Drones, then any other order that has something ready. Carrier and waiting transporter pass on to the next one.
 export function rotate(p, s) {
   const l = p.deliveries ||= [], a = p.delivery; if (!l.length) return null;
-  const ready = x => s.devices.some(d => d.delivery === x.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel), t = a && a.carrier && [...s.devices, ...s.remote].find(d => code(d) === a.carrier), finished = a && !toGoText(a.open);
+  const ready = (x, type) => s.devices.some(d => d.delivery === x.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel && (!type || d.device_type === type)), rank = x => !ready(x) ? 0 : x.beacon ? 3 : ready(x, 'maintenance_drone') ? 2 : 1, t = a && a.carrier && [...s.devices, ...s.remote].find(d => code(d) === a.carrier), finished = a && !toGoText(a.open);
   if (a && (((a.patrol || []).length) || (a.carrier && (!t || t.travel || s.devices.some(d => aboard(d, a.carrier) && d.device_type in a.open))))) return null;
-  const n = l.find(x => x.beacon && ready(x)) || l.find(ready) || (!a || finished ? l[0] : null); if (!n || (a && !finished && ready(a) && !(n.beacon && !a.beacon))) return null;
+  const best = [...l].sort((x, y) => rank(y) - rank(x))[0], n = ready(best) || !a || finished ? best : null; if (!n || (a && !finished && rank(n) <= rank(a))) return null;
   l.splice(l.indexOf(n), 1); if (a) { n.carrier = n.beacon && t && holds(t) ? null : a.carrier; n.borrowed = a.borrowed || []; a.carrier = null; a.borrowed = []; if (!finished) l.unshift(a); } p.delivery = n; return finished ? a : null;
 }
 const logFinished = (planner, a) => planner.decision('Delivery to ' + a.star + ' finished: ' + toGoText(a.delivered), 'The order is complete');

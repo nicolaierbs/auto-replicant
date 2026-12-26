@@ -1,10 +1,10 @@
-// Order “foothold”: the vessel takes an FTL Relay, Survey Drones and Mining Drones to another star system, switches the relay on at an L4 or L5 point, sets the drones down at the belt and flies back.
+// Order “foothold”: the vessel takes an FTL Relay, Survey Drones, a Maintenance Drone and Mining Drones to another star system, switches the relay on at an L4 or L5 point, sets the drones down at the belt and flies back.
 // It prints what is missing first. Otherwise it takes drones with nothing to do, from other systems on the way too. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { orders, owed, footholdWaits } from './delivery.js';
 
-export const KIT = { ftl_relay: 1, survey_drone: 3, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
+export const KIT = { ftl_relay: 1, survey_drone: 3, maintenance_drone: 1, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
 const TYPES = Object.keys(KIT), PATIENCE = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
 export const piece = (t, n) => n + ' ' + (n === 1 ? M.typeName(t) : M.typeName(t).replace(/y$/, 'ie').replace(/x$/, 'xe') + 's');
 const onBoard = (s, t) => s.devices.filter(d => d.device_type === t && d.stowed_in_device_code === s.E.rep.hosted_device_code);
@@ -13,6 +13,7 @@ const missing = (k, s, t) => Math.max(0, (k.kit[t] || 0) - onBoard(s, t).length)
 // What nobody needs may come along: nothing the user has placed, an AMI steers, keeps a site open or is being repaired
 export function free(p, d, who) {
   const c = code(d), k = p.foothold || {}; if (!KIT[d.device_type] || (d.replicant_code && d.replicant_code !== who) || !d.location || d.travel || d.delivery || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.pinned[c] || p.repairs.includes(c) || (p.running || {}).code === c || (p.salvage && p.salvage.codes.includes(c)) || ((k.refused || {})[c] || 0) >= 3) return false;
+  if (d.device_type === 'maintenance_drone' && !(k.since && Date.parse(d.created_at) >= k.since)) return false; // the others look after their own system, or the base
   return isIdle(d) || (d.device_type === 'mining_drone' && !!d.mining);
 }
 // The server reports an FTL Relay that is not running as “inactive”. If it stands at an L point, someone switched it off on purpose.
@@ -55,8 +56,9 @@ export function nextStep(p, s, now) {
     const network = s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && M.starOf(d.location) === k.star), parked = network.find(d => d.device_type === 'ftl_relay' && !d.travel), [relays] = onBoard(s, 'ftl_relay'), at = network.some(running);
     if (!at && parked) return { present: true, text: 'next: activate the FTL Relay', act: [device(parked, { command: 'activate' }, name(parked) + ' is switched on at ' + parked.location)] };
     if (!at && relays) return place !== k.point ? { ...flight(k.point, ' to place the FTL Relay'), present: true } : { present: true, text: 'next: place the FTL Relay', act: [device(relays, { command: 'deploy' }, name(relays) + ' is placed at ' + place)] };
-    const drones = [...onBoard(s, 'survey_drone'), ...onBoard(s, 'mining_drone')];
+    const drones = [...onBoard(s, 'survey_drone'), ...onBoard(s, 'maintenance_drone'), ...onBoard(s, 'mining_drone')];
     if (drones.length) return k.belt && place !== k.belt ? { ...flight(k.belt, ' to set down the drones'), present: true } : { present: true, text: 'next: set down the drones', act: drones.map(d => device(d, { command: 'deploy' }, name(d) + ' is set down at ' + place)) };
+    const bot = s.devices.find(d => d.device_type === 'maintenance_drone' && d.location && M.starOf(d.location) === k.star && d.status === 'idle' && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !(d.ami_directive || {}).name && !p.pinned[code(d)]); if (bot) return { present: true, text: 'next: put the Maintenance Drone on patrol', act: [device(bot, { command: 'set_directive', directive: 'patrol' }, code(bot) + ' goes on patrol in ' + k.star)] };
     // One searches at once, so that the Mining Drones soon have something to do. The others explore the planets first.
     const searchers = s.devices.find(d => d.device_type === 'survey_drone' && d.location === k.belt && d.status === 'idle' && !d.tracking_site); if (k.belt && !k.searching && searchers) return { present: true, searching: true, text: 'next: search the belt', act: [device(searchers, { command: 'search' }, code(searchers) + ' searches ' + k.belt + ' for a site')] };
     const connected = s.devices.some(d => d.location && M.starOf(d.location) !== k.star); if (!connected && now - (k.present || now) < PATIENCE) return { present: true, text: 'waits until the FTL Relay is linked to your other systems' };

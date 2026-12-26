@@ -9,6 +9,7 @@ import { nextStep, moveHub, swapBack } from './hub-move.js';
 import { runObservatory, nextSearch } from './observatory.js';
 import { deposits } from './sites.js';
 import { buildFoothold, nextStep as nextFootholdStep, earmark, boarding, footholdList, stillToPrint } from './foothold.js';
+import { guard } from './guard.js';
 import { deliver, nextDelivery, assignedDevices, boards, orders, toGoText } from './delivery.js';
 import { hubs, learnUpkeep, upkeepStatus, maintain, upkeepTips } from './upkeep.js';
 import { runPrinters, printer, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
@@ -17,7 +18,7 @@ export { amounts };
 
 const MIN = 60000, CYCLE = 66000; // measured length of a mining cycle
 const YIELD = { scarce: 2, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }; // low, moderate, high measured; scarce and rich estimated
-const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, maintain: true, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, observatory: null, upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
+const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, maintain: true, guard: true, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, observatory: null, upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
 
 // --- Calculating ---
 // What is left in all open sites. If none is open, there is nothing to mine; without information about the place the amount stays unknown. The server gives percentages, the totals come from scan and search reports.
@@ -121,7 +122,7 @@ export class Planner {
     const costs = Object.fromEntries(L.plans.map(b => [b.device_type, b.resources || {}])), duration = Object.fromEntries(L.plans.map(b => [b.device_type, b.print_time || 0]));
     const drones = devices.filter(d => d.device_type === 'mining_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && (d.mining || d.status === 'idle') && d.device_code !== (p.running || {}).code && !(p.salvage && p.salvage.codes.includes(d.device_code)))
       .map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null, pinned: !!(d.mining && p.pinned[d.device_code] === d.mining.resource_type) }));
-    const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
+    const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !d.reserved && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
     const running = ongoing(sight, ...all.map(e => e.rep)), dr = printer(devices, E.rep, here, place === here && E.isPrinting);
     return { L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
   }
@@ -154,6 +155,7 @@ export class Planner {
     this.advanceGoal(s); if (p.auto.fetch && s.belt) bringHome(this, s); if (p.place) supply(this, s);
     if (p.auto.maintain && p.place) await this.attempt('The hub upkeep', 5 * MIN, () => maintain(this, s, now), 'auto upkeep');
     if (p.salvage) await this.attempt('The salvage', MIN, () => this.salvaging(s, now));
+    if (p.auto.guard && p.place) await this.attempt('Providing Maintenance Drones', 5 * MIN, () => guard(this, s, now), 'auto maintenance');
     if (orders(p).length) await this.attempt('The delivery', MIN, () => deliver(this, s, now));
     if (p.transports.length) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));
     let missingList; const gaps = async () => missingList ??= await findGaps(this, s);

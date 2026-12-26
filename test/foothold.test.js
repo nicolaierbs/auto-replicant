@@ -8,6 +8,7 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
+import { unguarded } from '../guard.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', B = 'HOME-BELT-1', XB = 'ANNA-BELT-1', Z = 'BERTA', ZP = 'BERTA-2-L4', ZB = 'BERTA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }] };
@@ -38,6 +39,7 @@ function world({ dev = [], conductive = 600, sites = {} } = {}) {
       assert.ok(present(d), 'out of range: ' + d.device_type + ' ' + b.command);
       if (b.command === 'stow') { assert.equal(d.location, w.place); assert.equal(d.status, out(d.device_type), 'busy'); assert.ok(w.dev.filter(x => x.stowed_in_device_code === SHIP).length < 10, 'full'); Object.assign(d, { stowed_in_device_code: SHIP, location: null, status: 'stowed' }); }
       if (b.command === 'deploy') { assert.equal(d.stowed_in_device_code, SHIP); Object.assign(d, { stowed_in_device_code: null, location: w.place, status: out(d.device_type) }); }
+      if (b.command === 'set_directive') Object.assign(d, { status: 'coordinating', ami_directive: { name: b.directive } });
       if (b.command === 'activate') { assert.match(d.location, /-L[45]$/); d.status = 'relaying'; }
       if (b.command === 'deactivate') Object.assign(d, { mining: null, status: 'idle' });
       if (b.command === 'release') for (const x of w.dev) if (b.targets.includes(x.device_code)) { assert.equal(x.controller_device_code, c); x.controller_device_code = null; }
@@ -134,3 +136,22 @@ test('idle Mining Drones empty what is still open in the system, those of an AMI
   const v = world({ dev: [ami, ...four(XB, { controller_device_code: ami.device_code })], sites: { [O]: [{ designation: S1, site_type: 'salvage', resources_remaining_pct: { silicates: 0, structural: 0 } }] } }); Object.assign(v.planner.p, { place: B, on: true, finds: structuredClone(discovery) }); v.planner.p.auto = { clearSites: true, supply: true, salvaging: true }; await v.run(30); assert.equal(departures(v) + commandsTo(v), 0, 'without an open site they stay with the controller'); assert.equal(v.planner.p.finds[S1].empty, true);
   const a = world({ dev: [ami, ...four(XB, { controller_device_code: ami.device_code })], sites: { [O]: [{ designation: S1, site_type: 'salvage', resources_remaining_pct: { silicates: 100 } }] } }); Object.assign(a.planner.p, { place: B, on: true, finds: structuredClone(discovery) }); a.planner.p.auto = { supply: true, salvaging: true }; await a.run(30); assert.equal(departures(a) + commandsTo(a), 0, 'finish sites off');
 });
+
+// Without this blueprint, as in the tests above, a foothold goes without a Maintenance Drone
+const withBots = async f => { COST.maintenance_drone = [900, { conductive: 80 }]; try { await f(); } finally { delete COST.maintenance_drone; } };
+test('a new foothold gets a newly printed Maintenance Drone with the vessel, on patrol from the start, and the base keeps its own', () => withBots(async () => {
+  const own = device('maintenance_drone', B, { created_at: iso(Date.parse('2025-12-01')) }), u = world({ dev: [own, ...four(XB)], conductive: 2000 }), { w, planner, tell, run, moves, on: at } = u; planner.p.auto = { guard: true }; planner.p.place = B; w.dev.push(device('maintenance_drone', XB, { status: 'coordinating', ami_directive: { name: 'patrol' } }));
+  assert.match((await tell('foothold berta')).text, /1 FTL Relay, 3 Survey Drones, 1 Maintenance Drone, 4 Mining Drones to BERTA.*First it prints 1 FTL Relay and 3 Survey Drones and 1 Maintenance Drone/); await tell('foothold berta', true); await run(500);
+  const there = w.dev.filter(d => d.device_type === 'maintenance_drone' && star(d.location) === Z); assert.equal(there.length, 1); assert.equal((there[0].ami_directive || {}).name, 'patrol'); assert.equal(own.location, B); assert.equal(planner.p.foothold, null); assert.equal(w.place, B);
+  assert.equal(moves().filter(x => x === 'print maintenance_drone').length, 1, 'none is ordered twice'); assert.equal(planner.p.delivery, null); assert.equal(at(ZB).filter(x => x === 'mining_drone').length, 4); assert.ok(!planner.p.log.some(x => /problem/.test(x.text)));
+  assert.ok(moves().lastIndexOf('maintenance_drone deploy ' + ZB) < moves().indexOf('mining_drone deploy ' + ZB));
+}));
+test('if the vessel is short of room, Mining Drones stay behind, not the Maintenance Drone', () => withBots(async () => {
+  const u = world({ dev: four(XB) }); u.w.dev[0].stow_capacity = 8; assert.match((await u.tell('foothold berta')).text, /1 FTL Relay, 3 Survey Drones, 1 Maintenance Drone, 3 Mining Drones to BERTA/); assert.match((await u.tell('foothold berta with 0 maintenance drones')).text, /3 Survey Drones, 4 Mining Drones to BERTA/);
+}));
+test('a foothold under way brings its own, and its print is not taken for the one the base lacks', () => withBots(async () => {
+  const relay = (o, more) => device('ftl_relay', o, { status: 'relaying', ...more }), s = { here: B, devices: [device('maintenance_drone', B), relay('HOME-2-L4'), relay(ZP), relay('ANNA-2-L4')], remote: [] };
+  assert.deepEqual(unguarded({ foothold: { star: Z } }, s), ['ANNA']); assert.deepEqual(unguarded({}, s), [Z, 'ANNA']); assert.deepEqual(unguarded({ noGuard: ['ANNA'] }, s), [Z]);
+  const u = world({ dev: four(XB), conductive: 2000 }), { w, planner, tell, run, moves } = u; w.dev.push(device('maintenance_drone', XB, { status: 'coordinating', ami_directive: { name: 'patrol' } })); planner.p.place = B; await tell('foothold berta', true); planner.p.auto = { guard: true }; await run(10); assert.equal(planner.p.prints.filter(x => x === 'maintenance_drone').length, 2, 'one for the base, one for the foothold'); await run(700);
+  const count = o => w.dev.filter(d => d.device_type === 'maintenance_drone' && star(d.location) === o).length; assert.deepEqual([count('HOME'), count('ANNA'), count(Z)], [1, 1, 1]); assert.equal(moves().filter(x => x === 'print maintenance_drone').length, 2);
+}));

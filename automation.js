@@ -18,7 +18,8 @@ export const AUTO = [
   ['awake', 'stay awake', 'Your Mac stays awake while materials for the print list are being searched for, mined or fetched'],
   ['fetch', 'auto transport', 'Salvaged material is brought to your base, except what a species has asked for'],
   ['supply', 'auto supply', 'What your print list and goals lack is fetched from your other star systems, by a Cargo Freighter or a Transport Hauler on a Surge Plate'],
-  ['maintain', 'auto upkeep', 'Your System Hubs keep Structural and Carbon in stock and a Maintenance Drone on patrol in their system']
+  ['maintain', 'auto upkeep', 'Your System Hubs keep Structural and Carbon in stock and a Maintenance Drone on patrol in their system'],
+  ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones']
 ];
 const BELT = /-BELT-\d+$/, WEAR_LIMIT = 90, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
 export const openSites = placeInfo => ((placeInfo && placeInfo.resource_sites) || []).filter(x => x.site_type !== 'salvage').length;
