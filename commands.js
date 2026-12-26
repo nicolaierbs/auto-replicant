@@ -17,7 +17,7 @@ export const HILFE = [
   'Print: print mining drone, print survey drone next, print 2 mining drones on the vessel (where it is now), remove mining drone',
   'Mine: mine carbon with AD4828C7, auto AD4828C7 (back to the plan)',
   'Repair: repair AD4828C7, repair all',
-  'Explore: scan system, scan 7FC3A741, search, search with 7FC3A741',
+  'Explore: scan system, scan 7FC3A741, rescan planets (free Survey Drones look at all known planets again), search, search with 7FC3A741',
   'Salvage: salvage planet 1 with 3 drones, stop salvage',
   'Transport: transport all from planet 1 to belt, transport 40 rares and 20 carbon from belt to planet 4, stop transport',
   'Requests: complete planet 4 (handed over as soon as your vessel and the materials are there), cancel complete',
@@ -103,6 +103,10 @@ async function ausfuehren(roh, { sp, planer, ok = false }) {
   if (/^(?:stop|cancel|end) (?:the )?deliver(?:y|ies)$/.test(k)) {
     const a = p.lieferung; if (!a) return { text: 'No delivery is running.' }; for (const t in a.offen) a.offen[t] = s.geraete.filter(d => d.device_type === t && d.attached_to_device_code && d.attached_to_device_code === a.traeger).length; a.holen = {};
     const noch = nochZu(a.offen); if (!noch && !(a.leihe || []).length && !(a.streife || []).length && !a.traeger) p.lieferung = null; sp.sichern(); return { text: 'The delivery to ' + a.stern + ' is called off. ' + (noch ? 'What is on the way still arrives. ' : '') + 'Prints on the list stay on it.' };
+  }
+  if (/^(?:re-?scan (?:all |the |my )*planets|scan (?:all |the |my )*planets again)$/.test(k)) { // sonst täglich bei Bewohnten, alle drei Tage bei den übrigen
+    const l = Object.values(p.scans ||= {}); for (const x of l) x.t = 0; sp.sichern();
+    return { text: 'Free Survey Drones scan your ' + l.length + ' known planets again, one drone at a time in each system. Drones that hold a site open or are searching finish that first.' + (p.auto.erkunden ? '' : ' Type “explore on”, it is off at the moment.') + (p.an ? '' : an) };
   }
   const lief = leseLieferung(text); if (lief) { // Neu Gedrucktes mit der Surge Plate zu einem Stützpunkt
     const alle = bestand(p, s, sp.jetzt()), heim = p.ort || s.ort, namen = alle.map(q => q.stern); lief.stern = sternName(lief.stern, namen); if (lief.von) lief.von = sternName(lief.von, namen); const x = alle.find(q => q.stern === lief.stern);

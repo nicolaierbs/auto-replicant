@@ -11,12 +11,12 @@ import { stuetzen, naechster as fussNaechster, vormerken, bestand, nochDrucken }
 import { liefern, naechsteLieferung, bestimmt } from './delivery.js';
 import { hubs, lernePflege, pflegelage, pflegen, pflegetipps } from './upkeep.js';
 import { drucken, drucker, fabrikBald, laufende, schiff, schonDa, vorn, waehle, zuordnung } from './printer.js';
-import { voll, erkunden, raeumen, warten, bergung, heimholen, versorgen, fernsuche, fernabbau, freigeben, luecke, loslassen, nachdrucken, kurz, AUTO } from './automation.js';
+import { voll, erkunden, raeumen, warten, bergung, heimholen, versorgen, fernsuche, fernabbau, freigeben, lerneScans, luecke, loslassen, nachdrucken, kurz, AUTO } from './automation.js';
 export { mengen };
 
 const MIN = 60000, ZYKLUS = 66000; // gemessene Dauer eines Abbauzyklus
 const ERTRAG = { scarce: 2, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }; // low, moderate, high gemessen; scarce und rich geschätzt
-const LEER = { an: false, grund: '', ort: null, replikant: null, drucke: [], reparaturen: [], laeuft: null, drucker: {}, fehler: 0, fest: {}, gesamt: {}, tempo: null, funde: {}, bergung: null, transporte: [], fracht: {}, tnr: 0, hilfe: {}, auto: { erkunden: true, raeumen: true, loslassen: false, nachdrucken: true, reparieren: true, bergen: true, holen: true, versorgen: true, pflegen: true, wach: true }, raeumt: {}, abgelegt: [], druckort: null, vorort: null, abflug: null, kundschaft: null, stuetzpunkt: null, lieferung: null, helfen: null, klon: null, umzug: null, pflege: {}, fern: [], zielSeit: 0, empf: {}, weg: [], log: [] };
+const LEER = { an: false, grund: '', ort: null, replikant: null, drucke: [], reparaturen: [], laeuft: null, drucker: {}, fehler: 0, fest: {}, gesamt: {}, tempo: null, funde: {}, bergung: null, transporte: [], fracht: {}, tnr: 0, hilfe: {}, scans: {}, auto: { erkunden: true, raeumen: true, loslassen: false, nachdrucken: true, reparieren: true, bergen: true, holen: true, versorgen: true, pflegen: true, wach: true }, raeumt: {}, abgelegt: [], druckort: null, vorort: null, abflug: null, kundschaft: null, stuetzpunkt: null, lieferung: null, helfen: null, klon: null, umzug: null, pflege: {}, fern: [], zielSeit: 0, empf: {}, weg: [], log: [] };
 
 // --- Rechnen ---
 // Restmengen aller offenen Vorkommen. Ist keines mehr offen, gibt es dort nichts abzubauen; ohne Auskunft über den Ort bleibt die Menge offen. Der Server nennt Prozente, die Gesamtmengen stammen aus Scan- und Suchberichten.
@@ -112,7 +112,7 @@ export class Planer {
       for (const f of neu) if (!p.funde[f.designation]) { const m = f.resources || f.resources_remaining || {}; p.funde[f.designation] = { ort: f.location, name: f.name, mengen: m, leer: !!f.depleted }; p.gesamt[f.designation] = m; }
       if (e.event === 'salvage.depleted' && p.funde[b.site]) p.funde[b.site].leer = true;
     }
-    lerneHilfe(p, this.sp.d.ereignisse); lernePflege(p, this.sp.d.ereignisse);
+    lerneHilfe(p, this.sp.d.ereignisse); lerneScans(p, this.sp.d.ereignisse); lernePflege(p, this.sp.d.ereignisse);
     const guertel = system ? M.stations(system).find(s => s.code === hier && s.belt) : null, platz = guertel ? await this.sp.get('/locations/' + hier).catch(() => null) : null;
     const ertrag = Object.fromEntries(M.RES.map(r => [r, ERTRAG[guertel && guertel.belt.resources[r]] || 5]));
     const kosten = Object.fromEntries(L.plaene.map(b => [b.device_type, b.resources || {}])), dauer = Object.fromEntries(L.plaene.map(b => [b.device_type, b.print_time || 0]));

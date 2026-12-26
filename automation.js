@@ -9,7 +9,7 @@ import { vorn, waehle } from './printer.js';
 
 // Schlüssel im Plan, Befehlswort, Beschreibung
 export const AUTO = [
-  ['erkunden', 'explore', 'Idle Survey Drones scan and search in every system that supplies your base, and keep new sites open'],
+  ['erkunden', 'explore', 'Idle Survey Drones scan and search in every system that supplies your base, keep new sites open and scan planets again: daily where intelligent life may ask for help, the others every 3 days'],
   ['raeumen', 'finish sites', 'Idle Mining Drones mine what you have least of, and empty the smallest belt site when there is no room for a new one'],
   ['loslassen', 'drop sites', 'Survey Drones give up belt sites that hold nothing you lack, as long as something else is missing, and look for new ones. One site stays open for the Mining Drones there'],
   ['nachdrucken', 'print searchers', 'When material is missing, your base belt has room for another site and no Survey Drone there is free, a new one is printed'],
@@ -32,6 +32,18 @@ export async function unbekannt(sp, system) {
   }
   return aus;
 }
+// Planeten, die wieder einen Blick wert sind. Arten ab „intelligent“ bitten laut Anleitung etwa täglich um Hilfe, und ohne FTL Beacon erfährt man das nur durch einen neuen Scan.
+// p.scans merkt sich je Ort Zeit und Lebensstufe. Wann vorher zuletzt gescannt wurde, ist nicht bekannt: Bewohnte sind dann gleich dran, die übrigen nach voller Frist.
+const TAG = 86400000, BEWOHNT = /^(intelligent|spacefaring)$/, frist = e => BEWOHNT.test(e.stufe) ? TAG : 3 * TAG;
+export function lerneScans(p, ereignisse) {
+  const l = p.scans ||= {}; for (const e of ereignisse) if (e.event === 'scan.completed') { const r = (e.payload || {}).report || {}, x = r.planet || r.moon || {}, t = Date.parse(e.created_at); if (!x.designation || (r.moon && !r.planet && !BEWOHNT.test(x.life_stage))) continue; const v = l[x.designation]; if (!v || t > v.t || !v.stufe) l[x.designation] = { t: Math.max(t, (v || {}).t || 0), stufe: x.life_stage || 'none' }; }
+}
+export async function faellig(planer, system, jetzt) {
+  const l = planer.p.scans ||= {}, aus = [], planeten = (system || {}).planets || [];
+  for (const x of planeten) if (x.scanned !== false && !l[x.designation]) { const o = await planer.sp.get('/locations/' + x.designation).catch(() => null), stufe = ((o || {}).planet || {}).life_stage; if (o) l[x.designation] = { t: BEWOHNT.test(stufe) ? 0 : jetzt, stufe: stufe || 'none' }; }
+  for (const c in l) { const x = planeten.find(q => q.scanned !== false && (c === q.designation || c.startsWith(q.designation + '-'))); if (x && jetzt - l[c].t >= frist(l[c])) aus.push({ code: c, au: x.orbital_distance_au || 0, bewohnt: BEWOHNT.test(l[c].stufe), t: l[c].t }); }
+  return aus.sort((a, b) => b.bewohnt - a.bewohnt || a.t - b.t);
+}
 export async function erkunden(planer, s, jetzt, mangel, dringend = false, fern = false) {
   const p = planer.p, guertel = fern ? s.hier : 'the belt', stern = M.starOf(s.hier), wo = d => d.travel ? d.travel.destination : d.location;
   const alle = s.geraete.filter(d => d.device_type === 'survey_drone' && !d.stowed_in_device_code && !d.attached_to_device_code && wo(d) && M.starOf(wo(d)) === stern);
@@ -47,6 +59,11 @@ export async function erkunden(planer, s, jetzt, mangel, dringend = false, fern 
   };
   // In einem anderen System zuerst die Planeten: dort lagen bisher alle Bergungsstellen, bei Monden keine, und ein Scan dauert viel kürzer als eine Suche
   if (fern) await scannen(z => !z.mond);
+  // Dann ein neuer Blick auf bekannte Planeten, je System immer nur eine Drohne, damit das Suchen weitergeht. Der Zeitpunkt gilt ab dem Befehl, sonst scannte sie bis zur Meldung noch einmal.
+  if (frei.length && !alle.some(d => !frei.includes(d) && !d.tracking_site && wo(d) !== s.hier)) {
+    const alt = (await faellig(planer, s.system, jetzt)).filter(z => !vergeben.has(z.code)), da = frei.find(d => alt.some(z => z.code === d.location)), z = da ? alt.find(q => q.code === da.location) : alt[0], d = da || (z && [...frei].sort((a, b) => Math.abs(z.au - au(a)) - Math.abs(z.au - au(b)))[0]);
+    if (z) { const seit = z.t ? 'Last scanned ' + Math.round((jetzt - z.t) / 3600000) + ' h ago' : 'It has not been scanned for a while', grund = seit + (z.bewohnt ? ', and its inhabitants may ask for help again' : ', so something new may have turned up'); if (da) { p.scans[z.code].t = jetzt; await tun(d, { command: 'scan' }, ' scans ' + z.code + ' again', grund); } else await tun(d, { command: 'travel', destination: z.code }, ' travels to ' + z.code + ' to scan it again', grund); }
+  }
   // Am Gürtel sucht eine. Fehlt Material für Bestelltes oder langfristige Ziele, suchen so viele, wie Vorkommen frei sind: das Suchen dauert viel länger als der Abbau. Sofort, wenn dort Wichtiges fehlt, sonst erst nach allen Scans. Wer schon an einem unbekannten Ort steht, scannt ihn zuerst. Findet sie etwas, hält sie es offen.
   const suchen = alle.filter(d => /^search/.test(d.status) || (d.travel && d.travel.destination === s.hier) || (!frei.includes(d) && !vergebenNeu.has(d.device_code) && d.status === 'idle' && d.location === s.hier && !d.tracking_site)).length, plaetze = Math.min(dringend ? HOECHSTENS : 1, HOECHSTENS - offene(s.platz));
   for (let n = suchen; s.guertel && n < plaetze && (mangel.length || !ziele.length); n++) {
