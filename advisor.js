@@ -29,7 +29,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - search: a Survey Drone at a belt looks for a new resource site
 - travel to PLACE: moves the vessel, the player is asked to confirm. While it prints, it leaves after that print. stay: cancels a planned departure. travel CODE to PLACE: moves one device
   PLACE is belt, planet 1 (or another number), kuiper, oort, or a full name such as a star
-- explore on|off, finish sites on|off, print searchers on|off, drop sites on|off, auto repair on|off, auto salvage on|off, auto transport on|off, auto supply on|off, auto upkeep on|off, stay awake on|off: switches one automation. The status lists what each does and whether it is on
+- explore on|off, finish sites on|off, print searchers on|off, drop sites on|off, auto repair on|off, auto salvage on|off, auto transport on|off, auto supply on|off, consolidate on|off, auto upkeep on|off, stay awake on|off: switches one automation. The status lists what each does and whether it is on
 - goal DEVICE | goal DEVICE, then DEVICE, then DEVICE: long-term goals in order. Materials are collected and searched for, but nothing is printed until it is on the print list
 - decisions | decisions CODE | why CODE: shows the latest recorded decisions with their reasons, for one device if a code is given. Use it when the player asks why something happened
 - replicants: lists the player's replicants, where they are and what they live in

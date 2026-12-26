@@ -2,6 +2,7 @@
 import * as M from './dashboard/model.js';
 import { taken } from './delivery.js';
 
+const LOW = 10; // less is not worth a flight
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const amount = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
 // A Cargo Vessel has a hold for materials too, but it carries drones or houses a replicant, so no transport may send it away
@@ -33,7 +34,11 @@ export function resupply(planner, s, from, placeInfo, storage = s.L.inv[from], o
     const rest = m => Object.fromEntries(M.RES.map(r => [r, (m[r] || 0) - (l[r] || 0)])); plus(l, cargoLoad(rest(missing), rest(present), placeInfo - amount(l), missing));
     if (!i) enablesPrint = amount(missing) > 0 && M.RES.every(r => (l[r] || 0) >= missing[r]);
   }
-  return enablesPrint || amount(l) >= Math.max(1, Math.min(placeInfo, amount(missing)) / 2) ? l : {}; // half full, half of everything still missing, or enough for the next print
+  const worthIt = enablesPrint || amount(l) >= Math.max(1, Math.min(placeInfo, amount(missing)) / 2); // half full, half of everything still missing, or enough for the next print
+  if (!p.auto.gather) return worthIt ? l : {};
+  // “consolidate”: the rest of the hold takes whatever else is there, starting with what the base has least of. Where drones are mining, more keeps coming, so without a need the flight waits for half a load.
+  const rest = Object.fromEntries(M.RES.map(r => [r, (present[r] || 0) - (l[r] || 0)])), scarce = Object.fromEntries(M.RES.map(r => [r, 1e9 - (s.stock[r] || 0)])), all = plus({ ...l }, cargoLoad(rest, rest, placeInfo - amount(l), scarce));
+  return worthIt || amount(all) >= (s.devices.some(d => d.mining && d.location === from) ? placeInfo / 2 : LOW) ? all : {};
 }
 
 // One step for each transporter: deliver, choose an order, fly there or load and set off
@@ -63,7 +68,7 @@ export async function runTransports(planner, s, now, priority) {
     await fly(d, a.to, a);
   }
   const finished = p.transports.filter(a => !amount(a.open) && !Object.values(p.freight).some(f => f.job === a.id));
-  if (finished.length) { p.transports = p.transports.filter(a => !finished.includes(a)); for (const a of finished) if (!a.remote || amount(a.delivered)) planner.decision('Transport finished: ' + (amounts(a.delivered) || 'nothing') + ' brought from ' + a.from + ' to ' + a.to, a.remote ? 'The print list or your goals needed it' : 'The order is complete'); }
+  if (finished.length) { p.transports = p.transports.filter(a => !finished.includes(a)); for (const a of finished) if (!a.remote || amount(a.delivered)) planner.decision('Transport finished: ' + (amounts(a.delivered) || 'nothing') + ' brought from ' + a.from + ' to ' + a.to, a.gather ? 'All materials are gathered at your base' : a.remote ? 'The print list or your goals needed it' : 'The order is complete'); }
 }
 
 // --- Inputs ---

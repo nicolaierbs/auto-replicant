@@ -18,6 +18,7 @@ export const AUTO = [
   ['awake', 'stay awake', 'Your Mac stays awake while materials for the print list are being searched for, mined or fetched'],
   ['fetch', 'auto transport', 'Salvaged material is brought to your base, except what a species has asked for'],
   ['supply', 'auto supply', 'What your print list and goals lack is fetched from your other star systems, by a Cargo Freighter or a Transport Hauler on a Surge Plate'],
+  ['gather', 'consolidate', 'Everything else in your other star systems is brought to your base too, except what a species has asked for and the upkeep stock of your System Hubs. What your print list and goals lack comes first'],
   ['maintain', 'auto upkeep', 'Your System Hubs keep Structural and Carbon in stock and a Maintenance Drone on patrol in their system'],
   ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones']
 ];
@@ -113,7 +114,7 @@ export function bringHome(planner, s) {
   const p = planner.p, inv = s.L.inv, w = s.devices.filter(d => isTransporter(d) && !p.pinned[d.device_code] && canReach(d, s.devices, s.here)), near = w.filter(d => !interstellar(d, s.devices)); if (p.transports.some(a => !a.remote) || !w.length) return;
   const openRequests = Object.values(p.helpRequests), open = openRequests.filter(h => !h.settled), hold = {};
   for (const h of open) { const present = incoming(p, h.place), f = missing(h, inv); for (const r in f) hold[r] = (hold[r] || 0) + Math.max(0, f[r] - (present[r] || 0)); }
-  const places = [...new Set([...Object.values(p.finds).map(f => f.place).filter(o => !p.dropped.includes(o)), ...openRequests.filter(h => h.settled).map(h => h.place)])].filter(o => o !== s.here && M.starOf(o) === M.starOf(s.here) && !open.some(h => h.place === o) && !(p.salvage && p.salvage.place === o));
+  const places = [...new Set([...Object.values(p.finds).map(f => f.place).filter(o => !p.dropped.includes(o)), ...(p.auto.gather ? Object.keys(inv).filter(o => !p.dropped.includes(o) && ![...s.devices, ...s.remote].some(d => d.device_type === 'system_hub' && d.location === o)) : []), ...openRequests.filter(h => h.settled).map(h => h.place)])].filter(o => o !== s.here && M.starOf(o) === M.starOf(s.here) && !open.some(h => h.place === o) && !(p.salvage && p.salvage.place === o));
   for (const o of places) {
     const l = freeAt(p, inv, o), wanted = {}; for (const r of M.RES) { const stays = Math.min(l[r], hold[r] || 0); hold[r] = (hold[r] || 0) - stays; if (l[r] > stays) wanted[r] = l[r] - stays; }
     if (amount(wanted) >= LOW) { p.transports.push({ id: ++p.lastTransportId, from: o, to: s.here, open: wanted, delivered: {}, codes: near.length && near.length < w.length ? near.map(d => d.device_code) : null }); planner.decision('Material from ' + o + ' will be brought to ' + s.here, 'No open request needs it there', 'auto transport'); return; }
@@ -127,10 +128,10 @@ export function supply(planner, s) {
   for (const d of s.devices) {
     const c = d.device_code; if (!isTransporter(d) || !interstellar(d, s.devices) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.pinned[c] || p.freight[c] || largeLoad(p, move(d, s.devices).device_code) || taken(p, s.devices, move(d, s.devices).device_code)) continue;
     if (p.transports.some(a => a.remote ? a.codes.includes(c) : amount(a.open) && (!a.codes || a.codes.includes(c)))) continue; // orders by the user come first
-    const first = planner.levels(s)[0] || {}, present = incoming(p, s.here), urgent = l => M.RES.reduce((n, r) => n + Math.min(l[r] || 0, Math.max(0, (first[r] || 0) - (present[r] || 0))), 0);
-    const x = places.map(o => ({ o, l: resupply(planner, s, o, d.cargo_capacity) })).filter(q => amount(q.l)).sort((a, b) => urgent(b.l) - urgent(a.l) || amount(b.l) - amount(a.l) || (b.o === d.location) - (a.o === d.location))[0]; if (!x) continue;
-    p.transports.push({ id: ++p.lastTransportId, from: x.o, to: s.here, open: x.l, delivered: {}, codes: [c], remote: true });
-    planner.decision(c + ' fetches material from ' + x.o, 'The print list or your goals lack ' + amounts(x.l) + ', and it is there', 'auto supply');
+    const first = planner.levels(s)[0] || {}, present = incoming(p, s.here), lacking = (l, m) => Object.fromEntries(M.RES.map(r => [r, Math.min(l[r] || 0, Math.max(0, Math.ceil(m[r] || 0) - (present[r] || 0)))])), all = planner.levels(s).at(-1) || {}, urgent = l => amount(lacking(l, first)), needed = l => amount(lacking(l, all));
+    const x = places.map(o => ({ o, l: resupply(planner, s, o, d.cargo_capacity) })).filter(q => amount(q.l)).sort((a, b) => urgent(b.l) - urgent(a.l) || needed(b.l) - needed(a.l) || amount(b.l) - amount(a.l) || (b.o === d.location) - (a.o === d.location))[0]; if (!x) continue;
+    p.transports.push({ id: ++p.lastTransportId, from: x.o, to: s.here, open: x.l, delivered: {}, codes: [c], remote: true, ...(needed(x.l) ? {} : { gather: true }) });
+    planner.decision(c + ' fetches material from ' + x.o, needed(x.l) ? 'The print list or your goals lack ' + amounts(lacking(x.l, all)) + ', and it is there' : 'All materials are gathered at your base, and ' + amounts(x.l) + ' are there', needed(x.l) ? 'auto supply' : 'consolidate');
   }
 }
 // Free Survey Drones in another star system explore it and keep searching at its belt. What they find they keep open.
