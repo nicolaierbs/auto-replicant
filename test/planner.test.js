@@ -376,3 +376,8 @@ test('consolidate: what is lacking comes first and the rest fills the hold, and 
   const v = remote({ [XB]: { silicates: 240 } }, { gather: true }); v.w.supplies.structural = 2000; v.freighter(); v.fresh('D0000005', 'mining_drone', { location: XB, status: 'mining', mining: { resource_type: 'silicates' } }); v.planner.p.on = true; v.planner.p.place = B; await v.run(4); assert.deepEqual(v.moves(FR), []); v.w.storage[XB].silicates = 260; await v.run(2); assert.deepEqual(v.moves(FR), ['travel ' + XB]);
   v.planner.p.auto.awake = true; await v.run(1); assert.ok(!v.planner.hasWork, 'gathering alone does not keep the Mac awake');
 });
+
+test('a print can go before another one on the list', async () => {
+  const { planner, tell } = world(); await tell('pause'); for (const t of ['survey drone', 'mining drone', 'mining drone']) await tell('print ' + t); await tell('print 2 maintenance drones before the mining drones'); assert.deepEqual(planner.p.prints, ['survey_drone', 'maintenance_drone', 'maintenance_drone', 'mining_drone', 'mining_drone']);
+  assert.match((await tell('print survey drone before ami mining controller')).text, /^No AMI Mining Controller is on the print list/); assert.match((await tell('print survey drone before lunch')).text, /^I don’t know the device “lunch”/); assert.equal(planner.p.prints.length, 5);
+});

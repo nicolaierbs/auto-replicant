@@ -275,11 +275,11 @@ export class Planner {
   }
   // A transporter the user sends or loads only joins in again with the next transport order
   self(code) { const all = Object.values(this.sp.d.responses).filter(a => a.kind === 'devices' && a.data.devices).flatMap(a => a.data.devices).filter(Boolean), d = all.find(x => x.device_code === code); for (const c of [d && isTransporter(d) ? code : null, ...((d || {}).attached_devices || []).filter(x => all.some(y => y.device_code === x.device_code && isTransporter(y))).map(x => x.device_code)]) if (c) { this.p.pinned[c] = 'manual'; delete this.p.freight[c]; this.sp.save(); } }
-  async addPrint(type, firstUp) {
+  async addPrint(type, firstUp, before) { // “before”: ahead of the first print of that type
     const p = this.p, s = await this.state();
     if (unassigned(p)) Object.assign(p, { on: true, reason: '', place: base(p, s.place) || p.place });
     if (!p.prints.length) alreadyThere(p, s.printer);
-    firstUp ? p.prints.splice(frontIndex(p, s.printer, s.duration[type] || 0, this.sp.now()), 0, type) : p.prints.push(type); this.sp.save();
+    const i = before ? p.prints.indexOf(before) : -1; if (i >= 0) p.prints.splice(i, 0, type); else firstUp ? p.prints.splice(frontIndex(p, s.printer, s.duration[type] || 0, this.sp.now()), 0, type) : p.prints.push(type); this.sp.save();
   }
 
   // --- Snapshot for dashboard and prompt box ---

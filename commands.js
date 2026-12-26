@@ -15,7 +15,7 @@ import { amount, isTransporter, free, parseTransport, missing, canReach, interst
 export const HELP = [
   'Goals: goal autofactory, then heaven vessel (materials are collected for them in this order)',
   'Ask: status, plan, stock, devices, recommendations, decisions, why AD4828C7',
-  'Print: print mining drone, print survey drone next, print 2 mining drones on the vessel (where it is now), remove mining drone',
+  'Print: print mining drone, print survey drone next, print cargo freighter before system hub, print 2 mining drones on the vessel (where it is now), remove mining drone',
   'Mine: mine carbon with AD4828C7, auto AD4828C7 (back to the plan)',
   'Repair: repair AD4828C7, repair all',
   'Explore: scan system, scan 7FC3A741, rescan planets (free Survey Drones look at all known planets again), search, search with 7FC3A741',
@@ -155,6 +155,7 @@ async function execute(raw, { sp, planner, ok = false }) {
 
   if ((m = k.match(/^(?:print|build|queue|add)\s+(.+)$/)) && !/^(queue|list|plan)$/.test(m[1])) {
     const ship = m[1].match(/^(.+?)\s+(?:(?:on|with|by|in|at) (?:the |my )?(?:vessel|ship)|here)$/), shipPlace = s.place || (E.rep.travel || {}).destination; if (ship) m[1] = ship[1];
+    const ahead = m[1].match(/^(.+?)\s+before\s+(?:the |my )?(.+)$/), later = ahead && findType(ahead[2], L.plans); if (ahead) { m[1] = ahead[1]; if (!later || !p.prints.includes(later)) return { text: later ? 'No ' + M.typeName(later) + ' is on the print list, so nothing can go before it.' : 'I don’t know the device “' + ahead[2] + '”.' }; }
     const firstUp = /\b(next|first|now)\b/.test(m[1]), count = Math.min(5, Number((m[1].match(/\b(\d)\b/) || [])[1]) || 1), type = findType(m[1].replace(/\b(next|first|now|an?|another|one|\d)\b/g, ''), L.plans);
     if (!type) return { text: 'I don’t know which device you mean. You can print: ' + L.plans.map(b => M.typeName(b.device_type)).join(', ') + '.' };
     if (ship && shipPlace && shipPlace !== s.here) { // the vessel is somewhere else: its own list, from the stock there
@@ -163,7 +164,7 @@ async function execute(raw, { sp, planner, ok = false }) {
       const y = planner.onsiteView(s, sp.now()).pop(); return { text: (count > 1 ? count + ' × ' : '') + M.typeName(type) + ' will be printed on your vessel at ' + shipPlace + (y.until ? ', done around ' + clock(y.until) : '. ' + y.reason) + '.' + (p.on ? '' : pausedNote) };
     }
     const noContact = !s.place && !s.printer.length; if (noContact && !p.place) return { text: 'The printer rests while you travel. Try again on arrival.' };
-    for (let i = 0; i < count; i++) await planner.addPrint(type, firstUp);
+    for (let i = 0; i < count; i++) await planner.addPrint(type, firstUp, later);
     if (noContact) return { text: (count > 1 ? count + ' × ' : '') + M.typeName(type) + ' added to the print list. The printers at ' + p.place + ' are out of contact until your vessel arrives.' + (p.on ? '' : pausedNote) }; // on the way the server lists no devices, but the list is ours
     const d = (await planner.snapshot()).prints.filter(x => x.type === type), z = firstUp ? d[0] : d[d.length - 1];
     return { text: (count > 1 ? count + ' × ' : '') + M.typeName(type) + ' added to the print list.' + (z && z.from ? ' Expected to start around ' + clock(z.from) + (z.where ? ', ' + z.where : '') + '.' : /hours/.test((z || {}).reason) ? ' It starts more than 5 hours from now.' : ' The known sites don’t hold enough for it yet.') + (p.on ? '' : pausedNote) };
