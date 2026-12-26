@@ -1,0 +1,6 @@
+{
+  "name": "leitstand",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node stand.js dienst", "test": "node --test" }
+}

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Control Room</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.replicant.space; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ffd014'/%3E%3Cpath d='M3 16h26' stroke='%23111' stroke-width='5'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23fff' stroke='%23111' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="login">
+  <form id="connect">
+    <h1>Control Room</h1>
+    <p>An independent interface for replicant.space: system map, fleet and printer at a glance.</p>
+    <label for="key">Your API key</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" required>
+    <label class="check"><input id="keep" type="checkbox"> Remember in this browser</label>
+    <button class="main">Connect</button>
+    <button type="button" id="demo">Practice without an account</button>
+    <p class="err" id="loginerr" role="alert"></p>
+    <p class="fine">The key is only sent to api.replicant.space. No key yet? <a href="https://replicant.space/docs/authentication/" target="_blank" rel="noopener noreferrer">How to register</a>.</p>
+  </form>
+  <div class="art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+</main>
+
+<div id="app" hidden>
+  <header id="head"></header>
+  <section id="holds" aria-label="Footholds" hidden></section>
+  <section id="line" aria-label="System map"></section>
+  <div id="note" role="status" aria-live="polite"></div>
+  <div class="desk" id="desk">
+    <div id="talkbox">
+      <section id="ask" aria-label="Command">
+        <h2><label for="say">Command</label></h2>
+        <form id="prompt" class="row">
+          <input id="say" autocomplete="off" spellcheck="false" maxlength="1000" placeholder="Ask or give a command">
+          <button class="main">Send</button>
+        </form>
+        <div id="sure" role="alert"></div>
+        <div id="talk"></div>
+      </section>
+      <section id="recs"></section>
+    </div>
+    <section id="jobs"></section>
+    <section id="sites"></section>
+  </div>
+  <section id="fleet"></section>
+  <div class="cols">
+    <section id="make"></section>
+    <section id="place"></section>
+    <section id="stars"></section>
+    <section id="log"></section>
+    <section id="mail"></section>
+    <section id="goal"></section>
+  </div>
+  <details id="expert">
+    <summary>Direct API call</summary>
+    <form id="raw">
+      <select id="rawm" aria-label="Method"><option>GET</option><option>POST</option><option>PATCH</option></select>
+      <input id="rawp" value="/overview" aria-label="Path after /v1" spellcheck="false">
+      <input id="rawb" placeholder='{"command": "…"}' aria-label="JSON body" spellcheck="false">
+      <button>Send</button>
+    </form>
+    <pre id="rawout">For everything that has no button here yet, such as trades, stations or simulations. Paths start after /v1.</pre>
+  </details>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
