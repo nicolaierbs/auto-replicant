@@ -11,7 +11,7 @@ This is a private hobby project and not affiliated with replicant.space.
 - **Dashboard:** a star chart with your footholds and their relay links, star systems, devices, printers, stock, sites, the schedule and recommendations on one page.
 - **Prompt box:** type commands such as `print survey drone next` or `why A1B2C3D4`. `help` lists them all.
 - **Print list:** splits your prints between the vessel and the Autofactories at your base, and says what is missing.
-- **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, every system gets a Maintenance Drone, and missing materials are fetched, also from other star systems. Each can be switched on or off.
+- **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, every system gets a Maintenance Drone, every populated planet an FTL Beacon, every foothold keeps at least one Mining Drone, and missing materials are fetched, also from other star systems. Each can be switched on or off.
 - **Long orders:** scout unexplored stars, set up footholds, deliver drones to them, place FTL Beacons, replicate into a System Hub, move a System Hub or a Galactic Observatory, and travel to Sol and back. They survive restarts.
 - **Decision log:** every move is recorded with its reason, and you can query the log with SQL.
 

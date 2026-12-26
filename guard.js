@@ -3,6 +3,7 @@ import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { orders, owed, carriers, footholdWaits } from './delivery.js';
 import { assignment } from './printer.js';
+import { landing } from './miners.js';
 
 const T = 'maintenance_drone', MIN = 60000, LONG = 3600, code = d => d.device_code, place = d => d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || null, onDuty = d => d.device_type === T && !d.stowed_in_device_code && !d.delivery && !d.reserved;
 
@@ -15,8 +16,8 @@ export function unguarded(p, s) {
 export async function guard(planner, s, now) {
   const p = planner.p, base = M.starOf(s.here), open = unguarded(p, s); let fresh = false; if (!s.costs[T] || !s.present) return;
   for (const star of open) if (star !== base && carriers(p, [...s.devices, ...s.remote]).length) {
-    const belt = (M.stations(await planner.sp.get('/locations/' + star).catch(() => null)).find(q => q.belt) || {}).code; if (!belt) continue;
-    const a = orders(p).find(x => x.star === star); if (a) a.open[T] = 1; else { const n = { star, goal: belt, home: s.here, open: { [T]: 1 }, delivered: {}, carrier: null, borrowed: [], since: now }; p.delivery ? (p.deliveries ||= []).push(n) : p.delivery = n; }
+    const goal = await landing(planner, s, star); if (!goal) continue;
+    const a = orders(p).find(x => x.star === star); if (a) a.open[T] = 1; else { const n = { star, goal, home: s.here, open: { [T]: 1 }, delivered: {}, carrier: null, borrowed: [], since: now }; p.delivery ? (p.deliveries ||= []).push(n) : p.delivery = n; }
     fresh = true; planner.decision('A Maintenance Drone will go to ' + star, 'None looks after your devices there', 'auto maintenance');
   }
   // One that is missing gets printed. A drone just finished can be missing from the list for a moment, so anything but a new order has to stay missing for a minute.

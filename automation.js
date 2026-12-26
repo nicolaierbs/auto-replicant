@@ -20,7 +20,9 @@ export const AUTO = [
   ['supply', 'auto supply', 'What your print list and goals lack is fetched from your other star systems, by a Cargo Freighter or a Transport Hauler on a Surge Plate'],
   ['gather', 'consolidate', 'Everything else in your other star systems is brought to your base too, except what a species has asked for and the upkeep stock of your System Hubs. What your print list and goals lack comes first'],
   ['maintain', 'auto upkeep', 'Your System Hubs keep Structural and Carbon in stock and a Maintenance Drone on patrol in their system'],
-  ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones']
+  ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones'],
+  ['beacons', 'auto beacons', 'Every populated planet in reach of your FTL Relays gets an FTL Beacon that reports when its inhabitants ask for help'],
+  ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one']
 ];
 const BELT = /-BELT-\d+$/, WEAR_LIMIT = 90, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
 export const openSites = placeInfo => ((placeInfo && placeInfo.resource_sites) || []).filter(x => x.site_type !== 'salvage').length;

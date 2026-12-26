@@ -13,6 +13,8 @@ import { seekFoothold, seekStatus, startQueued, queue, due, queueStatus } from '
 import { travelToSol, nextStep as nextSolStep, away, busy as solWork } from './sol.js';
 import { chartData } from './stars.js';
 import { guard } from './guard.js';
+import { provideBeacons } from './beacons.js';
+import { provideMiners } from './miners.js';
 import { deliver, nextDelivery, assignedDevices, boards, orders, toGoText } from './delivery.js';
 import { hubs, learnUpkeep, upkeepStatus, maintain, upkeepTips } from './upkeep.js';
 import { runPrinters, printer, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
@@ -21,7 +23,7 @@ export { amounts };
 
 const MIN = 60000, CYCLE = 66000; // measured length of a mining cycle
 const YIELD = { scarce: 2, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }; // low, moderate, high measured; scarce and rich estimated
-const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, gather: true, maintain: true, guard: true, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, nextFoothold: null, footholdQueue: [], sol: null, solTrip: null, minimum: { ...MINIMUM }, delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, observatory: null, upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
+const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, gather: true, maintain: true, guard: true, beacons: true, miners: true, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, nextFoothold: null, footholdQueue: [], sol: null, solTrip: null, minimum: { ...MINIMUM }, delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, observatory: null, upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
 
 // --- Calculating ---
 // What is left in all open sites. If none is open, there is nothing to mine; without information about the place the amount stays unknown. The server gives percentages, the totals come from scan and search reports.
@@ -159,6 +161,8 @@ export class Planner {
     if (p.auto.maintain && p.place) await this.attempt('The hub upkeep', 5 * MIN, () => maintain(this, s, now), 'auto upkeep');
     if (p.salvage) await this.attempt('The salvage', MIN, () => this.salvaging(s, now));
     if (p.auto.guard && p.place) await this.attempt('Providing Maintenance Drones', 5 * MIN, () => guard(this, s, now), 'auto maintenance');
+    if (p.auto.miners && p.place) await this.attempt('Providing Mining Drones', 5 * MIN, () => provideMiners(this, s, now), 'auto mining drones');
+    if (p.auto.beacons && p.place) await this.attempt('Providing FTL Beacons', 5 * MIN, () => provideBeacons(this, s, now), 'auto beacons');
     if (orders(p).length) await this.attempt('The delivery', MIN, () => deliver(this, s, now));
     if (p.transports.length) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));
     let missingList; const gaps = async () => missingList ??= await findGaps(this, s);

@@ -13,7 +13,7 @@ import { staying } from '../foothold.js';
 import { candidates } from '../next-foothold.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', B = 'HOME-BELT-1', XB = 'ANNA-BELT-1', Z = 'BERTA', ZP = 'BERTA-2-L4', ZB = 'BERTA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
-const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40, DORA: 9, EMMA: 3 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }] };
+const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40, DORA: 9, EMMA: 3 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }], ftl_beacon: [100, { conductive: 15 }] };
 let nr = 0; const device = (type, place, more = {}) => ({ device_code: (0xC0000000 + ++nr).toString(16).toUpperCase(), device_type: type, status: 'idle', location: place, stowed_in_device_code: null, attached_to_device_code: null, controller_device_code: null, operational_capacity: 100, replicant_code: ME, features: [], ...more });
 // The server reports an FTL Relay that is not running as “inactive”, everything else as “idle” (seen on 2026-12-26)
 const out = type => type === 'ftl_relay' ? 'inactive' : 'idle';
@@ -240,4 +240,11 @@ test('waiting for the second replicant: also without another foothold under way,
   const a = await tell(text); assert.match(a.text, /^Once a second replicant lives in the System Hub, your vessel takes/); assert.doesNotMatch(a.text, /replicate/); await tell(text, true); await run(5); assert.equal(planner.p.foothold, null); assert.deepEqual(u.w.post, []);
   assert.match((await tell('plan')).text, /Foothold at BERTA: waits until a second replicant lives in the System Hub/); assert.match((await tell('cancel foothold BERTA')).text, /called off/); await tell(text, true);
   await tell('foothold BERTA with 2 mining drones', true); assert.equal(planner.p.foothold.star, Z); assert.deepEqual(planner.p.footholdQueue, [], 'not twice');
+});
+test('an FTL Beacon is printed before the vessel leaves, but a refused or unaffordable one does not hold it up', async () => {
+  const kit = () => [device('ftl_relay', B, { status: 'inactive' }), device('survey_drone', B), device('mining_drone', B)], trip = u => u.w.post.findIndex(x => x[0] === 'travel'), at = u => u.w.post.findIndex(x => x[1] === 'ftl_beacon'), order = async u => { u.planner.p.auto = {}; u.planner.p.minimum = {}; Object.assign(u.planner.p, { on: true, place: B }); assert.ok(!/find|need/.test((await u.tell('foothold berta with 1 survey drone and 1 mining drone', true)).text)); u.planner.p.prints = ['ftl_beacon', ...u.planner.p.prints.filter(x => x !== 'ftl_beacon')]; };
+  const u = world({ dev: kit() }); await order(u); await u.run(60); assert.ok(at(u) >= 0 && at(u) < trip(u), 'printed first'); assert.equal(u.w.post.filter(x => x[1] === 'ftl_beacon').length, 1);
+  const z = world({ dev: kit() }); await order(z); z.planner.p.prints = []; for (let i = 0; i < 20 && z.w.dev.filter(d => d.stowed_in_device_code === SHIP).length < 3; i++) await z.run(1); assert.equal(trip(z), -1); z.planner.p.prints = ['ftl_beacon']; await z.run(30); assert.ok(at(z) >= 0 && at(z) < trip(z), 'also when everything is on board already');
+  const v = world({ dev: kit(), conductive: 5 }); await order(v); await v.run(20); assert.ok(trip(v) >= 0, 'leaves without it'); assert.ok(at(v) < 0 || at(v) > trip(v));
+  const x = world({ dev: kit() }); x.w.refused = b => b.device_type === 'ftl_beacon'; await order(x); x.planner.p.failures = 0; for (let i = 0; i < 90; i++) { x.planner.p.failures = 0; await x.run(1).catch(() => {}); } assert.ok(trip(x) >= 0, 'leaves after ten minutes at the latest');
 });

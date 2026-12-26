@@ -53,8 +53,12 @@ const open = (k, d, place) => d.location !== place && (!k.visited.includes(d.loc
 const present = (p, s, t) => s.devices.filter(d => d.device_type === t && (d.reserved || (chosen(p, code(d)) && (free(p, d, s.E.code) || incoming(p, d, s.E.code))))).length, stillRunning = (s, t) => s.running.filter(x => x.type === t).length;
 const expected = (p, s, t) => p.prints.filter(x => x === t).length + stillRunning(s, t) - owed(p, s.devices, t); // what is printed for a delivery does not count
 export const isPrinting = (p, s) => TYPES.filter(t => missing(p.foothold, s, t) > present(p, s, t) && expected(p, s, t) > 0);
+// FTL Beacons on the print list that have their material. They take under two minutes, so the vessel prints them before it leaves: the Autofactory can be busy for hours.
+export function beaconsNow(p, s) {
+  const rest = { ...s.stock }; let n = 0; for (const t of p.prints) { const k = (s.costs || {})[t] || {}, enough = M.RES.every(r => (k[r] || 0) <= (rest[r] || 0)); for (const r of M.RES) rest[r] = (rest[r] || 0) - (k[r] || 0); if (t === 'ftl_beacon' && enough) n++; } return n;
+}
 // What the vessel's printer may still start for it, each kind as often as it is missing, and Maintenance Drones for other systems too, because each system should have one. Everything else waits until it is back.
-export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(s, t) + (t === 'maintenance_drone' ? owed(p, s.devices, t) : 0))).fill(t));
+export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(s, t) + (t === 'maintenance_drone' ? owed(p, s.devices, t) : 0))).fill(t)).concat(Array(beaconsNow(p, s)).fill('ftl_beacon'));
 
 // Mining Drones come aboard last: until the vessel has finished printing they go on mining
 export const boarding = (p, s) => !(s.E.rep.printing || (s.E.rep.print_queue || []).length || isPrinting(p, s).length);
@@ -79,6 +83,7 @@ export function nextStep(p, s, now) {
   if (here.length && room > 0) return { text: 'next: take ' + here.slice(0, room).map(name).join(', ') + ' on board', act: here.slice(0, room).map(d => d.mining ? device(d, { command: 'deactivate' }, code(d) + ' stops mining, it moves to ' + k.star) : device(d, { command: 'stow' }, name(d) + ' is on board for ' + k.star)) };
   const printJob = isPrinting(p, s); if (printJob.length && room > 0) return place === k.home ? { text: 'waits until the ' + printJob.map(M.typeName).join(' and the ') + (printJob.length > 1 ? ' are' : ' is') + ' printed' } : flight(k.home, ' to pick up what is being printed');
   if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once your vessel has finished printing' };
+  if (place === k.home && s.present !== false && beaconsNow(p, s) && now - (k.beacon || now) < 10 * 60000) return { beacon: true, text: 'leaves once the FTL Beacon is printed' }; // not forever, if the server refuses that print
   const count = {}, pendingTypes = []; if (room > 0) for (const t of TYPES) { const flying = s.devices.filter(d => d.device_type === t && incoming(p, d, s.E.code)), n = missing(k, s, t) - flying.length; if (missing(k, s, t)) pendingTypes.push(...flying); if (n <= 0 && !missing(k, s, t)) continue; const w = s.devices.filter(d => d.device_type === t && free(p, d, s.E.code) && open(k, d, place)), pinned = w.filter(d => (k.fetch || []).includes(code(d))); for (const d of pinned.length >= n ? pinned : [...pinned, ...w.filter(d => !pinned.includes(d) && isIdle(d))]) count[d.location] = (count[d.location] || 0) + 1; }
   // Without a relay the trip is not worth it: one has to be there before it sets off
   const relayMissing = k.kit.ftl_relay && !onBoard(s, 'ftl_relay').length; if (relayMissing && !s.devices.some(d => d.device_type === 'ftl_relay' && free(p, d, s.E.code))) return { text: 'waits for a free FTL Relay', stuck: true };
@@ -91,7 +96,7 @@ export function nextStep(p, s, now) {
 
 export async function buildFoothold(planner, s, now) {
   const p = planner.p, k = p.foothold, sp = planner.sp; if (!k || p.departure || p.assist || p.scouting) return;
-  const n = nextStep(p, s, now); if (n.present) k.present ??= now;
+  const n = nextStep(p, s, now); if (n.present) k.present ??= now; if (n.beacon) k.beacon ??= now;
   if (n.stuck && k.reported !== n.text) { k.reported = n.text; planner.note('The foothold at ' + k.star + ' ' + n.text); sp.save(); } // otherwise nobody notices that it is stuck
   if (n.finished) {
     p.foothold = null; sp.save(); planner.decision('The foothold at ' + k.star + ' is set up' + (n.connected ? '' : ', but its FTL Relay has no link to your other systems yet'), 'You ordered it');
