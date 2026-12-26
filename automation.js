@@ -179,7 +179,7 @@ export async function freigeben(planer, s, jetzt) {
 export async function fernabbau(planer, s, jetzt) {
   const p = planer.p, z = planer.fuersZiel(s), st = r => s.stock[r] || 0, geschickt = {};
   for (const d of s.geraete) {
-    const c = d.device_code, stern = M.starOf(d.location); const unnuetz = d.mining && !(z[d.mining.resource_type] > 0) && p.fest[c] !== d.mining.resource_type; if (d.device_type !== 'mining_drone' || !(unnuetz || (d.status === 'idle' && !d.mining)) || d.travel || !stern || stern === M.starOf(s.hier) || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || jetzt - (planer.bewegt[c] || 0) < 70000) continue;
+    const c = d.device_code, stern = M.starOf(d.location); const unnuetz = d.mining && !(z[d.mining.resource_type] > 0) && p.fest[c] !== d.mining.resource_type; if (d.device_type !== 'mining_drone' || !(unnuetz || (d.status === 'idle' && !d.mining)) || d.travel || !stern || stern === M.starOf(s.hier) || d.stowed_in_device_code || d.attached_to_device_code || d.lieferung || d.controller_device_code || jetzt - (planer.bewegt[c] || 0) < 70000) continue;
     if ((p.bergung && p.bergung.codes.includes(c)) || s.geraete.some(x => x.repair && x.repair.target_device_code === c && !(x.repair.progress_percent >= 100))) continue;
     const orte = ((await planer.sp.get('/locations/' + d.location)) || {}).resource_sites || [];
     const w = orte.flatMap(x => M.RES.map(r => ({ x, r }))).filter(q => rest(q.x, q.r, p.gesamt) >= 1).sort((a, b) => (z[b.r] > 0) - (z[a.r] > 0) || st(a.r) - st(b.r) || rest(b.x, b.r, p.gesamt) - rest(a.x, a.r, p.gesamt))[0];
