@@ -10,7 +10,7 @@ import { vorkommen } from './vorkommen.js';
 import { stuetzen, naechster as fussNaechster, vormerken, bestand, nochDrucken } from './stuetzpunkt.js';
 import { hubs, lernePflege, pflegelage, pflegen, pflegetipps } from './pflege.js';
 import { drucken, drucker, fabrikBald, laufende, schiff, schonDa, vorn, waehle, zuordnung } from './drucker.js';
-import { voll, erkunden, raeumen, warten, bergung, heimholen, versorgen, fernsuche, fernabbau, luecke, loslassen, nachdrucken, kurz, AUTO } from './automatik.js';
+import { voll, erkunden, raeumen, warten, bergung, heimholen, versorgen, fernsuche, fernabbau, freigeben, luecke, loslassen, nachdrucken, kurz, AUTO } from './automatik.js';
 export { mengen };
 
 const MIN = 60000, ZYKLUS = 66000; // gemessene Dauer eines Abbauzyklus
@@ -156,6 +156,7 @@ export class Planer {
     if (p.auto.erkunden && s.guertel && s.da) await this.versuch('Exploring', 10 * MIN, () => erkunden(this, s, jetzt, this.mangel(s), this.knapp(s).length > 0), 'explore');
     if (p.auto.nachdrucken && p.auto.erkunden && s.guertel && s.da) nachdrucken(this, s, jetzt, this.mangel(s));
     if (p.auto.erkunden && p.auto.versorgen) await this.versuch('Searching in another system', 10 * MIN, async () => fernsuche(this, s, jetzt, await luecken()), 'explore');
+    if (p.auto.raeumen) await this.versuch('Taking over idle drones', 5 * MIN, () => freigeben(this, s, jetzt), 'finish sites');
     if (p.auto.raeumen && p.auto.versorgen) await this.versuch('Mining in another system', 5 * MIN, () => fernabbau(this, s, jetzt), 'finish sites');
     if (p.klon) await this.versuch('Replicating', 5 * MIN, () => klonen(this, s, jetzt));
     if (p.umzug) await this.versuch('Moving the System Hub', 5 * MIN, () => umziehen(this, s, jetzt));

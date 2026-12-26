@@ -150,6 +150,30 @@ export async function loslassen(planer, s, jetzt, mangel) {
     planer.notiz(c + ' gives up ' + kurz(d.tracking_site) + ' at ' + d.location + ', which only had ' + (drin.map(r => M.RES_NAME[r]).join(', ') || 'nothing') + ' left'); return;
   }
 }
+// Bergungsstellen eines Systems, die noch etwas hergeben, mit dem, was laut Server übrig ist
+async function offeneFunde(planer, stern) {
+  const l = []; for (const [key, f] of Object.entries(planer.p.funde)) {
+    if (f.leer || M.starOf(f.ort) !== stern) continue; const x = (((await planer.sp.get('/locations/' + f.ort)) || {}).resource_sites || []).find(q => q.designation === key), pct = x && x.resources_remaining_pct;
+    const da = M.RES.filter(r => (f.mengen[r] || 0) * (pct ? pct[r] || 0 : 100) / 100 >= 1), summe = da.reduce((a, r) => a + f.mengen[r] * (pct ? pct[r] : 100) / 100, 0); if (summe) l.push({ f, da, summe }); else if (pct) f.leer = true;
+  }
+  return l;
+}
+// Ein AMI Mining Controller lässt seine Drohnen stehen, wenn an ihrem Ort nichts mehr zu seiner Vorgabe passt. Ist im selben System sonst noch etwas offen, gibt er sie ab, und der Plan setzt sie ein.
+const RUHE = 2 * 60000;
+export async function freigeben(planer, s, jetzt) {
+  const p = planer.p, seit = planer.ruhig ??= {}, ab = {};
+  for (const d of s.geraete) {
+    const c = d.device_code, ami = d.controller_device_code; if (d.device_type !== 'mining_drone') continue;
+    if (!ami || d.status !== 'idle' || d.mining || d.travel || d.stowed_in_device_code || !d.location || !s.geraete.some(x => x.device_code === ami)) { delete seit[c]; continue; }
+    seit[c] ??= jetzt; if (jetzt - seit[c] < RUHE) continue; // zwischen zwei Aufträgen steht jede kurz
+    const hier = (((await planer.sp.get('/locations/' + d.location)) || {}).resource_sites || []).some(x => !x.depleted && M.RES.some(r => rest(x, r, p.gesamt) >= 1));
+    if (hier || (p.auto.bergen && (await offeneFunde(planer, M.starOf(d.location))).length)) (ab[ami] ??= []).push(c);
+  }
+  for (const ami in ab) {
+    await planer.sp.tun('POST', '/devices/' + ami, { command: 'release', targets: ab[ami] }, 'These Mining Drones were idle while other sites in their system are still open'); for (const c of ab[ami]) { delete seit[c]; delete p.fest[c]; }
+    planer.sp.veralten(['geraete']); planer.notiz('AMI Mining Controller ' + ami + ' hands over ' + ab[ami].join(', ') + ', the plan uses them to finish open sites');
+  }
+}
 // Freie Mining Drones in einem anderen Sternsystem, etwa nach einer Reparatur, bauen dort weiter ab: erst, was gebraucht wird, davon das mit dem kleinsten Vorrat an der Basis. Liegt das nur in einer neuen Bergungsstelle, fliegen bis zu drei hin. Ist ihr Ort leer, fliegen sie zum Gürtel, an dem dort gearbeitet wird. Was ein AMI Mining Controller steuert, bleibt ihm überlassen.
 export async function fernabbau(planer, s, jetzt) {
   const p = planer.p, z = planer.fuersZiel(s), st = r => s.stock[r] || 0, geschickt = {};
@@ -160,6 +184,9 @@ export async function fernabbau(planer, s, jetzt) {
     const w = orte.flatMap(x => M.RES.map(r => ({ x, r }))).filter(q => rest(q.x, q.r, p.gesamt) >= 1).sort((a, b) => (z[b.r] > 0) - (z[a.r] > 0) || st(a.r) - st(b.r) || rest(b.x, b.r, p.gesamt) - rest(a.x, a.r, p.gesamt))[0];
     if (!w && !d.mining) for (const f of Object.values(p.funde)) if (f.ort === d.location) f.leer = true;
     const dort = o => s.geraete.filter(x => x.device_type === 'mining_drone' && ((x.travel || {}).destination || x.location) === o).length + (geschickt[o] || 0), f = p.auto.bergen && !gewaehlt(p, c) && !(w && z[w.r] > 0) && Object.values(p.funde).find(x => !x.leer && M.starOf(x.ort) === stern && x.ort !== d.location && M.RES.some(r => z[r] > 0 && x.mengen[r] >= 1) && dort(x.ort) < 3);
+    // Gibt es am eigenen Ort nichts mehr, leeren sie, was im System sonst noch offen ist, auch wenn es gerade niemand braucht: dorthin, wo je Drohne am meisten liegt
+    const q = !f && !w && !d.mining && p.auto.bergen && !gewaehlt(p, c) && (await offeneFunde(planer, stern)).filter(x => x.f.ort !== d.location && x.summe / (dort(x.f.ort) + 1) >= 20).sort((a, b) => b.summe / (dort(b.f.ort) + 1) - a.summe / (dort(a.f.ort) + 1))[0];
+    if (q) { geschickt[q.f.ort] = (geschickt[q.f.ort] || 0) + 1; planer.bewegt[c] = jetzt; delete p.fest[c]; await planer.sp.tun('POST', '/devices/' + c, { command: 'travel', destination: q.f.ort }, 'Nothing is open at ' + d.location + ', and ' + q.f.name + ' at ' + q.f.ort + ' still holds ' + q.da.map(r => M.RES_NAME[r]).join(', ')); planer.notiz(c + ' travels to ' + q.f.ort + ' to finish ' + q.f.name); continue; }
     if (f) { geschickt[f.ort] = (geschickt[f.ort] || 0) + 1; planer.bewegt[c] = jetzt; delete p.fest[c]; if (unnuetz) await planer.sp.tun('POST', '/devices/' + c, { command: 'deactivate' }, 'You have enough ' + M.RES_NAME[d.mining.resource_type]); await planer.sp.tun('POST', '/devices/' + c, { command: 'travel', destination: f.ort }, 'New salvage site ' + f.name + ' holds ' + M.RES.filter(r => z[r] > 0 && f.mengen[r] >= 1).map(r => M.RES_NAME[r]).join(', ') + ', which you lack'); planer.notiz(c + ' travels to ' + f.ort + ' to salvage ' + f.name); continue; }
     if (unnuetz) continue; // baut weiter ab, bis es Besseres gibt
     const guertel = !w && s.geraete.map(x => x.location || '').find(o => /-BELT-\d+$/.test(o) && M.starOf(o) === stern && o !== d.location); if (!w && !guertel) continue;
