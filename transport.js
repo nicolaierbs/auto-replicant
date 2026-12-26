@@ -4,7 +4,8 @@ import { taken } from './delivery.js';
 
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const amount = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
-export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code;
+// A Cargo Vessel has a hold for materials too, but it carries drones or houses a replicant, so no transport may send it away
+export const isTransporter = d => (d.features || []).includes('transport') && !(d.features || []).includes('cradle') && !d.stowed_in_device_code;
 // Whether a carrier is needed for the System Hub or the Galactic Observatory, and for which. With “later” also while it still has to pick up its own transporter again.
 export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : null;
 // What moves when a transporter travels: itself or the Surge Plate it hangs on. If the carrier holds anything else, it is left alone (null).

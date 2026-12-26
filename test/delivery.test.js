@@ -17,7 +17,7 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
   const w = { t: T0, post: [], print: null, waiting: null, storage: { [B]: { structural: 5000, conductive }, ...storage } };
   w.dev = [{ ...device('heaven_vessel', B), device_code: SHIP, stow_capacity: 10, stow_used: 0 }, device('ftl_relay', 'HOME-2-L4', { status: 'relaying' }), device('ftl_relay', 'ANNA-2-L4', { status: 'relaying' }), ...dev];
   if (plate) w.dev.push(device(plate > 1 ? 'surge_platform' : 'surge_plate', B, { device_code: PLATE, features: ['surge', 'cruise', 'attach'], attach_capacity: plate, attached_devices: [{ device_code: HAUL, device_type: 'transport_hauler' }] }), device('transport_hauler', B, { device_code: HAUL, features: ['cruise', 'transport'], cargo_capacity: 80, cargo_used: 0, attached_to_device_code: PLATE }));
-  const attachedNow = t => w.dev.filter(d => d.attached_to_device_code === t.device_code), sys = n => ({ system_scanned: true, star: { designation: n, position: { x: n === 'HOME' ? 0 : 5, y: 0, z: 0 } }, planets: [1, 2].map(i => ({ designation: n + '-' + i, type: 'dwarf', orbital_distance_au: i, scanned: true })), asteroid_belt: { belts: [{ designation: n + '-BELT-1', inner_radius_au: 3, outer_radius_au: 4, resources: { conductive: 'low' } }] }, outer_system: {} });
+  const held = t => w.dev.filter(d => d.stowed_in_device_code === t.device_code), attachedNow = t => w.dev.filter(d => d.attached_to_device_code === t.device_code), sys = n => ({ system_scanned: true, star: { designation: n, position: { x: n === 'HOME' ? 0 : 5, y: 0, z: 0 } }, planets: [1, 2].map(i => ({ designation: n + '-' + i, type: 'dwarf', orbital_distance_au: i, scanned: true })), asteroid_belt: { belts: [{ designation: n + '-BELT-1', inner_radius_au: 3, outer_radius_au: 4, resources: { conductive: 'low' } }] }, outer_system: {} });
   const get = async p => {
     if (p === '/accounts/me') return { name: 'T', timezone: 'UTC', replicants: [{ replicant_code: ME, current_star: 'HOME' }] };
     if (p === '/blueprints') return { blueprints: Object.entries(COST).map(([device_type, [print_time, resources]]) => ({ device_type, print_time, resources })) };
@@ -26,7 +26,7 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]);
     if (p === '/locations/HOME-9') throw new Error('Location not found'); if (p.startsWith('/locations/')) return { resource_sites: structuredClone((w.sites || {})[p.slice(11)] || []) };
     if (p.startsWith('/accounts/events')) { w.asked = (w.asked || 0) + 1; return { events: w.requests || [] }; }
-    if (p.startsWith('/devices?')) return { devices: structuredClone(w.dev.map(d => d.features.includes('attach') ? { ...d, attached_devices: attachedNow(d).map(x => ({ device_code: x.device_code, device_type: x.device_type })) } : d)) };
+    if (p.startsWith('/devices?')) return { devices: structuredClone(w.dev.map(d => ({ ...d, ...(d.stow_capacity && d.device_type === 'cargo_vessel' ? { stow_used: held(d).length, stowed_devices: [...(d.stowed_devices || []), ...held(d).map(x => ({ device_code: x.device_code, device_type: x.device_type }))] } : {}) })).map(d => d.features.includes('attach') ? { ...d, attached_devices: attachedNow(d).map(x => ({ device_code: x.device_code, device_type: x.device_type })) } : d)) };
     return { name: 'T-1', location: B, travel: null, hosted_device_code: SHIP, printing: w.print, print_queue: w.waiting ? [{ device_type: w.waiting }] : [] };
   };
   // as on the server: a print waits until all material is there
@@ -38,6 +38,9 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
       assert.ok(!d.travel, d.device_type + ' is flying already');
       if (b.command === 'attach') { const x = w.dev.find(q => q.device_code === b.device); assert.equal(x.location, d.location, 'not at the same place'); assert.ok(!x.attached_to_device_code && !x.travel && !x.mining, 'not ready'); assert.ok(attachedNow(d).length < d.attach_capacity, 'full'); x.attached_to_device_code = c; }
       if (b.command === 'detach') for (const x of attachedNow(d)) x.attached_to_device_code = null;
+      if (b.command === 'stow') { const v = w.dev.find(q => q.device_code === b.target); assert.ok(v && v.stow_capacity, 'no hold'); assert.equal(v.location, d.location, 'not at the same place'); assert.ok(!d.mining && !d.travel && !d.attached_to_device_code && !d.stowed_in_device_code, 'not ready'); assert.ok(held(v).length < v.stow_capacity, 'full'); Object.assign(d, { stowed_in_device_code: b.target, status: 'stowed', location: null }); }
+      if (b.command === 'deploy' && d.stowed_in_device_code) { const v = w.dev.find(q => q.device_code === d.stowed_in_device_code); assert.ok(!v.travel, 'in flight'); Object.assign(d, { stowed_in_device_code: null, status: 'idle', location: v.location }); }
+      if (b.command === 'travel' && d.device_type === 'cargo_vessel' && w.unmanned) throw new Error('This vessel needs a replicant');
       if (b.command === 'travel') { assert.ok(!d.attached_to_device_code, 'hangs on the plate'); assert.ok(d.features.includes('surge') || star(d.location) === star(b.destination), d.device_type + ' has no surge drive'); for (const x of [d, ...attachedNow(d)]) Object.assign(x, { travel: { destination: b.destination, arrives_at: iso(w.t + 240000) }, status: 'travelling', location: null }); }
       if (b.command === 'deactivate') Object.assign(d, { status: 'idle', mining: null });
       if (b.command === 'set_directive') Object.assign(d, { status: 'coordinating', ami_directive: { name: b.directive } });
@@ -132,4 +135,38 @@ test('understanding and questions back', async () => {
 test('supply: a small load flies if it makes the next print possible, otherwise only one that is worth it', async () => {
   const launch = async prints => { const u = world({ conductive: 20, storage: { [Z]: { conductive: 40 } } }); u.planner.p.auto = { supply: true }; u.dev(HAUL).cargo_capacity = 500; u.planner.p.prints = prints; await u.run(3); assert.deepEqual(complaints(u), []); return u.moves().includes('surge_plate travel ' + Z); };
   assert.equal(await launch(['system_hub']), false, '40 of 8980 are not worth the flight'); assert.equal(await launch(['mining_drone', 'system_hub']), true, 'the 30 for the Mining Drone are');
+});
+
+const CARGO = 'FFFFFFFF', cargo = (place = B, more = {}) => device('cargo_vessel', place, { device_code: CARGO, features: ['surge', 'cruise', 'system_scan', 'mine', 'cradle', 'print', 'census', 'attach', 'transport'], stow_capacity: 50, attach_capacity: 3, cargo_capacity: 200, cargo_used: 0, available_commands: ['travel', 'enqueue_print'], hosting_replicant: null, ...more });
+const flights = u => u.w.post.filter(x => x[0] === 'cargo_vessel' && x[1] === 'travel').map(x => x[2]), plateMoves = u => u.w.post.filter(x => /^surge_/.test(x[0])).map(x => x.filter(Boolean).join(' '));
+
+test('Cargo Vessel: takes everything ordered in one flight, waits for prints under way, and leaves the Surge Plate and its transporter alone', async () => {
+  const u = world({ dev: [cargo()] }), { planner, tell, run, on: at, dev } = u; planner.p.auto = { supply: true };
+  const t = await tell('deliver 1 survey drone and 2 mining drones to anna'); assert.match(t.text, /Cargo Vessel FFFFFFFF takes 1 Survey Drone and 2 Mining Drones from HOME-BELT-1 to ANNA-BELT-1 as they are printed\. /); assert.doesNotMatch(t.text, /one per flight|waits at the base/);
+  await run(40); assert.deepEqual(flights(u), [], 'the Survey Drone alone is not worth a flight'); assert.match((await planner.snapshot()).delivery.text, /Cargo Vessel FFFFFFFF waits for the Mining Drone that is being printed/);
+  await run(200); assert.deepEqual(flights(u), [Z, B], 'one flight there, one back'); assert.deepEqual(at(Z), ['mining_drone', 'mining_drone', 'survey_drone']); assert.equal(dev(CARGO).location, B);
+  assert.equal(planner.p.delivery, null); assert.deepEqual(plateMoves(u), []); assert.equal(dev(HAUL).attached_to_device_code, PLATE); assert.deepEqual(complaints(u), []); assert.ok(planner.p.on);
+});
+
+test('Cargo Vessel: if the server does not let it fly without a replicant, it unloads and the Surge Plate takes the drones', async () => {
+  const u = world({ dev: [cargo()] }), { planner, tell, run, on: at, dev } = u; u.w.unmanned = true;
+  await tell('deliver 2 survey drones to anna'); await run(230); assert.ok(planner.p.on, 'the plan goes on'); assert.deepEqual(at(Z), ['survey_drone', 'survey_drone']); assert.equal(flights(u).length, 3, 'tried three times'); assert.ok(planner.p.log.some(x => /Cargo Vessel FFFFFFFF stays where it is, the server refused three times: This vessel needs a replicant\. Surge Plates take/.test(x.text)));
+  assert.equal(u.w.dev.filter(d => d.stowed_in_device_code === CARGO).length, 0); assert.equal(planner.p.delivery, null); assert.equal(dev(HAUL).attached_to_device_code, PLATE);
+  u.w.unmanned = false; assert.match((await tell('deliver 1 survey drone to anna')).text, /Cargo Vessel FFFFFFFF takes/, 'the next order tries again'); await run(120); assert.equal(flights(u).length, 5);
+});
+
+test('Cargo Vessel: with a replicant or a matrix aboard it is left alone, and it carries neither beacons nor transports', async () => {
+  for (const more of [{ hosting_replicant: { name: 'T-2', replicant_code: 'X' } }, { stowed_devices: [{ device_code: 'M', device_type: 'empty_replicant_matrix' }] }]) { const u = world({ dev: [cargo(B, more)] }); assert.match((await u.tell('deliver 1 survey drone to anna')).text, /Surge Plate CCCCCCCC takes/); await u.run(120); assert.deepEqual(flights(u), []); assert.deepEqual(u.on(Z), ['survey_drone']); }
+  const u = world({ dev: [cargo()], storage: { [Z]: { conductive: 400 } } }); await u.tell('place an FTL beacon at ANNA-1'); await u.run(90); assert.ok(u.w.dev.some(d => d.device_type === 'ftl_beacon' && d.location === 'ANNA-1')); await u.tell('transport 100 conductive from ' + Z + ' to ' + B); await u.run(60); assert.deepEqual(flights(u), []);
+});
+
+test('Cargo Vessel: takes over a running order as soon as it is there, and the transporter goes back on its plate', async () => {
+  const u = world(), { planner, tell, run, on: at, dev } = u; await tell('deliver 4 survey drones to anna'); await run(45); assert.equal(dev(HAUL).attached_to_device_code, null, 'the plate is on duty');
+  u.w.dev.push(cargo()); await run(200); assert.deepEqual(at(Z), Array(4).fill('survey_drone')); assert.ok(flights(u).includes(Z)); assert.equal(dev(HAUL).attached_to_device_code, PLATE); assert.equal(planner.p.delivery, null); assert.equal(dev(CARGO).location, B); assert.deepEqual(complaints(u), []);
+});
+
+test('Cargo Vessel: fetches existing drones from another system, all at once', async () => {
+  const busy = () => device('mining_drone', Z, { status: 'mining (conductive)', mining: { resource_type: 'conductive' } }), u = world({ dev: [cargo(), busy(), busy(), busy()] });
+  u.w.sites = { [Z]: [{ designation: Z + '-SITE-1', resources: { conductive: { remaining: 9000 } } }] }; assert.match((await u.tell('deliver 2 mining drones from anna to home')).text, /Cargo Vessel FFFFFFFF picks up Mining Drone \w+, Mining Drone \w+ in ANNA and takes them to HOME-BELT-1\./);
+  await u.run(80); assert.deepEqual(flights(u), [Z, B]); assert.equal(u.on(B).length, 2); assert.equal(u.planner.p.delivery, null); assert.deepEqual(complaints(u), []);
 });

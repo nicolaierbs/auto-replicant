@@ -1,4 +1,4 @@
-// Order “deliver … to …”: new prints, with “from STAR” existing drones too, fly to a foothold on a Surge Plate without needing the vessel. A Cargo Freighter carries only materials, no devices.
+// Order “deliver … to …”: new prints, with “from STAR” existing drones too, fly to a foothold on a Surge Plate or in a Cargo Vessel, without needing the replicant's vessel. A Cargo Freighter carries only materials, no devices.
 // If a transporter normally hangs on the plate, it waits at the base meanwhile and is attached again afterwards. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { isTransporter, largeLoad } from './transport.js';
@@ -7,6 +7,13 @@ const code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + c
 const piece = (t, n) => n + ' ' + M.typeName(t) + (n === 1 ? '' : 's');
 export const toGoText = open => Object.entries(open).filter(([, n]) => n > 0).map(([t, n]) => piece(t, n)).join(', ').replace(/, (?!.*, )/, ' and ');
 
+// A Cargo Vessel without a replicant takes up to 50 drones in its hold: each is stowed and deployed by itself. If the server refuses three times to load or fly it, it stays out and Surge Plates take over, until the next order.
+const holds = d => d.device_type === 'cargo_vessel' && !d.hosting_replicant && !(d.stowed_devices || []).some(x => /matrix/.test(x.device_type)), grounded = (p, d) => ((p.grounded || {})[code(d)] || 0) >= 3;
+export const aboard = (d, carrier) => !!carrier && (d.attached_to_device_code === carrier || d.stowed_in_device_code === carrier);
+export const capacity = d => holds(d) ? d.stow_capacity || 50 : d.attach_capacity || 1;
+// Everything that could carry something between stars. Beacons go with a Surge Plate, that is faster.
+export const carriers = (p, devices, beacon = false) => devices.filter(d => can(d, 'surge', 'attach') && (!can(d, 'cradle') || (!beacon && holds(d) && !grounded(p, d) && (d.available_commands || ['travel']).includes('travel')))).sort((x, y) => capacity(y) - capacity(x));
+
 // What goes along: what hangs on a carrier of the order already, what the order picked elsewhere (fetch: code and type), then what was printed at the base since the order and has nothing to do yet. Never more than ordered.
 // Several orders share one carrier: p.delivery is being worked on, p.deliveries wait. Result: device code and the place it is meant for.
 export const orders = p => [p.delivery, ...(p.deliveries || [])].filter(Boolean);
@@ -14,13 +21,13 @@ export const orders = p => [p.delivery, ...(p.deliveries || [])].filter(Boolean)
 const forFoothold = (p, devices, t) => { const k = p.foothold, n = (k && k.print && k.print[t]) || 0; return n ? devices.filter(d => d.device_type === t && Date.parse(d.created_at) >= k.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at)).slice(0, n) : []; };
 export const footholdWaits = (p, devices, t) => ((p.foothold && p.foothold.print) || {})[t] ? p.foothold.print[t] - forFoothold(p, devices, t).length : 0;
 // Prints of a kind that the deliveries still wait for: without what is assigned, picked or hanging on a carrier already
-export const owed = (p, devices, t) => orders(p).reduce((n, a) => n + Math.max(0, (a.open[t] || 0) - new Set([...Object.keys(a.fetch || {}).filter(c => a.fetch[c] === t), ...devices.filter(d => d.device_type === t && (d.delivery === a.star || (a.carrier && d.attached_to_device_code === a.carrier))).map(code)]).size), 0);
+export const owed = (p, devices, t) => orders(p).reduce((n, a) => n + Math.max(0, (a.open[t] || 0) - new Set([...Object.keys(a.fetch || {}).filter(c => a.fetch[c] === t), ...devices.filter(d => d.device_type === t && (d.delivery === a.star || aboard(d, a.carrier))).map(code)]).size), 0);
 export function assignedDevices(p, devices) {
   const out = new Map(); for (const a of orders(p)) for (const t in a.open) {
     const toFetch = a.fetch || {}, promised = new Set(forFoothold(p, devices, t).map(code));
-    const w = devices.filter(d => d.device_type === t && !out.has(code(d)) && !d.stowed_in_device_code && !d.controller_device_code && !d.travel), attached = w.filter(d => a.carrier && d.attached_to_device_code === a.carrier);
-    const choice = w.filter(d => toFetch[code(d)] && !d.attached_to_device_code && d.location), open = Object.keys(toFetch).filter(c => toFetch[c] === t && !attached.some(d => code(d) === c)).length;
-    const fresh = w.filter(d => !toFetch[code(d)] && !promised.has(code(d)) && !d.attached_to_device_code && d.location === a.home && (d.status === 'idle' || d.mining || a.beacon) && !d.tracking_site && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && Date.parse(d.created_at) >= a.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
+    const w = devices.filter(d => d.device_type === t && !out.has(code(d)) && (!d.stowed_in_device_code || aboard(d, a.carrier)) && !d.controller_device_code && !d.travel), attached = w.filter(d => aboard(d, a.carrier)), loose = d => !d.attached_to_device_code && !d.stowed_in_device_code;
+    const choice = w.filter(d => toFetch[code(d)] && loose(d) && d.location), open = Object.keys(toFetch).filter(c => toFetch[c] === t && !attached.some(d => code(d) === c)).length;
+    const fresh = w.filter(d => !toFetch[code(d)] && !promised.has(code(d)) && loose(d) && d.location === a.home && (d.status === 'idle' || d.mining || a.beacon) && !d.tracking_site && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && Date.parse(d.created_at) >= a.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
     for (const d of [...attached, ...choice, ...fresh.slice(0, Math.max(0, a.open[t] - attached.length - open))]) out.set(code(d), a.star);
   }
   return out;
@@ -31,49 +38,58 @@ export const boards = (p, devices, d, star) => d.device_type !== 'mining_drone' 
 
 // What comes next: { text, act: [device, command, message] }, or only { text } while waiting
 export function nextDelivery(p, s) {
-  const a = p.delivery, all = [...s.devices, ...s.remote], lookup = c => all.find(d => code(d) === c), last = t => (t.attached_devices || []).map(x => lookup(code(x)) || x), launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
+  const a = p.delivery, all = [...s.devices, ...s.remote], lookup = c => all.find(d => code(d) === c), last = t => holds(t) ? all.filter(d => d.stowed_in_device_code === code(t) && d.device_type in a.open) : (t.attached_devices || []).map(x => lookup(code(x)) || x), launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
   // A Maintenance Drone goes on patrol at its destination right away: there it finds and repairs worn devices itself, the plan only repairs at the base
   const w = (a.patrol || []).map(lookup).find(d => d && d.status === 'idle' && !d.travel && !d.attached_to_device_code && !(d.ami_directive || {}).name); if (w) return launch(w, { command: 'set_directive', directive: 'patrol' }, 'put ' + name(w) + ' on patrol in ' + a.star, { guard: code(w) });
   // If there is a second, empty Surge Plate at the base, the transporter no longer waits but flies on with that one
-  const parked = (a.borrowed || []).map(lookup).find(d => d && !d.attached_to_device_code && !d.travel && d.status === 'idle' && !p.pinned[code(d)]), spare = parked && s.devices.find(x => can(x, 'surge', 'attach') && code(x) !== a.carrier && !largeLoad(p, code(x)) && !last(x).length && !x.travel && x.status === 'idle' && !x.stowed_in_device_code && !x.attached_to_device_code && !p.pinned[code(x)] && x.location === parked.location);
+  const parked = (a.borrowed || []).map(lookup).find(d => d && !d.attached_to_device_code && !d.travel && d.status === 'idle' && !p.pinned[code(d)]), spare = parked && s.devices.find(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && code(x) !== a.carrier && !largeLoad(p, code(x)) && !last(x).length && !x.travel && x.status === 'idle' && !x.stowed_in_device_code && !x.attached_to_device_code && !p.pinned[code(x)] && x.location === parked.location);
   if (spare) return { text: 'next: attach ' + name(parked) + ' to ' + name(spare), act: [code(spare), { command: 'attach', device: code(parked) }, name(parked) + ' flies with ' + name(spare) + ' from now on'], rehomed: code(parked) };
-  const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.travel), toFetch = a.fetch || {};
-  let t = a.carrier && lookup(a.carrier); if (a.carrier && !t) return { text: 'waits until the Surge Plate ' + a.carrier + ' is in contact again' };
+  const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel), toFetch = a.fetch || {};
+  let t = a.carrier && lookup(a.carrier); if (a.carrier && !t) return { text: 'waits until its carrier ' + a.carrier + ' is in contact again' };
+  if (t && holds(t) && grounded(p, t) && !t.travel) { const [d] = last(t); if (d) return launch(d, { command: 'deploy' }, 'unload ' + name(d) + ', because ' + name(t) + ' can’t fly'); t = null; }
   // whoever is still mining stops first
-  const at = (t, d, more) => d.mining ? launch(d, { command: 'deactivate' }, 'stop ' + name(d) + ' for its flight', more) : launch(t, { command: 'attach', device: code(d) }, 'attach ' + name(d) + ' to ' + name(t), more);
+  const at = (t, d, more) => d.mining ? launch(d, { command: 'deactivate' }, 'stop ' + name(d) + ' for its flight', more) : holds(t) ? launch(d, { command: 'stow', target: code(t) }, 'take ' + name(d) + ' aboard ' + name(t), { ...more, vessel: code(t) }) : launch(t, { command: 'attach', device: code(d) }, 'attach ' + name(d) + ' to ' + name(t), more);
+  // A flight with a large hold should be worth it: it waits for the ordered drone that is being printed at the base right now
+  const printing = t => holds(t) && t.location === a.home && s.running.find(x => a.open[x.type] > s.devices.filter(d => d.device_type === x.type && d.delivery === a.star).length && s.printer.some(d => d.code === x.code) && !footholdWaits(p, s.devices, x.type)), waiting = (t, x) => ({ text: name(t) + ' waits for the ' + M.typeName(x.type) + ' that is being printed, ' + open + ' to go' });
   if (t && t.travel) return { text: name(t) + ' is on its way to ' + (t.travel.final_destination || t.travel.destination) + (last(t).length ? ' with ' + last(t).map(name).join(', ') : '') };
-  const loaded = t ? last(t).filter(d => d.device_type in a.open) : [], slots = t ? (t.attach_capacity || 1) - last(t).length : 0;
+  const loaded = t ? last(t).filter(d => d.device_type in a.open) : [], slots = t ? capacity(t) - (holds(t) ? t.stow_used ?? last(t).length : last(t).length) : 0;
   if (loaded.length) {
+    if (t.location === a.goal && holds(t)) return launch(loaded[0], { command: 'deploy' }, 'set down ' + name(loaded[0]) + ' at ' + a.goal, { present: [loaded[0]] });
     if (t.location === a.goal) return launch(t, { command: 'detach' }, 'set down ' + loaded.map(name).join(', ') + ' at ' + a.goal, { present: loaded });
-    const also = slots > 0 && ready.find(d => d.location === t.location); if (also) return at(t, also);
-    return launch(t, { command: 'travel', destination: a.goal }, 'fly to ' + a.goal + ' with ' + loaded.map(name).join(', '));
+    const also = slots > 0 && ready.find(d => d.location === t.location); if (also) return at(t, also); const x = printing(t); if (x) return waiting(t, x);
+    const next = slots > 0 && ready.find(d => toFetch[code(d)] && d.location !== a.goal); if (next) return launch(t, { command: 'travel', destination: next.location }, 'fly to ' + next.location + ' for ' + name(next));
+    return launch(t, { command: 'travel', destination: a.goal }, 'fly to ' + a.goal + ' with ' + loaded.map(name).join(', '), holds(t) ? { vessel: code(t) } : {});
   }
   if (t && largeLoad(p, code(t))) return { text: 'waits until ' + name(t) + ' has moved the ' + largeLoad(p, code(t)) };
   const borrowed = (a.borrowed || []).map(lookup).filter(d => d && !d.attached_to_device_code);
   if (!ready.length || !open) {
     if (t && t.location !== a.home) return launch(t, { command: 'travel', destination: a.home }, 'bring ' + name(t) + ' back to ' + a.home);
-    if (t && borrowed.length && !last(t).length) return borrowed[0].location === a.home && borrowed[0].status === 'idle' ? launch(borrowed[0], null, 'attach ' + name(borrowed[0]) + ' to ' + name(t) + ' again', { act: [code(t), { command: 'attach', device: code(borrowed[0]) }, name(borrowed[0]) + ' is back on ' + name(t)], back: true }) : borrowed[0].status === 'idle' && !borrowed[0].travel && !p.freight[code(borrowed[0])] ? launch(borrowed[0], { command: 'travel', destination: a.home }, 'bring ' + name(borrowed[0]) + ' back to ' + a.home) : { text: 'waits until ' + name(borrowed[0]) + ' is back at ' + a.home };
+    if (t && holds(t) && borrowed.length && !open) { if (all.some(x => can(x, 'surge', 'attach') && !can(x, 'cradle'))) return { text: 'waits for a free Surge Plate for ' + name(borrowed[0]) }; }
+    else if (t && borrowed.length && !last(t).length) return borrowed[0].location === a.home && borrowed[0].status === 'idle' ? launch(borrowed[0], null, 'attach ' + name(borrowed[0]) + ' to ' + name(t) + ' again', { act: [code(t), { command: 'attach', device: code(borrowed[0]) }, name(borrowed[0]) + ' is back on ' + name(t)], back: true }) : borrowed[0].status === 'idle' && !borrowed[0].travel && !p.freight[code(borrowed[0])] ? launch(borrowed[0], { command: 'travel', destination: a.home }, 'bring ' + name(borrowed[0]) + ' back to ' + a.home) : { text: 'waits until ' + name(borrowed[0]) + ' is back at ' + a.home };
     return open ? { text: 'waits until ' + (Object.keys(toFetch).length ? Object.keys(toFetch).join(', ') + ' can be picked up, ' : a.beacon ? 'it is printed, ' : 'the next drone is printed, ') + open + ' to go' } : { text: 'is done', finished: true };
   }
+  // A free Cargo Vessel takes over from a Surge Plate that is back at the base with nothing on it
+  const vessel = !a.beacon && carriers(p, s.devices).find(x => holds(x) && !x.travel && x.status === 'idle' && x.location && !p.pinned[code(x)]); if (vessel && (!t || (!holds(t) && !t.travel && t.location === a.home && !last(t).length))) t = vessel;
   // The carrier with the most slots that is empty or only carries transporters that can wait meanwhile. What the user has placed, or the System Hub needs, is left alone.
-  t ||= s.devices.filter(x => can(x, 'surge', 'attach') && !x.stowed_in_device_code && !p.pinned[code(x)] && !largeLoad(p, code(x), true) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((x, y) => (y.attach_capacity || 1) - (x.attach_capacity || 1) || (y.location === a.home) - (x.location === a.home) || last(x).length - last(y).length)[0];
-  if (!t) return { text: 'waits for a free Surge Plate, ' + open + ' to go' }; const patch = { carrier: code(t) }, attachedNow = last(t);
+  t ||= s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && !p.pinned[code(x)] && !largeLoad(p, code(x), true) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((x, y) => (y.attach_capacity || 1) - (x.attach_capacity || 1) || (y.location === a.home) - (x.location === a.home) || last(x).length - last(y).length)[0];
+  if (!t) return { text: 'waits for a free Surge Plate, ' + open + ' to go' }; const patch = { carrier: code(t) }, attachedNow = holds(t) ? [] : last(t);
   if (t.travel || t.status !== 'idle' || attachedNow.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || (p.freight[code(d)] && t.location !== a.home))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go', ...patch };
   if (largeLoad(p, code(t)) || attachedNow.some(d => !isTransporter(d))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go' }; // for the System Hub, for example
   if (attachedNow.length && t.location !== a.home) return launch(t, { command: 'travel', destination: a.home }, 'bring ' + name(t) + ' to ' + a.home, patch);
   if (attachedNow.length) return launch(t, { command: 'detach' }, attachedNow.map(name).join(', ') + ' makes room on ' + name(t), { ...patch, borrow: attachedNow.map(code) });
   // First what is at the same place, then picked drones waiting elsewhere, then new prints
   const d = ready.find(d => d.location === t.location) || ready.find(d => toFetch[code(d)]) || ready[0];
+  const x = d.location === t.location && printing(t); if (x) return { ...waiting(t, x), ...patch };
   return d.location === t.location ? at(t, d, patch) : launch(t, { command: 'travel', destination: d.location }, 'fly to ' + d.location + ' for ' + name(d), patch);
 }
 
 // Whose turn is it? It only changes while nothing of this order hangs on the carrier. Beacons go first, they are placed quickly; otherwise the order that has something ready. Carrier and waiting transporter pass on to the next one.
 export function rotate(p, s) {
   const l = p.deliveries ||= [], a = p.delivery; if (!l.length) return null;
-  const ready = x => s.devices.some(d => d.delivery === x.star && !d.attached_to_device_code && !d.travel), t = a && a.carrier && [...s.devices, ...s.remote].find(d => code(d) === a.carrier), finished = a && !toGoText(a.open);
-  if (a && (((a.patrol || []).length) || (a.carrier && (!t || t.travel || s.devices.some(d => d.attached_to_device_code === a.carrier && d.device_type in a.open))))) return null;
+  const ready = x => s.devices.some(d => d.delivery === x.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel), t = a && a.carrier && [...s.devices, ...s.remote].find(d => code(d) === a.carrier), finished = a && !toGoText(a.open);
+  if (a && (((a.patrol || []).length) || (a.carrier && (!t || t.travel || s.devices.some(d => aboard(d, a.carrier) && d.device_type in a.open))))) return null;
   const n = l.find(x => x.beacon && ready(x)) || l.find(ready) || (!a || finished ? l[0] : null); if (!n || (a && !finished && ready(a) && !(n.beacon && !a.beacon))) return null;
-  l.splice(l.indexOf(n), 1); if (a) { n.carrier = a.carrier; n.borrowed = a.borrowed || []; a.carrier = null; a.borrowed = []; if (!finished) l.unshift(a); } p.delivery = n; return finished ? a : null;
+  l.splice(l.indexOf(n), 1); if (a) { n.carrier = n.beacon && t && holds(t) ? null : a.carrier; n.borrowed = a.borrowed || []; a.carrier = null; a.borrowed = []; if (!finished) l.unshift(a); } p.delivery = n; return finished ? a : null;
 }
 const logFinished = (planner, a) => planner.decision('Delivery to ' + a.star + ' finished: ' + toGoText(a.delivered), 'The order is complete');
 export async function deliver(planner, s, now) {
@@ -82,7 +98,10 @@ export async function deliver(planner, s, now) {
   if (n.finished) { p.delivery = null; logFinished(planner, a); planner.sp.save(); return; }
   if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
   if (n.borrow) { a.borrowed = n.borrow; for (const q of p.transports) if (q.remote && q.codes.some(y => n.borrow.includes(y))) q.open = {}; for (const y of n.borrow) { delete p.freight[y]; planner.movedAt[y] = now; } planner.sp.save(); }
-  try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); } finally { planner.sp.expire(['devices']); }
+  try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); if (n.vessel && p.grounded) delete p.grounded[n.vessel]; } catch (e) {
+    if (!n.vessel || planner.sp.outage() || e.status === 429) throw e; const k = (p.grounded ??= {})[n.vessel] = ((p.grounded || {})[n.vessel] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
+    planner.note('Cargo Vessel ' + n.vessel + ' stays where it is, the server refused three times: ' + e.message + '. Surge Plates take the drones instead.'); return;
+  } finally { planner.sp.expire(['devices']); }
   if (n.rehomed) a.borrowed = a.borrowed.filter(y => y !== n.rehomed);
   if (n.guard) a.patrol = a.patrol.filter(y => y !== n.guard);
   if (n.present) for (const d of n.present) { if (a.fetch) delete a.fetch[code(d)]; if (d.device_type === 'maintenance_drone') a.patrol = [...(a.patrol || []), code(d)]; a.open[d.device_type]--; a.delivered[d.device_type] = (a.delivered[d.device_type] || 0) + 1; } if (n.back) { a.borrowed = []; if (!toGoText(a.open)) a.carrier = null; }
