@@ -209,3 +209,7 @@ test('from: Survey Drones that search or keep a site open come along only after 
   assert.match((await tell('deliver 3 survey drones from ANNA to HOME')).text, new RegExp(c[2] + ' from ANNA .* one search is given up')); w.dev.splice(w.dev.findIndex(d => d.device_code === c[2]), 1); assert.match((await tell('deliver 1 survey drone from ANNA to HOME')).text, /^I find no free Survey Drone in ANNA/, 'the minimum stays');
   planner.p.minimum = {}; assert.match((await tell('deliver 2 survey drones from ANNA to HOME')).text, /one search is given up, one open site closes/);
 });
+test('from: drones a foothold has picked already are not taken', async () => {
+  const A = 'ANNA-BELT-1', u = world({ dev: [1, 2, 3, 4, 5, 6].map(() => device('mining_drone', A)) }), { w, planner, tell } = u, c = w.dev.filter(d => d.location === A).map(d => d.device_code); planner.p.minimum = { mining_drone: 2 }; planner.p.foothold = { star: 'CARLA', kit: { mining_drone: 2 }, fetch: [c[0], c[3]], print: {}, visited: [], refused: {}, since: T0 };
+  assert.match((await tell('deliver 4 mining drones from ANNA to HOME')).text, /More are not free there/); const l = Object.keys(planner.p.delivery.fetch); assert.equal(l.length, 2); assert.ok(!l.includes(c[0]) && !l.includes(c[3]));
+});

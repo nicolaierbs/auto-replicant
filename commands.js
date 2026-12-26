@@ -6,7 +6,7 @@ import { AUTO } from './automation.js';
 import { frontIndex, assignment } from './printer.js';
 import { waitsFor } from './replicate.js';
 import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.js';
-import { KIT, RANGE, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
+import { KIT, RANGE, chosen, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
 import { seekStatus, queue, queueStatus } from './next-foothold.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { observatory, nextSearch } from './observatory.js';
@@ -140,7 +140,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const belt = (M.stations(await sp.get('/locations/' + parsed.star).catch(() => null)).find(q => q.belt) || {}).code; if (!belt) return { text: 'I know no belt in ' + parsed.star + ', so there is nowhere to set the drones down.' };
     const before = orders(p).find(q => q.star === parsed.star), a = before || { star: parsed.star, goal: belt, home, open: {}, delivered: {}, carrier: null, borrowed: [], since: sp.now() }, printJob = [], shareNote = !before && p.delivery ? ' The delivery to ' + p.delivery.star + ' shares the Surge Plate with it.' : ''; let already = 0; const register = () => { if (!before) p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a; };
     if (parsed.from) { // Existing drones from another system: first those with nothing to do there
-      const toFetch = a.fetch ||= {}, there = { ...s, devices: devices.filter(d => M.starOf(d.location) === parsed.from && !d.delivery && !d.controller_device_code) }, w = Object.entries(parsed.what).flatMap(([t, n]) => pickDrones(p, there, t, n)), wanted = Object.values(parsed.what).reduce((n, m) => n + m, 0), stays = minimumText(p) ? ' Every system keeps at least ' + minimumText(p) + '.' : '';
+      const toFetch = a.fetch ||= {}, there = { ...s, devices: devices.filter(d => M.starOf(d.location) === parsed.from && !d.delivery && !chosen(p, d.device_code) && !d.controller_device_code) }, w = Object.entries(parsed.what).flatMap(([t, n]) => pickDrones(p, there, t, n)), wanted = Object.values(parsed.what).reduce((n, m) => n + m, 0), stays = minimumText(p) ? ' Every system keeps at least ' + minimumText(p) + '.' : '';
       const more = interruptible(p, there.devices.filter(d => !w.includes(d)), (parsed.what.survey_drone || 0) - w.filter(d => d.device_type === 'survey_drone').length), open = more.filter(d => d.tracking_site); w.push(...more); // the minimum counts without those that are leaving
       const careful = !more.length ? '' : ' ' + more.map(d => d.device_code).join(' and ') + (more.length > 1 ? ' are' : ' is') + ' busy there: ' + [more.length > open.length ? (more.length - open.length === 1 ? 'one search is' : more.length - open.length + ' searches are') + ' given up' : '', open.length ? (open.length === 1 ? 'one open site closes' : open.length + ' open sites close') : ''].filter(Boolean).join(', ') + ', once the ' + M.typeName(carrier.device_type) + ' has come for ' + (more.length > 1 ? 'them' : 'it') + '.';
       if (more.length && !ok) { if (a.fetch && !before) delete a.fetch; return { text: M.typeName(carrier.device_type) + ' ' + carrier.device_code + ' takes ' + w.map(d => M.typeName(d.device_type) + ' ' + d.device_code).join(', ') + ' from ' + parsed.from + ' to ' + a.goal + '.' + careful, question: 'Take them' }; }
