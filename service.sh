@@ -14,7 +14,7 @@ an)
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$NAME</string>
-  <key>ProgramArguments</key><array><string>$NODE</string><string>$ORT/stand.js</string><string>dienst</string></array>
+  <key>ProgramArguments</key><array><string>$NODE</string><string>$ORT/control.js</string><string>dienst</string></array>
   <key>WorkingDirectory</key><string>$ORT</string>
   <key>EnvironmentVariables</key><dict><key>LEITSTAND_WACH</key><string>1</string></dict>
   <key>RunAtLoad</key><true/>
