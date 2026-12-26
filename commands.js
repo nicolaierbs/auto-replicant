@@ -155,8 +155,9 @@ async function execute(raw, { sp, planner, ok = false }) {
       p.onsite = { place: shipPlace, list: [...((p.onsite || {}).list || []), ...Array(count).fill(type)] }; if (!p.dropped.includes(shipPlace)) p.dropped.push(shipPlace); if (unassigned(p) && !p.on && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); sp.save();
       const y = planner.onsiteView(s, sp.now()).pop(); return { text: (count > 1 ? count + ' × ' : '') + M.typeName(type) + ' will be printed on your vessel at ' + shipPlace + (y.until ? ', done around ' + clock(y.until) : '. ' + y.reason) + '.' + (p.on ? '' : pausedNote) };
     }
-    if (!s.place && !s.printer.length) return { text: 'The printer rests while you travel. Try again on arrival.' };
+    const noContact = !s.place && !s.printer.length; if (noContact && !p.place) return { text: 'The printer rests while you travel. Try again on arrival.' };
     for (let i = 0; i < count; i++) await planner.addPrint(type, firstUp);
+    if (noContact) return { text: (count > 1 ? count + ' × ' : '') + M.typeName(type) + ' added to the print list. The printers at ' + p.place + ' are out of contact until your vessel arrives.' + (p.on ? '' : pausedNote) }; // on the way the server lists no devices, but the list is ours
     const d = (await planner.snapshot()).prints.filter(x => x.type === type), z = firstUp ? d[0] : d[d.length - 1];
     return { text: (count > 1 ? count + ' × ' : '') + M.typeName(type) + ' added to the print list.' + (z && z.from ? ' Expected to start around ' + clock(z.from) + (z.where ? ', ' + z.where : '') + '.' : /hours/.test((z || {}).reason) ? ' It starts more than 5 hours from now.' : ' The known sites don’t hold enough for it yet.') + (p.on ? '' : pausedNote) };
   }

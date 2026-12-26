@@ -113,3 +113,8 @@ test('schedule: two printers run side by side, and there are times far ahead too
 test('travelling: with an Autofactory the print list goes on within the system, in another one it does not', async () => {
   const { tell, run, planner } = world(); await tell('print heaven vessel'); await tell('print heaven vessel'); await run(2); assert.match((await tell('travel to planet 1')).text, /The Autofactory continues the print list/); assert.match((await tell('travel to TESTB')).text, /print list waits/); assert.ok(planner.p.prints.length);
 });
+test('on the way the server lists no devices, but the print list still takes orders', async () => {
+  const { w, planner, tell, run, orders, dev } = world(); await tell('print heaven vessel'); await run(3); await tell('print mining drone'); w.place = null; dev(AF).in_control_range = false;
+  const t = await tell('print survey drone next'); assert.match(t.text, /Survey Drone added to the print list\. The printers at .+-BELT-1 are out of contact until your vessel arrives\./); assert.deepEqual(planner.p.prints.slice(0, 2), ['survey_drone', 'mining_drone']); const before = orders().length; await run(3); assert.equal(orders().length, before, 'nothing is sent meanwhile');
+  w.place = B; dev(AF).in_control_range = true; await run(3); assert.equal(orders()[before], 'Vessel survey_drone'); assert.ok(planner.p.on);
+});
