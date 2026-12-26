@@ -42,6 +42,6 @@ Commands that cannot be undone or are visible to others need `--yes` and the use
 - Tests: `node --test`
 
 ## Git
-Every finished change to the code is committed at once (the user's wish), after green tests and with a message that says what changes for the user. Only locally, on `main`; nothing is pushed until the user asks for it. `.env` and `state/` stay out.
+Every finished change to the code is committed at once (the user's wish), after green tests and with a message that says what changes for the user. Work happens on `main`. The public copy is https://github.com/nicolaierbs/auto-replicant; push only when the user asks for it. `.env` and `state/` stay out, and because anyone can read the copy, so do keys and private data.
 
 The key is only in `.env`. Never print it, never write it into other files.
