@@ -14,7 +14,8 @@ export function frei(p, d, wer) {
   const c = code(d), k = p.stuetzpunkt || {}; if (!SATZ[d.device_type] || (d.replicant_code && d.replicant_code !== wer) || !d.location || d.travel || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.fest[c] || p.reparaturen.includes(c) || (p.laeuft || {}).code === c || (p.bergung && p.bergung.codes.includes(c)) || ((k.nein || {})[c] || 0) >= 3) return false;
   return ruht(d) || (d.device_type === 'mining_drone' && !!d.mining);
 }
-const ruht = d => d.status === 'idle' || d.status === 'reserved';
+// Ein FTL Relay, das nicht läuft, meldet der Server als „inactive“. Steht es an einem L-Punkt, hat es jemand mit Absicht ausgeschaltet.
+const ruht = d => d.status === 'idle' || d.status === 'reserved' || (d.device_type === 'ftl_relay' && d.status === 'inactive' && !/-L\d$/.test(d.location || ''));
 // Ausgesuchtes bleibt ausgesucht, auch während es gerade fliegt: Darauf wartet das Schiff, statt Beschäftigte von anderswo zu nehmen
 export const gewaehlt = (p, c) => !!p.stuetzpunkt && (p.stuetzpunkt.holen || []).includes(c);
 const kommt = (p, d, wer) => !!d.travel && gewaehlt(p, code(d)) && frei(p, { ...d, travel: null, status: 'idle', location: d.travel.final_destination || d.travel.destination }, wer);
@@ -34,7 +35,7 @@ export function vormerken(p, E, geraete) {
   }
   return aus;
 }
-const offen = (k, d, ort) => d.location !== ort && (!k.besucht.includes(d.location) || (k.holen || []).includes(code(d))) && M.starOf(d.location) !== k.stern; // ein Halt, der noch lohnt
+const offen = (k, d, ort) => d.location !== ort && (!k.besucht.includes(d.location) || d.device_type === 'ftl_relay' || (k.holen || []).includes(code(d))) && M.starOf(d.location) !== k.stern; // ein Halt, der noch lohnt
 // Drucke, auf die der Auftrag noch wartet. Was schon ausgesucht ist, zählt mit, sonst hielten ihn auch Drucke auf, die der Nutzer für etwas anderes bestellt hat. Nur für sie bleibt der Drucker des Schiffs in Betrieb.
 const da = (p, s, t) => s.geraete.filter(d => d.device_type === t && (d.reserviert || (gewaehlt(p, code(d)) && (frei(p, d, s.E.code) || kommt(p, d, s.E.code))))).length, laeuftNoch = (s, t) => s.laeuft.filter(x => x.typ === t).length;
 export const druckt = (p, s) => TYPEN.filter(t => fehlt(p.stuetzpunkt, s, t) > da(p, s, t) && (p.drucke.includes(t) || laeuftNoch(s, t)));
@@ -61,16 +62,19 @@ export function naechster(p, s, jetzt) {
   const druck = druckt(p, s); if (druck.length && platz > 0) return ort === k.heim ? { text: 'waits until the ' + druck.map(M.typeName).join(' and the ') + (druck.length > 1 ? ' are' : ' is') + ' printed' } : flug(k.heim, ' to pick up what is being printed');
   if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once your vessel has finished printing' };
   const zahl = {}, warte = []; if (platz > 0) for (const t of TYPEN) { const fliegt = s.geraete.filter(d => d.device_type === t && kommt(p, d, s.E.code)), n = fehlt(k, s, t) - fliegt.length; if (fehlt(k, s, t)) warte.push(...fliegt); if (n <= 0 && !fehlt(k, s, t)) continue; const w = s.geraete.filter(d => d.device_type === t && frei(p, d, s.E.code) && offen(k, d, ort)), fest = w.filter(d => (k.holen || []).includes(code(d))); for (const d of fest.length >= n ? fest : [...fest, ...w.filter(d => !fest.includes(d) && ruht(d))]) zahl[d.location] = (zahl[d.location] || 0) + 1; }
+  // Ohne Relay lohnt der Weg nicht: erst ist eines da, dann geht es los
+  const relaisFehlt = k.satz.ftl_relay && !anBord(s, 'ftl_relay').length; if (relaisFehlt && !s.geraete.some(d => d.device_type === 'ftl_relay' && frei(p, d, s.E.code))) return { text: 'waits for a free FTL Relay', klemmt: true };
   const [halt] = Object.keys(zahl).sort((a, b) => (b === k.heim) - (a === k.heim) || zahl[b] - zahl[a]); if (halt) return { ...flug(halt, ' to pick up free drones for ' + k.stern) };
   if (warte.length) return { text: 'waits until ' + warte.map(code).join(', ') + (warte.length > 1 ? ' have' : ' has') + ' arrived at ' + [...new Set(warte.map(d => d.travel.final_destination || d.travel.destination))].join(', ') };
-  if (k.satz.ftl_relay && !anBord(s, 'ftl_relay').length) return { text: 'waits for a free FTL Relay' };
-  if (!anBord(s, 'survey_drone').length) return { text: 'waits for a free Survey Drone' };
+  if (relaisFehlt) return { text: 'waits for a free FTL Relay', klemmt: true };
+  if (!anBord(s, 'survey_drone').length) return { text: 'waits for a free Survey Drone', klemmt: true };
   return flug(k.satz.ftl_relay ? k.punkt : k.guertel || k.punkt, ' to set up the foothold');
 }
 
 export async function stuetzen(planer, s, jetzt) {
   const p = planer.p, k = p.stuetzpunkt, sp = planer.sp; if (!k || p.abflug || p.helfen || p.kundschaft) return;
   const n = naechster(p, s, jetzt); if (n.da) k.da ??= jetzt;
+  if (n.klemmt && k.gemeldet !== n.text) { k.gemeldet = n.text; planer.notiz('The foothold at ' + k.stern + ' ' + n.text); sp.sichern(); } // sonst merkt niemand, dass es nicht weitergeht
   if (n.fertig) {
     p.stuetzpunkt = null; sp.sichern(); planer.entscheidung('The foothold at ' + k.stern + ' is set up' + (n.verbunden ? '' : ', but its FTL Relay has no link to your other systems yet'), 'You ordered it');
     if (k.heim && k.heim !== s.ort) { await sp.tun('POST', '/replicants/' + s.E.code + '/travel', { destination: k.heim }, 'The foothold at ' + k.stern + ' is set up, back to the base'); sp.veralten(['replikant', 'geraete']); planer.notiz('Your vessel flies to ' + k.heim); }

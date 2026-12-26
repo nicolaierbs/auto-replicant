@@ -12,9 +12,12 @@ import { istFrei } from '../berater.js';
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', B = 'HOME-BELT-1', XB = 'ANNA-BELT-1', Z = 'BERTA', ZP = 'BERTA-2-L4', ZB = 'BERTA-BELT-1', iso = t => new Date(t).toISOString(), stern = o => String(o || '').split('-')[0];
 const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40 }, KOST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }] };
 let nr = 0; const geraet = (typ, ort, mehr = {}) => ({ device_code: (0xC0000000 + ++nr).toString(16).toUpperCase(), device_type: typ, status: 'idle', location: ort, stowed_in_device_code: null, attached_to_device_code: null, controller_device_code: null, operational_capacity: 100, replicant_code: ME, features: [], ...mehr });
+// Der Server meldet ein FTL Relay, das nicht läuft, als „inactive“, alles andere als „idle“ (gesehen am 26.12.2026)
+const aus = typ => typ === 'ftl_relay' ? 'inactive' : 'idle';
 function welt({ dev = [], conductive = 600, sites = {} } = {}) {
   const w = { t: Date.parse('2026-01-01T10:00:00Z'), post: [], ort: B, flug: null, print: null, lager: { [B]: { structural: 5000, conductive } }, nein: null, sites };
   w.dev = [{ ...geraet('heaven_vessel', B), device_code: SHIP, stow_capacity: 10, stow_used: 0 }, geraet('ftl_relay', 'HOME-2-L4', { status: 'relaying' }), geraet('ftl_relay', 'ANNA-2-L4', { status: 'relaying' }), ...dev];
+  for (const d of w.dev) if (d.device_type === 'ftl_relay' && d.status === 'idle') d.status = 'inactive';
   const hat = s => w.dev.some(d => d.device_type === 'ftl_relay' && d.status === 'relaying' && stern(d.location) === s), da = d => { const s = stern(w.ort), o = stern(d.location || (d.travel || {}).destination); return d.device_code === SHIP || d.stowed_in_device_code === SHIP || o === s || (hat(s) && hat(o)); };
   const sys = n => ({ system_scanned: n !== 'CARLA', star: { designation: n, position: { x: POS[n], y: 0, z: 0 } }, entry_point: n + '-2-L4', planets: n === 'CARLA' ? undefined : [1, 2].map(i => ({ designation: n + '-' + i, type: 'dwarf', orbital_distance_au: i, scanned: true })), asteroid_belt: { belts: [{ designation: n + '-BELT-1', inner_radius_au: 3, outer_radius_au: 4, resources: { conductive: 'low' } }] }, outer_system: {} });
   const get = async p => {
@@ -33,8 +36,8 @@ function welt({ dev = [], conductive = 600, sites = {} } = {}) {
     if (was === 'print') { assert.ok(!w.print); w.print = { device_type: b.device_type, started_at: iso(w.t), completes_at: iso(w.t + KOST[b.device_type][0] * 1000) }; w.lager[B].conductive -= KOST[b.device_type][1].conductive; }
     if (d) {
       assert.ok(da(d), 'außer Reichweite: ' + d.device_type + ' ' + b.command);
-      if (b.command === 'stow') { assert.equal(d.location, w.ort); assert.equal(d.status, 'idle', 'beschäftigt'); assert.ok(w.dev.filter(x => x.stowed_in_device_code === SHIP).length < 10, 'voll'); Object.assign(d, { stowed_in_device_code: SHIP, location: null, status: 'stowed' }); }
-      if (b.command === 'deploy') { assert.equal(d.stowed_in_device_code, SHIP); Object.assign(d, { stowed_in_device_code: null, location: w.ort, status: 'idle' }); }
+      if (b.command === 'stow') { assert.equal(d.location, w.ort); assert.equal(d.status, aus(d.device_type), 'beschäftigt'); assert.ok(w.dev.filter(x => x.stowed_in_device_code === SHIP).length < 10, 'voll'); Object.assign(d, { stowed_in_device_code: SHIP, location: null, status: 'stowed' }); }
+      if (b.command === 'deploy') { assert.equal(d.stowed_in_device_code, SHIP); Object.assign(d, { stowed_in_device_code: null, location: w.ort, status: aus(d.device_type) }); }
       if (b.command === 'activate') { assert.match(d.location, /-L[45]$/); d.status = 'relaying'; }
       if (b.command === 'deactivate') Object.assign(d, { mining: null, status: 'idle' });
       if (b.command === 'release') for (const x of w.dev) if (b.targets.includes(x.device_code)) { assert.equal(x.controller_device_code, c); x.controller_device_code = null; }
@@ -47,7 +50,7 @@ function welt({ dev = [], conductive = 600, sites = {} } = {}) {
   };
   const sp = new Speicher({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'fuss-')), 'stand.json'), () => w.t); sp.live = true;
   const planer = new Planer(sp); planer.p.auto = {}; const alt = () => { for (const a of Object.values(sp.d.antworten)) a.t = 0; }, sag = (t, ok) => { alt(); return befehl(t, { sp, planer, ok }); };
-  const lauf = async n => { for (let i = 0; i < n; i++) { w.t += 10000; if (w.flug && Date.parse(w.flug.arrives_at) <= w.t) { w.ort = w.flug.destination; w.flug = null; w.dev[0].location = w.ort; } if (w.print && Date.parse(w.print.completes_at) <= w.t) { w.dev.push(geraet(w.print.device_type, w.ort)); w.print = null; } alt(); await planer.takt(); } };
+  const lauf = async n => { for (let i = 0; i < n; i++) { w.t += 10000; if (w.flug && Date.parse(w.flug.arrives_at) <= w.t) { w.ort = w.flug.destination; w.flug = null; w.dev[0].location = w.ort; } if (w.print && Date.parse(w.print.completes_at) <= w.t) { w.dev.push(geraet(w.print.device_type, w.ort, { status: aus(w.print.device_type) })); w.print = null; } alt(); await planer.takt(); } };
   const zuege = () => w.post.map(x => x.slice(0, 3).join(' ').trim()), an = o => w.dev.filter(d => d.location === o).map(d => d.device_type).sort();
   return { w, sp, planer, sag, lauf, zuege, an };
 }
@@ -89,6 +92,12 @@ test('Drucke, die der Nutzer für etwas anderes bestellt, halten den Stützpunkt
   const v = welt({ dev: [geraet('ftl_relay', B), ...[1, 2].map(() => geraet('survey_drone', B)), ...vier(XB)], conductive: 5000 }); await v.sag('foothold BERTA', true); await v.sag('print 3 mining drones next'); await v.sag('print 2 survey drones'); await v.lauf(2); const b = await v.planer.bild(); assert.equal(b.laufende[0].typ, 'survey_drone'); assert.deepEqual(b.drucke.map(x => [x.typ, x.von, x.grund]), ['mining_drone', 'mining_drone', 'mining_drone', 'survey_drone', 'survey_drone'].map(t => [t, null, 'Once your vessel is back from BERTA']));
   await v.lauf(70); assert.equal(v.an(ZB).length, 7); const f = v.zuege(); assert.deepEqual(f.filter(x => /^(print|travel)/.test(x)).slice(0, 5), ['print survey_drone', 'travel ' + XB, 'travel ' + ZP, 'travel ' + ZB, 'travel ' + B]); await v.lauf(400); assert.equal(v.planer.p.drucke.length, 0, 'danach kommt der Rest dran');
   assert.equal(u.an(ZB).filter(x => x === 'mining_drone').length, 4); assert.equal(u.w.ort, B); const z = u.zuege(); assert.ok(!z.some(x => /^print/.test(x)) || z.findIndex(x => /^print/.test(x)) > z.lastIndexOf('travel ' + B), 'gedruckt wird erst nach der Rückkehr');
+});
+test('ohne FTL Relay fliegt das Schiff nicht los, und ein vergessenes holt es nach', async () => {
+  const u = welt({ dev: [...[1, 2, 3].map(() => geraet('survey_drone', B)), ...vier(XB)], conductive: 600 }); await u.sag('foothold BERTA', true); u.planer.p.drucke = []; await u.lauf(60); assert.equal(u.w.ort, B); assert.match((await u.planer.bild()).stuetzpunkt.text, /waits for a free FTL Relay/); assert.equal(u.planer.p.log.filter(x => /waits for a free FTL Relay/.test(x.text)).length, 1, 'steht einmal im Verlauf');
+  // Stand vom 26.12.: Das Schiff ist mit den Drohnen schon unterwegs, das Relay liegt noch an der Basis
+  const v = welt({ dev: [geraet('ftl_relay', B), ...[1, 2, 3].map(() => geraet('survey_drone', null, { status: 'stowed', stowed_in_device_code: SHIP })), ...vier(null, { status: 'stowed', stowed_in_device_code: SHIP })] }); await v.sag('foothold BERTA', true); v.w.ort = v.w.dev[0].location = XB; v.planer.p.stuetzpunkt.besucht = [B]; await v.lauf(60);
+  assert.deepEqual(v.zuege().filter(x => /^travel/.test(x)), [B, ZP, ZB, B].map(o => 'travel ' + o)); assert.equal(v.an(ZB).length, 7); assert.equal(v.w.dev.find(d => d.device_type === 'ftl_relay' && d.location === ZP).status, 'relaying');
 });
 test('abgelehntes Einladen hält nicht auf, Abbrechen und eigenes Steuern beenden den Auftrag', async () => {
   const bord = [geraet('ftl_relay', B), ...[1, 2, 3].map(() => geraet('survey_drone', B)), ...vier(B)], u = welt({ dev: bord }), boese = bord[7].device_code; u.w.nein = (b, d) => b.command === 'stow' && d.device_code === boese; await u.sag('foothold BERTA', true); await u.lauf(90); assert.equal(u.an(ZB).length, 6); assert.equal(u.w.ort, B);
