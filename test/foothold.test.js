@@ -25,10 +25,12 @@ function world({ dev = [], conductive = 600, sites = {} } = {}) {
   const NEW = ['CARLA', 'DORA', 'EMMA'], known = n => !NEW.includes(n) || w.scanned.has(n);
   const sys = n => ({ system_scanned: known(n), star: { designation: n, position: { x: POS[n], y: 0, z: 0 } }, entry_point: n + '-2-L4', planets: !known(n) ? undefined : [1, 2].map(i => ({ designation: n + '-' + i, type: 'dwarf', orbital_distance_au: i, scanned: true })), asteroid_belt: n === 'EMMA' ? { present: false } : { belts: [{ designation: n + '-BELT-1', inner_radius_au: 3, outer_radius_au: 4, resources: { conductive: 'low' } }] }, outer_system: {} });
   const get = async p => {
-    if (p === '/accounts/me') return { name: 'T', timezone: 'UTC', replicants: [{ replicant_code: ME, current_star: star(w.place) }] };
+    if (p === '/accounts/me') return { name: 'T', timezone: 'UTC', replicants: [{ replicant_code: ME, current_star: star(w.place) }, ...(w.second ? [{ replicant_code: 'DDDDDDDD', current_star: 'HOME' }] : [])] };
     if (p === '/blueprints') return { blueprints: Object.entries(COST).map(([device_type, [print_time, resources]]) => ({ device_type, print_time, resources })) };
     if (p.startsWith('/inventory')) return { locations: Object.entries(w.storage).map(([location, items]) => ({ location, items: { ...items } })) };
     if (p === '/tutorials') return { tutorials: [] };
+    if (p === '/replicants/DDDDDDDD') return { name: 'T-2', location: 'HOME-1-L5', hosted_device_code: w.second };
+    if (p.startsWith('/devices?') && p.includes('DDDDDDDD')) return { devices: [] };
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]);
     if (p.startsWith('/locations/')) return { resource_sites: structuredClone(w.sites[p.slice(11)] || []) };
     if (p.includes('/stars')) return { replicant_position: { x: POS[star(w.place)], y: 0, z: 0 }, stars: ['HOME', ...w.stars].map(n => ({ designation: n, position: { x: POS[n], y: 0, z: 0 }, explored: known(n), distance_from_replicant: POS[n] })) };
@@ -221,4 +223,20 @@ test('waiting footholds: changed, called off one by one, and all by staying', as
   assert.match((await tell('cancel foothold CARLA')).text, /No foothold at CARLA/); assert.match((await tell('cancel foothold DORA')).text, /DORA is called off/); assert.equal(planner.p.foothold.star, Z);
   assert.match((await tell('cancel foothold')).text, /BERTA is called off.*Next is EMMA/); assert.match((await tell('cancel foothold')).text, /EMMA is called off/); assert.deepEqual(waiting(), []); assert.match((await tell('cancel foothold')).text, /No foothold/);
   await tell('foothold BERTA', true); await tell('foothold EMMA', true); await tell('stay'); assert.deepEqual(waiting(), []); assert.equal(planner.p.foothold, null);
+});
+test('a foothold that waits for the second replicant holds up no other, and starts once it lives in a System Hub', async () => {
+  const u = world({ dev: [...free3(), ...free3(), ...four(B), ...four(B), device('ftl_relay', B)] }), { w, sp, planner, tell, run } = u, texts = async () => (await planner.snapshot()).footholdQueue.map(q => q.star + ' ' + q.text); for (const n of ['EMMA', 'DORA']) w.scanned.add(n); for (const n of ['BERTA', 'EMMA', 'DORA']) await sp.get('/locations/' + n);
+  await tell('foothold BERTA with 1 survey drone and 1 mining drone', true); const text = 'then foothold DORA with 1 survey drone and 1 mining drone, but only after a second replicant is transferred to the system hub'; assert.equal(isFreeText(text), false);
+  const a = await tell(text); assert.equal(a.question, 'Line it up'); assert.match(a.text, /^Once a second replicant lives in the System Hub and the foothold at BERTA is set up, your vessel takes 1 FTL Relay, 1 Survey Drone, 1 Mining Drone to DORA/); assert.match(a.text, /No copy is ordered yet, type “replicate”/); assert.deepEqual(planner.p.footholdQueue, []);
+  await tell(text, true); assert.match((await tell('foothold BERTA once a second replicant is there')).text, /already/); await tell('then foothold EMMA with 1 survey drone and 1 mining drone', true);
+  assert.deepEqual(await texts(), ['DORA waits until a second replicant lives in the System Hub, type “replicate” to order the copy', 'EMMA comes after the foothold at BERTA']);
+  await run(200); assert.equal(planner.p.foothold, null); assert.ok(u.on('EMMA-2-L4').includes('ftl_relay'), 'the one behind it goes ahead'); assert.deepEqual(u.on('DORA-2-L4'), []); assert.deepEqual(planner.p.footholdQueue.map(q => q.star), ['DORA']); assert.equal(planner.hasWork, false, 'waiting alone keeps no Mac awake');
+  w.second = SHIP; await run(3); assert.equal(planner.p.foothold, null, 'a second replicant elsewhere is not enough');
+  const hub = device('system_hub', 'HOME-1-L5', { status: 'active' }); w.dev.push(hub); w.second = hub.device_code; await run(1); assert.equal(planner.p.foothold.star, 'DORA'); await run(200); assert.ok(u.on('DORA-2-L4').includes('ftl_relay')); assert.deepEqual(planner.p.footholdQueue, []); assert.equal(w.place, B);
+});
+test('waiting for the second replicant: also without another foothold under way, and ordered directly it goes at once', async () => {
+  const u = world({ dev: [...free3(), ...four(B), device('ftl_relay', B)] }), { sp, planner, tell, run } = u, text = 'foothold BERTA with 2 mining drones once a second replicant lives in the System Hub'; await sp.get('/locations/BERTA'); planner.p.clone = { since: 0 };
+  const a = await tell(text); assert.match(a.text, /^Once a second replicant lives in the System Hub, your vessel takes/); assert.doesNotMatch(a.text, /replicate/); await tell(text, true); await run(5); assert.equal(planner.p.foothold, null); assert.deepEqual(u.w.post, []);
+  assert.match((await tell('plan')).text, /Foothold at BERTA: waits until a second replicant lives in the System Hub/); assert.match((await tell('cancel foothold BERTA')).text, /called off/); await tell(text, true);
+  await tell('foothold BERTA with 2 mining drones', true); assert.equal(planner.p.foothold.star, Z); assert.deepEqual(planner.p.footholdQueue, [], 'not twice');
 });

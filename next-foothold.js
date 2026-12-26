@@ -25,17 +25,21 @@ async function unexplored(p, s, sp) {
 
 // Named footholds ordered while another one is under way (p.footholdQueue): one after the other, before the plan looks for one by itself
 export const queue = p => p.footholdQueue || [];
-export const queueStatus = p => queue(p).map((q, i) => ({ star: q.star, text: i ? 'comes after the foothold at ' + queue(p)[i - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : 'is next, once your vessel is free at the base' }));
+// One with needs: 'copy' also waits until another replicant lives in a System Hub. Until then it holds up neither the others nor “next foothold”.
+export const copied = s => s.all.some(e => e !== s.E && !!e.host && e.host.device_type === 'system_hub');
+export const due = (p, s) => queue(p).filter(q => q.needs !== 'copy' || copied(s));
+export const noCopy = p => p.clone ? '' : ' No copy is ordered yet, type “replicate” for that.';
+export const queueStatus = (p, s) => { const l = due(p, s); return queue(p).map(q => ({ star: q.star, text: !l.includes(q) ? 'waits until a second replicant lives in the System Hub' + (p.clone ? '' : ', type “replicate” to order the copy') : l.indexOf(q) ? 'comes after the foothold at ' + l[l.indexOf(q) - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : 'is next, once your vessel is free at the base' })); };
 const atRest = (p, s) => !(p.scouting || p.foothold || p.departure || p.assist || s.rep.travel || !s.place || M.starOf(s.place) !== M.starOf(p.place || s.here) || readyToClone(p, s)); // it only starts from the base, and what was promised comes first
 export async function startQueued(planner, s) {
-  const p = planner.p, [q] = queue(p); if (!q || !atRest(p, s)) return;
+  const p = planner.p, [q] = due(p, s); if (!q || !atRest(p, s)) return;
   const { execute } = await import('./commands.js'), r = await execute('foothold ' + q.star + (q.kit ? ' with ' + q.kit : ''), { sp: planner.sp, planner, ok: true }); if (!p.foothold) throw new Error(r.text);
   p.footholdQueue = queue(p).filter(x => x !== q); planner.sp.save(); planner.decision('The foothold at ' + q.star + ' is next', 'You ordered it to follow the one before');
 }
 
 // What it is waiting for, for display and replies
 export function seekStatus(p, s, sp) {
-  if (p.scouting) return 'chosen once the scouting tour is over'; const before = queue(p).at(-1) || p.foothold; if (before) return 'comes after the foothold at ' + before.star;
+  if (p.scouting) return 'chosen once the scouting tour is over'; const before = due(p, s).at(-1) || p.foothold; if (before) return 'comes after the foothold at ' + before.star;
   const l = candidates(p, s, sp), x = l.find(q => q.inReach); if (x) return x.name + ' is next, once your vessel is free at the base';
   const far = l.length ? '. ' + l.map(q => q.name).join(' and ') + (l.length > 1 ? ' have belts, but are' : ' has a belt, but is') + ' too far from your relays' : '', o = p.observatory;
   return (o && !o.finished ? 'waits until the Galactic Observatory has found new stars' : 'waits for new stars, only a Galactic Observatory finds them') + far;
@@ -43,7 +47,7 @@ export function seekStatus(p, s, sp) {
 
 export async function seekFoothold(planner, s) {
   const p = planner.p, k = p.nextFoothold, sp = planner.sp;
-  if (!k || queue(p).length || !atRest(p, s)) return;
+  if (!k || due(p, s).length || !atRest(p, s)) return;
   for (const x of new Set(network(s).map(d => M.starOf(d.location)))) if (!position(sp, x)) await sp.get('/locations/' + x).catch(() => null); // without its position the reach of a relay is unknown
   const { execute } = await import('./commands.js'), order = text => execute(text, { sp, planner, ok: true }), x = candidates(p, s, sp).find(q => q.inReach);
   if (x) {
