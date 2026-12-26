@@ -25,7 +25,7 @@ const enc = encodeURIComponent;
 
 let local = false; // with the service from control.js running, all data comes from its store
 let api = null, stop = null, S = null, armed = null, timers = [];
-const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], doing: null, msgs: [], log: [], stars: null, sel: new Set(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null });
+const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], tut: null, msgs: [], log: [], stars: null, sel: new Set(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null });
 
 // --- Loading -------------------------------------------------------------
 async function pages(path, key, max = 6) {
@@ -71,9 +71,9 @@ const LOAD = {
   },
   async inv() { S.inv = inventory({ locations: await pages('/inventory?limit=50', 'locations') }); S.hist.push({ t: Date.now(), inv: S.inv }); while (S.hist.length > 2 && Date.now() - S.hist[0].t > 600000) S.hist.shift(); },
   async bps() { S.bps = (await api.get('/blueprints')).blueprints || []; },
-  async doing() {
+  async tut() {
     const r = await api.get('/tutorials'), cur = (r.tutorials || []).filter(t => !t.completed && t.available !== false).sort((a, b) => a.order - b.order)[0];
-    S.doing = { graduated: r.graduated, count: (r.tutorials || []).length, done: (r.tutorials || []).filter(t => t.completed).length, now: cur ? await api.get('/tutorials/' + enc(cur.slug)) : null };
+    S.tut = { graduated: r.graduated, count: (r.tutorials || []).length, done: (r.tutorials || []).filter(t => t.completed).length, now: cur ? await api.get('/tutorials/' + enc(cur.slug)) : null };
   },
   async msgs() { const r = await api.get('/messages?limit=15&latest=true'); S.msgs = r.messages || []; S.unread = r.unread_message_count ?? S.unread; },
   async log() { S.log = (await api.get('/events?limit=30')).events || []; },
@@ -313,7 +313,7 @@ function drawSites() {
     ${v && v.empty.length ? html`<details><summary>${v.empty.reduce((a, o) => a + o.names.length, 0)} closed sites</summary>${v.empty.map(o => html`<p><small>${o.place}: ${o.names.join(', ')}</small></p>`)}</details>` : ''}`);
 }
 function drawGoal() {
-  const t = S.doing;
+  const t = S.tut;
   put('goal', html`<h2>Tutorial</h2>${!t ? html`<p>Loading.</p>` : t.now ? html`<h3>${t.now.name} <small>${(t.now.steps || []).filter(s => s.completed).length} of ${(t.now.steps || []).length}</small></h3><div class="scrolly"><ul class="steps">${(t.now.steps || []).map(s => html`<li class="${s.completed ? 'done' : s.current ? 'now' : ''}"><span>${s.description}${s.current && (HINT[s.key] || s.hint) ? html` <small>${HINT[s.key] || s.hint}</small>` : ''}</span></li>`)}</ul></div>` : html`<p>${t.graduated || t.done ? 'All tutorials are complete.' : 'No tutorial is open right now.'}</p>`}`);
 }
 const evText = e => { const p = e.payload || {}; return [typeName(e.device_type || ''), p.device_type && p.device_type !== e.device_type ? typeName(p.device_type) : '', RES_NAME[p.resource_type] || p.resource_type, p.destination || p.target || p.site, p.amount && '+' + p.amount, p.title].filter(x => x && typeof x !== 'object').join(', '); };

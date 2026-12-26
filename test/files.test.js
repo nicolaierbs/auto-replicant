@@ -12,3 +12,9 @@ test('the files that are named exist', () => {
     for (const m of readText(f).matchAll(/(?<![\w-])([a-z][a-z-]*\.(?:js|sh)|start\.command)\b(?!['"]?\s*:)/g)) { count++; assert.ok(present.has(m[1]), f + ' names ' + m[1]); }
   assert.ok(count > 25); assert.ok(existsSync(join(D, readText('service.sh').match(/\$HERE\/([\w-]+\.js)/)[1])));
 });
+// The page has no build step and no tests of its own in a browser, so at least the parts it asks for by name have to exist
+test('every part the page reloads by name can be loaded', () => {
+  const src = readText('dashboard/app.js'), body = src.slice(src.indexOf('const LOAD = {'), src.indexOf('\n};', src.indexOf('const LOAD = {'))), parts = new Set([...body.matchAll(/^  (?:async )?(\w+)\(/gm)].map(m => m[1]));
+  const names = [...src.match(/const BY_EVENT = \{.*\};/)[0].matchAll(/'(\w+)'/g), ...[...src.matchAll(/\b(?:want|load)\(((?:'\w+'(?:, )?)+)/g)].flatMap(m => [...m[1].matchAll(/'(\w+)'/g)])].map(m => m[1]);
+  assert.ok(names.length > 20); for (const n of names) assert.ok(parts.has(n), n + ' is asked for but not in LOAD');
+});
