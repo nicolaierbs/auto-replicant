@@ -1,6 +1,6 @@
 // Transporte zwischen Orten und Hilfsgesuche fremder Arten. Handelt über den Planer, nur mit Geräten, die Fracht tragen.
-import * as M from './leitstand/model.js';
-import { belegt } from './lieferung.js';
+import * as M from './dashboard/model.js';
+import { belegt } from './delivery.js';
 
 export const mengen = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const menge = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);

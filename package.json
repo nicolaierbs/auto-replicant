@@ -2,5 +2,5 @@
   "name": "leitstand",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node stand.js dienst", "test": "node --test" }
+  "scripts": { "start": "node control.js dienst", "test": "node --test" }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as M from '../leitstand/model.js';
-import * as A from '../leitstand/api.js';
+import * as M from '../dashboard/model.js';
+import * as A from '../dashboard/api.js';
 
 test('Rechenfunktionen und Befehlsfilter', () => {
 // Bestände in beiden dokumentierten Formen
