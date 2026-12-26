@@ -9,6 +9,7 @@ import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { unguarded } from '../guard.js';
+import { staying } from '../foothold.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', B = 'HOME-BELT-1', XB = 'ANNA-BELT-1', Z = 'BERTA', ZP = 'BERTA-2-L4', ZB = 'BERTA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }] };
@@ -51,7 +52,7 @@ function world({ dev = [], conductive = 600, sites = {} } = {}) {
     return {};
   };
   const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'foothold-')), 'state.json'), () => w.t); sp.live = true;
-  const planner = new Planner(sp); planner.p.auto = {}; const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
+  const planner = new Planner(sp); planner.p.auto = {}; planner.p.minimum = {}; const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const run = async n => { for (let i = 0; i < n; i++) { w.t += 10000; if (w.flight && Date.parse(w.flight.arrives_at) <= w.t) { w.place = w.flight.destination; w.flight = null; w.dev[0].location = w.place; } if (w.print && Date.parse(w.print.completes_at) <= w.t) { w.dev.push(device(w.print.device_type, w.place, { status: out(w.print.device_type), created_at: iso(w.t) })); w.print = null; } old(); await planner.tick(); } };
   const moves = () => w.post.map(x => x.slice(0, 3).join(' ').trim()), at = o => w.dev.filter(d => d.location === o).map(d => d.device_type).sort();
   return { w, sp, planner, tell, run, moves, on: at };
@@ -155,3 +156,15 @@ test('a foothold under way brings its own, and its print is not taken for the on
   const u = world({ dev: four(XB), conductive: 2000 }), { w, planner, tell, run, moves } = u; w.dev.push(device('maintenance_drone', XB, { status: 'coordinating', ami_directive: { name: 'patrol' } })); planner.p.place = B; await tell('foothold berta', true); planner.p.auto = { guard: true }; await run(10); assert.equal(planner.p.prints.filter(x => x === 'maintenance_drone').length, 2, 'one for the base, one for the foothold'); await run(700);
   const count = o => w.dev.filter(d => d.device_type === 'maintenance_drone' && star(d.location) === o).length; assert.deepEqual([count('HOME'), count('ANNA'), count(Z)], [1, 1, 1]); assert.equal(moves().filter(x => x === 'print maintenance_drone').length, 2);
 }));
+
+test('a minimum of drones stays in every system: the foothold takes only what is left over and prints the rest', async () => {
+  const u = world({ dev: [...four(XB, { status: 'mining', mining: { resource_type: 'carbon' } }), ...[1, 2, 3].map(() => device('survey_drone', XB))], conductive: 2000 }), { w, planner, tell, run, moves, on: at } = u;
+  assert.match((await tell('Always keep at minimum 2 survey and 2 mining drones and 1 mainentence drone in a system')).text, /^Every system keeps at least 2 Survey Drones, 2 Mining Drones and 1 Maintenance Drone\./); assert.deepEqual(planner.p.minimum, { survey_drone: 2, mining_drone: 2, maintenance_drone: 1 });
+  assert.match((await tell('foothold berta with 3 survey drones and 3 mining drones')).text, /First it prints 1 FTL Relay and 2 Survey Drones and 1 Mining Drone /); await tell('foothold berta with 3 survey drones and 3 mining drones', true); await run(500);
+  assert.equal(planner.p.foothold, null); assert.deepEqual(at(XB), ['mining_drone', 'mining_drone', 'survey_drone', 'survey_drone']); assert.deepEqual([...new Set(at(ZB))], ['mining_drone', 'survey_drone']); assert.equal(w.dev.filter(d => star(d.location) === Z && d.device_type === 'survey_drone').length, 3); assert.equal(at(ZB).filter(x => x === 'mining_drone').length, 3);
+  assert.match((await tell('keep at least 0 mining drones')).text, /^Every system keeps at least 2 Survey Drones and 1 Maintenance Drone\./); assert.match((await tell('keep at least many drones')).text, /^Name the drones/); assert.ok(!moves().some(x => /problem/.test(x)));
+});
+test('who stays: busy and older ones, never what is on its way out', () => {
+  const p = { minimum: { mining_drone: 2, maintenance_drone: 1 }, foothold: { star: Z, fetch: [] } }, m = (o, more) => device('mining_drone', o, more), busy = { status: 'mining', mining: { resource_type: 'carbon' } }, l = [m(XB), m(XB, busy), m(XB, busy), m(B, busy), m(B, { ...busy, delivery: Z }), m(null, { status: 'travelling', travel: { destination: 'ANNA-1' } }), device('maintenance_drone', B, { status: 'repairing', created_at: iso(9e11) }), device('maintenance_drone', B, { created_at: iso(8e11) }), device('survey_drone', B)];
+  const names = () => [...staying(p, l)].map(c => l.findIndex(d => d.device_code === c)).sort(); assert.deepEqual(names(), [1, 2, 3, 7]); p.foothold.fetch = [l[1].device_code]; assert.deepEqual(names(), [2, 3, 5, 7]); p.minimum = {}; assert.deepEqual(names(), []);
+});

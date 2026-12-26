@@ -18,7 +18,7 @@ export const carriers = (p, devices, beacon = false) => devices.filter(d => can(
 // Several orders share one carrier: p.delivery is being worked on, p.deliveries wait. Result: device code and the place it is meant for.
 export const orders = p => [p.delivery, ...(p.deliveries || [])].filter(Boolean);
 // Prints that go along with the vessel to a foothold: the first ones of a kind since that order, as many as it counts on. So a delivery and a foothold never wait for the same drone.
-const forFoothold = (p, devices, t) => { const k = p.foothold, n = (k && k.print && k.print[t]) || 0; return n ? devices.filter(d => d.device_type === t && Date.parse(d.created_at) >= k.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at)).slice(0, n) : []; };
+export const forFoothold = (p, devices, t) => { const k = p.foothold, n = (k && k.print && k.print[t]) || 0; return n ? devices.filter(d => d.device_type === t && Date.parse(d.created_at) >= k.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at)).slice(0, n) : []; };
 export const footholdWaits = (p, devices, t) => ((p.foothold && p.foothold.print) || {})[t] ? p.foothold.print[t] - forFoothold(p, devices, t).length : 0;
 // Prints of a kind that the deliveries still wait for: without what is assigned, picked or hanging on a carrier already
 export const owed = (p, devices, t) => orders(p).reduce((n, a) => n + Math.max(0, (a.open[t] || 0) - new Set([...Object.keys(a.fetch || {}).filter(c => a.fetch[c] === t), ...devices.filter(d => d.device_type === t && (d.delivery === a.star || aboard(d, a.carrier))).map(code)]).size), 0);

@@ -2,7 +2,7 @@
 // It prints what is missing first. Otherwise it takes drones with nothing to do, from other systems on the way too. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
-import { orders, owed, footholdWaits } from './delivery.js';
+import { orders, owed, footholdWaits, forFoothold } from './delivery.js';
 
 export const KIT = { ftl_relay: 1, survey_drone: 3, maintenance_drone: 1, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
 const TYPES = Object.keys(KIT), PATIENCE = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
@@ -13,6 +13,7 @@ const missing = (k, s, t) => Math.max(0, (k.kit[t] || 0) - onBoard(s, t).length)
 // What nobody needs may come along: nothing the user has placed, an AMI steers, keeps a site open or is being repaired
 export function free(p, d, who) {
   const c = code(d), k = p.foothold || {}; if (!KIT[d.device_type] || (d.replicant_code && d.replicant_code !== who) || !d.location || d.travel || d.delivery || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.pinned[c] || p.repairs.includes(c) || (p.running || {}).code === c || (p.salvage && p.salvage.codes.includes(c)) || ((k.refused || {})[c] || 0) >= 3) return false;
+  if (d.stays) return false; // part of the minimum its system keeps
   if (d.device_type === 'maintenance_drone' && !(k.since && Date.parse(d.created_at) >= k.since)) return false; // the others look after their own system, or the base
   return isIdle(d) || (d.device_type === 'mining_drone' && !!d.mining);
 }
@@ -26,6 +27,16 @@ export function pickDrones(p, s, t, n) {
   const count = {}; for (const d of s.devices) if (d.device_type === t && d.location) count[d.location] = (count[d.location] || 0) + 1;
   return s.devices.filter(d => d.device_type === t && free(p, d, s.E.code)).sort((a, b) => count[b.location] - count[a.location] || isIdle(b) - isIdle(a)).slice(0, Math.max(0, n));
 }
+// The minimum every system keeps (p.minimum, the user's wish): these many of a kind are never taken to another system. Whoever is busy or was there first stays, so that free and new ones can go. What is printed for a foothold or belongs to a delivery does not count.
+export const MINIMUM = { survey_drone: 2, mining_drone: 2, maintenance_drone: 1 };
+export function staying(p, devices) {
+  const out = new Set(), min = p.minimum || {}, groups = {}, printed = new Set(Object.keys(min).flatMap(t => forFoothold(p, devices, t)).map(code));
+  for (const d of devices) { const place = d.travel ? d.travel.final_destination || d.travel.destination : d.location; if (min[d.device_type] > 0 && place && !d.delivery && !printed.has(code(d)) && !d.stowed_in_device_code && !d.attached_to_device_code) (groups[d.device_type + ' ' + M.starOf(place)] ||= []).push(d); }
+  const last = d => (chosen(p, code(d)) ? 2 : 0) + (d.device_type !== 'maintenance_drone' && isIdle(d) ? 1 : 0);
+  for (const l of Object.values(groups)) for (const d of l.sort((a, b) => last(a) - last(b) || String(a.created_at || '').localeCompare(String(b.created_at || ''))).slice(0, min[l[0].device_type])) out.add(code(d));
+  return out;
+}
+export const minimumText = p => Object.keys(MINIMUM).filter(t => (p.minimum || {})[t] > 0).map(t => piece(t, p.minimum[t])).join(', ').replace(/, (?!.*, )/, ' and ');
 // What gets no other order meanwhile: here, what is loaded in a moment, and in other systems the picked Survey Drones, because a search once started would hold them for over an hour. Picked Mining Drones keep mining until the vessel comes.
 // If the picked ones are not enough, what stands free here is added, such as new prints, and busy ones last.
 export function earmark(p, E, devices) {

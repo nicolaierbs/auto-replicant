@@ -50,7 +50,7 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
     return {};
   };
   const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'delivery-')), 'state.json'), () => w.t); sp.live = true; sp.d.goal = null;
-  const planner = new Planner(sp); Object.assign(planner.p, { place: B, on: true, auto: {} }); const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
+  const planner = new Planner(sp); Object.assign(planner.p, { place: B, on: true, auto: {}, minimum: {} }); const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const run = async n => { for (let i = 0; i < n; i++) { w.t += 10000; for (const d of w.dev) if (d.travel && Date.parse(d.travel.arrives_at) <= w.t) Object.assign(d, { location: d.travel.destination, travel: null, status: 'idle' }); if (w.print && Date.parse(w.print.completes_at) <= w.t) { w.dev.push(device(w.print.device_type, B, { created_at: iso(w.t) })); w.print = null; } begin(); old(); await planner.tick(); } };
   const moves = () => w.post.filter(x => x[0] !== 'survey_drone' && x[1] !== undefined).map(x => x.filter(Boolean).join(' ')), at = o => w.dev.filter(d => d.location === o && /drone/.test(d.device_type)).map(d => d.device_type).sort();
   return { w, sp, planner, tell, run, moves, on: at, dev: c => w.dev.find(d => d.device_code === c) };
@@ -187,4 +187,10 @@ test('Maintenance Drones fly before Mining Drones, within an order and between o
   assert.deepEqual(u.w.post.filter(x => x[1] === 'attach').map(x => x[2]), ['maintenance_drone']);
   const d = (t, o) => ({ ...device(t, B), delivery: o }), order = (s, t) => ({ star: s, open: { [t]: 1 }, carrier: null }), p = { delivery: order('X', 'mining_drone'), deliveries: [order('Y', 'survey_drone'), order('Z', 'maintenance_drone')] }, s = { devices: [d('mining_drone', 'X'), d('survey_drone', 'Y'), d('maintenance_drone', 'Z')], remote: [] };
   rotate(p, s); assert.equal(p.delivery.star, 'Z'); rotate(p, s); assert.equal(p.delivery.star, 'Z', 'stays until it is done');
+});
+
+test('a delivery of existing drones leaves the minimum in their system', async () => {
+  const u = world({ dev: [1, 2, 3].map(() => device('mining_drone', 'ANNA-BELT-1')) }), { w, planner, tell } = u; planner.p.minimum = { mining_drone: 2 };
+  assert.match((await tell('deliver 2 mining drones from anna to home')).text, /picks up Mining Drone \w+ in ANNA .* More are not free there\. Every system keeps at least 2 Mining Drones\./); assert.equal(planner.p.delivery.open.mining_drone, 1);
+  await tell('cancel delivery'); w.dev.splice(w.dev.findIndex(d => d.device_type === 'mining_drone'), 1); assert.match((await tell('deliver 2 mining drones from anna to home')).text, /^I find no free Mining Drone in ANNA\. Every system keeps/);
 });
