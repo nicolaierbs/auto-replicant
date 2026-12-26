@@ -73,10 +73,11 @@ export function mengenAus(text) {
 export function leseTransport(text) { const m = String(text).trim().replace(/[.!?]+$/, '').match(FORM), was = m && mengenAus(m[1]); return was && [m[2], m[3]].every(o => o.split(/\s+/).length < 4) ? { was, von: m[2], nach: m[3] } : null; }
 
 // --- Hilfsgesuche ---
+export function lerneGesuch(p, g) { const k = [g.criteria || {}].flat()[0] || {}, w = g.rewards || {}; if (g.designation && !p.hilfe[g.designation]) p.hilfe[g.designation] = { ort: g.location, titel: g.title, braucht: k.resources || {}, geraete: k.devices || [], lohn: [mengen(w.resources || {}), w.xp ? w.xp + ' XP' : ''].filter(Boolean).join(' and '), erledigt: false }; }
 export function lerneHilfe(p, ereignisse) {
   for (const e of ereignisse.slice().reverse()) {
     const b = e.payload || {}, g = e.event === 'event.discovered' ? b : (b.report || {}).location_event;
-    if (g && g.designation && !p.hilfe[g.designation]) { const k = (g.criteria || [])[0] || {}, w = g.rewards || {}; p.hilfe[g.designation] = { ort: g.location, titel: g.title, braucht: k.resources || {}, geraete: k.devices || [], lohn: [mengen(w.resources || {}), w.xp ? w.xp + ' XP' : ''].filter(Boolean).join(' and '), erledigt: false }; }
+    if (g) lerneGesuch(p, g);
     if (e.event === 'event.completed' && p.hilfe[b.designation]) p.hilfe[b.designation].erledigt = true;
   }
 }

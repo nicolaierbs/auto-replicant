@@ -358,7 +358,7 @@ function drawJobs() {
     ${p.abflug ? order('Departure to ' + p.abflug, 'once the printer is done', 'stay', 'Stay here') : ''}
     ${p.helfen ? order('Complete “' + p.helfen.titel + '” at ' + p.helfen.ort, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}
     ${p.kundschaft ? order('Scouting tour', p.kundschaft, 'cancel scouting', 'Cancel') : ''}
-    ${p.lieferung ? order('Drones for ' + p.lieferung.stern, p.lieferung.text, 'cancel delivery', 'Cancel') : ''}
+    ${(p.lieferungen || []).map(x => order((x.bake ? 'FTL Beacon for ' : 'Drones for ') + x.stern, x.text, 'cancel delivery to ' + x.stern, 'Cancel'))}
     ${p.stuetzpunkt ? order('Foothold at ' + p.stuetzpunkt.stern, p.stuetzpunkt.text, 'cancel foothold', 'Cancel') : ''}
     ${(p.ziele || []).length > 1 ? html`<div><h3>Goals</h3>${p.ziele.map((z, i) => html`<div class="job"><span><b>${typeName(z.typ)}</b> <small>${z.druckt ? html`Being printed until ${when(z.druckt)}` : z.fehlt ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.fehlt : 'All materials are here'}</small></span></div>`)}</div>` : ''}
     ${p.transporte.length ? html`<div><h3>Transports</h3>${p.transporte.map(a => html`<div class="job"><span>${a.von} to ${a.nach} <small>${[a.fern ? 'automatic supply' : a.pflege ? 'hub upkeep' : '', a.geliefert ? 'delivered ' + a.geliefert : ''].filter(Boolean).join(', ')}</small></span><span>${a.offen ? a.offen + ' to load' : 'last load on the way'}</span></div>`)}</div>` : ''}

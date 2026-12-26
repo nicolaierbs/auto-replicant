@@ -8,7 +8,7 @@ import { worauf } from './replicate.js';
 import { lauf, route, systeme, HOECHSTENS, MIN_JE_LY } from './scout.js';
 import { SATZ, REICHWEITE, stueck, aussuchen, bestand, minertext } from './foothold.js';
 import { naechster, punkt, warte, laeuft } from './hub-move.js';
-import { leseLieferung, nochZu, sternName } from './delivery.js';
+import { leseLieferung, leseBaken, nochZu, sternName, auftraege } from './delivery.js';
 import { menge, istTransporter, frei, leseTransport, fehlt, kannHin, sternweit, uebergeben } from './transport.js';
 
 export const HILFE = [
@@ -23,7 +23,7 @@ export const HILFE = [
   'Requests: complete planet 4 (handed over as soon as your vessel and the materials are there), cancel complete',
   'Automatic, each on or off: explore, finish sites, print searchers (new Survey Drones when all are busy), drop sites (that hold nothing you lack), auto repair, auto salvage, auto transport, auto supply (from other star systems), auto upkeep (of your System Hubs), stay awake (for example “auto repair off”)',
   'Scout: scout (your vessel visits all unexplored systems and scans them), scout ARAELAR and EELDUNYR, cancel scouting, systems (compares the scanned ones)',
-  'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, cancel foothold, footholds (lists yours), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), cancel delivery',
+  'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, cancel foothold, footholds (lists yours), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), place FTL beacons at HALPLON-4 and CERKEUS-3 (tell you when the locals ask for help), cancel delivery, cancel delivery to ALUBIANA',
   'Travel: stay (cancels a planned departure), travel to belt, travel 7FC3A741 to planet 2',
   'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
@@ -60,7 +60,7 @@ export function nenne(text, alle) {
 }
 
 // Was eine Eingabe am Plan ändern kann. Verschiebt sich hier etwas, war es eine Entscheidung und kommt ins Protokoll.
-const abdruck = (p, ziel) => JSON.stringify([ziel, p.fern, p.an, p.drucke, p.reparaturen, (p.transporte || []).map(a => [a.id, a.offen]), p.auto, p.fest, p.abflug, p.helfen, p.kundschaft && p.kundschaft.offen, p.stuetzpunkt && [p.stuetzpunkt.stern, p.stuetzpunkt.satz], p.lieferung && [p.lieferung.stern, p.lieferung.offen], p.klon, p.umzug && [p.umzug.ziel, p.umzug.fertig], p.bergung, p.weg]);
+const abdruck = (p, ziel) => JSON.stringify([ziel, p.fern, p.an, p.drucke, p.reparaturen, (p.transporte || []).map(a => [a.id, a.offen]), p.auto, p.fest, p.abflug, p.helfen, p.kundschaft && p.kundschaft.offen, p.stuetzpunkt && [p.stuetzpunkt.stern, p.stuetzpunkt.satz], auftraege(p).map(a => [a.stern, a.offen]), p.klon, p.umzug && [p.umzug.ziel, p.umzug.fertig], p.bergung, p.weg]);
 export async function befehl(roh, k) {
   const pr = k.sp.protokoll; if (!pr) return ausfuehren(roh, k);
   return pr.auftrag(String(roh || '').trim().slice(0, 400), !!k.ok, () => abdruck(k.planer.p, k.sp.d.ziel), () => ausfuehren(roh, k));
@@ -100,32 +100,47 @@ async function ausfuehren(roh, { sp, planer, ok = false }) {
     if (e && !codes.length) { const ein = m[2] === 'on'; p.auto = { ...p.auto, [e[0]]: ein }; if (ein && ohneAuftrag(p) && !p.grund) Object.assign(p, { an: true, ort: p.ort || s.ort }); sp.sichern(); return { text: (ein ? 'On: ' : 'Off: ') + e[2] + '.' + (p.an ? '' : ' The plan is paused, type “resume” to continue it.') }; }
   }
 
-  if (/^(?:stop|cancel|end) (?:the )?deliver(?:y|ies)$/.test(k)) {
-    const a = p.lieferung; if (!a) return { text: 'No delivery is running.' }; for (const t in a.offen) a.offen[t] = s.geraete.filter(d => d.device_type === t && d.attached_to_device_code && d.attached_to_device_code === a.traeger).length; a.holen = {};
+  if ((m = text.match(/^(?:stop|cancel|end)\s+(?:the\s+|all\s+)*deliver(?:y|ies)(?:\s+(?:to|for)\s+(\S+?))?[.!]?$/i))) {
+    const l = auftraege(p), nur = m[1] && sternName(m[1], l.map(x => x.stern)), a = p.lieferung; if (!l.length) return { text: 'No delivery is running.' }; if (nur && !l.some(x => x.stern === nur)) return { text: 'No delivery to ' + nur + ' is running.' };
+    p.lieferungen = nur ? (p.lieferungen || []).filter(x => x.stern !== nur) : []; if (!a || (nur && a.stern !== nur)) { sp.sichern(); return { text: 'The delivery to ' + nur + ' is called off. Prints on the list stay on it.' }; } for (const t in a.offen) a.offen[t] = s.geraete.filter(d => d.device_type === t && d.attached_to_device_code && d.attached_to_device_code === a.traeger).length; a.holen = {};
     const noch = nochZu(a.offen); if (!noch && !(a.leihe || []).length && !(a.streife || []).length && !a.traeger) p.lieferung = null; sp.sichern(); return { text: 'The delivery to ' + a.stern + ' is called off. ' + (noch ? 'What is on the way still arrives. ' : '') + 'Prints on the list stay on it.' };
   }
   if (/^(?:re-?scan (?:all |the |my )*planets|scan (?:all |the |my )*planets again)$/.test(k)) { // sonst täglich bei Bewohnten, alle drei Tage bei den übrigen
     const l = Object.values(p.scans ||= {}); for (const x of l) x.t = 0; sp.sichern();
     return { text: 'Free Survey Drones scan your ' + l.length + ' known planets again, one drone at a time in each system. Drones that hold a site open or are searching finish that first.' + (p.auto.erkunden ? '' : ' Type “explore on”, it is off at the moment.') + (p.an ? '' : an) };
   }
+  const baken = leseBaken(text); if (baken) { // Ein FTL Beacon hat keinen Antrieb und braucht nichts weiter: hinbringen, abkoppeln, es sendet
+    const alle = bestand(p, s, sp.jetzt()), heim = p.ort || s.ort, neu = [], nein = [];
+    if (![...geraete, ...s.fern].some(d => ['surge', 'attach'].every(f => (d.features || []).includes(f)))) return { text: 'That needs a Surge Plate, and you have none. Type “print surge plate”.' }; if (!s.kosten.ftl_beacon) return { text: 'You have no blueprint for an FTL Beacon yet.' };
+    for (const x of baken) {
+      const pl = x.match(/^planet\s+(\d+)$/i), [st, ...rest] = (pl ? M.starOf(heim) + '-' + pl[1] : x).toUpperCase().split('-'), stern = sternName(st, alle.map(q => q.stern)), ort = [stern, ...rest].join('-'), da = alle.find(q => q.stern === stern);
+      if (!rest.length || /\s/.test(ort)) nein.push('“' + x + '” is not a planet or moon, name one like ' + M.starOf(heim) + '-4.'); else if (!da || !da.netz.length) nein.push('I can’t reach ' + ort + ', there is no FTL Relay of yours in ' + stern + '.');
+      else if ([...geraete, ...s.fern].some(d => d.device_type === 'ftl_beacon' && d.location === ort)) nein.push(ort + ' has a beacon already.'); else if (auftraege(p).some(q => q.stern === ort) || neu.includes(ort)) nein.push('A beacon for ' + ort + ' is ordered already.');
+      else if (!await sp.get('/locations/' + ort).catch(() => null)) nein.push('The game knows no place called ' + ort + '.'); else neu.push(ort);
+    }
+    for (const ort of neu) { const a = { stern: ort, ziel: ort, heim, bake: true, offen: { ftl_beacon: 1 }, geliefert: {}, traeger: null, leihe: [], seit: sp.jetzt() }; p.lieferung ? (p.lieferungen ||= []).push(a) : p.lieferung = a; await planer.dazu('ftl_beacon', true); }
+    sp.sichern(); return { text: [neu.length ? (neu.length > 1 ? neu.length + ' FTL Beacons are' : 'An FTL Beacon is') + ' next on the print list. A Surge Plate takes ' + (neu.length > 1 ? 'them' : 'it') + ' to ' + neu.join(' and ') + ' before any other delivery. Type “cancel delivery to ' + neu[0] + '” to call it off.' : '', ...nein].filter(Boolean).join(' ') + (p.an ? '' : an) };
+  }
   const lief = leseLieferung(text); if (lief) { // Neu Gedrucktes mit der Surge Plate zu einem Stützpunkt
     const alle = bestand(p, s, sp.jetzt()), heim = p.ort || s.ort, namen = alle.map(q => q.stern); lief.stern = sternName(lief.stern, namen); if (lief.von) lief.von = sternName(lief.von, namen); const x = alle.find(q => q.stern === lief.stern);
     if (x && x.basis && lief.druck) { for (const [t, n] of Object.entries(lief.was)) for (let i = 0; i < n; i++) await planer.dazu(t); return { text: nochZu(lief.was) + ' added to the print list.' + (p.an ? '' : an) }; }
     if (lief.von === lief.stern) return { text: 'They are in ' + lief.stern + ' already.' };
     if (!x || (x.basis && !lief.von) || !x.netz.length) return { text: lief.stern + (x && x.basis ? ' is your base, and new drones are printed there already.' : ' has no foothold of yours yet. Type “foothold ' + lief.stern + '” to set one up.') };
-    if (p.lieferung && p.lieferung.stern !== lief.stern) return { text: 'A delivery to ' + p.lieferung.stern + ' is still running, ' + (nochZu(p.lieferung.offen) || 'nothing') + ' to go. Type “cancel delivery” first, or wait until it is done.' };
     const traeger = [...geraete, ...s.fern].find(d => ['surge', 'attach'].every(f => (d.features || []).includes(f))); if (!traeger) return { text: 'That needs a Surge Plate, and you have none. Type “print surge plate”.' };
     const guertel = (M.stations(await sp.get('/locations/' + lief.stern).catch(() => null)).find(q => q.belt) || {}).code; if (!guertel) return { text: 'I know no belt in ' + lief.stern + ', so there is nowhere to set the drones down.' };
-    const a = p.lieferung ||= { stern: lief.stern, ziel: guertel, heim, offen: {}, geliefert: {}, traeger: null, leihe: [], seit: sp.jetzt() }, druck = []; let schon = 0;
+    const vorher = auftraege(p).find(q => q.stern === lief.stern), a = vorher || { stern: lief.stern, ziel: guertel, heim, offen: {}, geliefert: {}, traeger: null, leihe: [], seit: sp.jetzt() }, druck = [], reihe = !vorher && p.lieferung ? ' The delivery to ' + p.lieferung.stern + ' shares the Surge Plate with it.' : ''; let schon = 0; const merken = () => { if (!vorher) p.lieferung ? (p.lieferungen ||= []).push(a) : p.lieferung = a; };
     if (lief.von) { // Vorhandene Drohnen aus einem anderen System: zuerst, wer dort gerade nichts zu tun hat
       const holen = a.holen ||= {}, dort = { ...s, geraete: geraete.filter(d => M.starOf(d.location) === lief.von && !d.lieferung && !d.controller_device_code) }, w = Object.entries(lief.was).flatMap(([t, n]) => aussuchen(p, dort, t, n)), soll = Object.values(lief.was).reduce((n, m) => n + m, 0);
-      if (!w.length) { if (!nochZu(a.offen) && !a.traeger) p.lieferung = null; return { text: 'I find no free ' + Object.keys(lief.was).map(M.typeName).join(' or ') + ' in ' + lief.von + '.' }; }
-      for (const d of w) { holen[d.device_code] = d.device_type; a.offen[d.device_type] = (a.offen[d.device_type] || 0) + 1; } sp.sichern();
-      return { text: M.typeName(traeger.device_type) + ' ' + traeger.device_code + ' picks up ' + w.map(d => M.typeName(d.device_type) + ' ' + d.device_code).join(', ') + ' in ' + lief.von + ' and takes ' + (w.length === 1 ? 'it' : 'them') + ' to ' + a.ziel + ((traeger.attach_capacity || 1) === 1 && w.length > 1 ? ', one per flight' : '') + '.' + (w.length < soll ? ' More are not free there.' : '') + ' Type “cancel delivery” to call it off.' + (p.an ? '' : an) };
+      if (!w.length) return { text: 'I find no free ' + Object.keys(lief.was).map(M.typeName).join(' or ') + ' in ' + lief.von + '.' };
+      for (const d of w) { holen[d.device_code] = d.device_type; a.offen[d.device_type] = (a.offen[d.device_type] || 0) + 1; } merken(); sp.sichern();
+      return { text: M.typeName(traeger.device_type) + ' ' + traeger.device_code + ' picks up ' + w.map(d => M.typeName(d.device_type) + ' ' + d.device_code).join(', ') + ' in ' + lief.von + ' and takes ' + (w.length === 1 ? 'it' : 'them') + ' to ' + a.ziel + ((traeger.attach_capacity || 1) === 1 && w.length > 1 ? ', one per flight' : '') + '.' + (w.length < soll ? ' More are not free there.' : '') + reihe + ' Type “cancel delivery” to call it off.' + (p.an ? '' : an) };
     }
-    for (const [t, n] of Object.entries(lief.was)) { a.offen[t] = (a.offen[t] || 0) + n; const da = p.drucke.filter(q => q === t).length + s.laeuft.filter(q => q.typ === t).length + Object.values(a.holen || {}).filter(q => q === t).length + geraete.filter(d => d.device_type === t && !(a.holen || {})[d.device_code] && (d.lieferung || (a.traeger && d.attached_to_device_code === a.traeger))).length; schon += Math.min(n, Math.max(0, da - (a.offen[t] - n))); for (let i = da; i < a.offen[t]; i++) druck.push(t); }
+    merken(); for (const [t, n] of Object.entries(lief.was)) { // Gedruckt wird nur, was für alle Lieferungen zusammen noch fehlt
+      a.offen[t] = (a.offen[t] || 0) + n; const l = auftraege(p), holen = Object.assign({}, ...l.map(q => q.holen || {})), soll = l.reduce((m, q) => m + (q.offen[t] || 0), 0);
+      const da = p.drucke.filter(q => q === t).length + s.laeuft.filter(q => q.typ === t).length + Object.values(holen).filter(q => q === t).length + geraete.filter(d => d.device_type === t && !holen[d.device_code] && (d.lieferung || l.some(q => q.traeger && d.attached_to_device_code === q.traeger))).length, neu = Math.min(n, Math.max(0, soll - da)); schon += n - neu; for (let i = 0; i < neu; i++) druck.push(t);
+    }
     if (druck.length) { if (ohneAuftrag(p)) Object.assign(p, { an: true, grund: '', ort: basis(p, s.ort) || p.ort }); const i = p.drucke.findIndex(t => (s.dauer[t] || 0) > 3600); p.drucke.splice(i < 0 ? p.drucke.length : i, 0, ...druck); } sp.sichern();
-    return { text: M.typeName(traeger.device_type) + ' ' + traeger.device_code + ' takes ' + nochZu(a.offen) + ' from ' + heim + ' to ' + guertel + ' as they are printed' + ((traeger.attach_capacity || 1) === 1 ? ', one per flight' : '') + '. ' + (schon ? schon + ' of them ' + (schon === 1 ? 'was' : 'were') + ' on the print list already. ' : '') + (druck.length ? druck.length + ' more ' + (druck.length === 1 ? 'is' : 'are') + ' on it now. ' : '') + ((traeger.attached_devices || []).length ? 'The transporter on it waits at the base during a delivery. ' : '') + 'Type “cancel delivery” to call it off.' + (p.an ? '' : an) };
+    return { text: M.typeName(traeger.device_type) + ' ' + traeger.device_code + ' takes ' + nochZu(a.offen) + ' from ' + heim + ' to ' + guertel + ' as they are printed' + ((traeger.attach_capacity || 1) === 1 ? ', one per flight' : '') + '. ' + (schon ? schon + ' of them ' + (schon === 1 ? 'was' : 'were') + ' on the print list already. ' : '') + (druck.length ? druck.length + ' more ' + (druck.length === 1 ? 'is' : 'are') + ' on it now. ' : '') + ((traeger.attached_devices || []).length ? 'The transporter on it waits at the base during a delivery. ' : '') + (reihe ? reihe.trim() + ' ' : '') + 'Type “cancel delivery” to call it off.' + (p.an ? '' : an) };
   }
 
   if ((m = k.match(/^(?:print|build|queue|add)\s+(.+)$/)) && !/^(queue|list|plan)$/.test(m[1])) {

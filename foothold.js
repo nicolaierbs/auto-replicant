@@ -2,6 +2,7 @@
 // Was fehlt, druckt es vorher. Sonst nimmt es Drohnen, die nichts zu tun haben, auch aus anderen Systemen auf dem Weg. Jeder Schritt richtet sich nach dem, was der Server meldet, deshalb übersteht der Auftrag Neustarts und verlorene Antworten.
 import * as M from './dashboard/model.js';
 import { laeuft } from './hub-move.js';
+import { auftraege } from './delivery.js';
 
 export const SATZ = { ftl_relay: 1, survey_drone: 3, mining_drone: 4 }, REICHWEITE = 7.5; // Lichtjahre zwischen zwei FTL Relays
 const TYPEN = Object.keys(SATZ), GEDULD = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
@@ -93,7 +94,7 @@ const WICHTIG = /^(survey_drone|system_hub|system_ward|autofactory)$/;
 export const minertext = m => stueck('mining_drone', m.zahl) + (m.zahl ? ', ' + (m.baut === m.zahl ? 'all' : m.baut || 'none') + ' mining' : '') + (m.kommt ? ', ' + m.kommt + ' to come' : '');
 export function bestand(p, s, jetzt) {
   const alle = [...s.geraete, ...s.fern], heim = M.starOf(p.ort || s.hier), l = new Map(), ort = d => d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || null;
-  const zugang = (stern, t) => p.lieferung && p.lieferung.stern === stern ? p.lieferung.offen[t] || 0 : 0; // was die Surge Plate noch bringt
+  const zugang = (stern, t) => auftraege(p).reduce((n, a) => n + (a.stern === stern ? a.offen[t] || 0 : 0), 0); // was die Surge Plate noch bringt
   const miner = stern => { const w = alle.filter(d => d.device_type === 'mining_drone' && !d.stowed_in_device_code && M.starOf(ort(d)) === stern), k = p.stuetzpunkt; return { zahl: w.length, baut: w.filter(d => d.mining && !d.travel).length, kommt: (k && k.stern === stern ? Math.max(0, (k.satz.mining_drone || 0) - w.length) : 0) + Math.max(0, zugang(stern, 'mining_drone') - w.filter(d => d.attached_to_device_code && d.attached_to_device_code === (p.lieferung || {}).traeger).length) }; }; // was schon hinfliegt, steht in der Zahl
   if (heim) l.set(heim, { netz: [] }); for (const d of alle) if (/^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && laeuft(d)) { const x = M.starOf(d.location); if (!l.has(x)) l.set(x, { netz: [] }); l.get(x).netz.push(M.typeName(d.device_type) + ' at ' + d.location); }
   const aus = [...l].map(([stern, x]) => {

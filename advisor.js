@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import * as M from './dashboard/model.js';
 import { befehl } from './commands.js';
 import { leseTransport } from './transport.js';
-import { leseLieferung } from './delivery.js';
+import { leseLieferung, leseBaken } from './delivery.js';
 import { AUTO } from './automation.js';
 import { summe, mengen } from './planner.js';
 
@@ -24,6 +24,7 @@ const BEFEHLE = `- print TYPE | print 2 TYPE | print TYPE next: add to the print
 - scout | scout STAR and STAR | scout 3: the vessel visits all unexplored stars, the named ones or the nearest 3 on the shortest route, scans each system and returns to the base. Meanwhile the other devices keep working but get no new orders, because the vessel has no link to them from a system without an FTL Relay. It starts after prints, a planned departure and a planned handover. The player is asked to confirm. cancel scouting. systems: compares the scanned systems, use it to choose a place for a new foothold
 - foothold STAR | foothold STAR with 3 survey drones and 4 mining drones: the vessel takes an FTL Relay and these drones to a scanned system, switches the relay on, sets the drones down at the belt and returns to the base. It prints what is missing first and otherwise takes free drones, also from other systems. The player is asked to confirm. cancel foothold. footholds: lists all systems with a foothold
 - deliver 3 survey drones and 5 mining drones to STAR: prints them at the base, and a Surge Plate takes them to the belt of a system with a foothold, one per flight, without the vessel. Maintenance Drones too, they go on patrol there. Drones of that kind already on the print list count. deliver 2 mining drones from STAR to STAR: prints nothing, the Surge Plate moves drones that are free in the first system. Use it whenever the player wants drones printed for or at another system, nothing can be printed there. cancel delivery
+- place FTL beacons at PLACE and PLACE: prints them next, and a Surge Plate sets them down at those planets. A beacon reports whenever the inhabitants ask for help again
 - rescan planets: free Survey Drones scan all known planets again, for new requests from inhabitants or salvage. This happens by itself every day where intelligent life lives and every 3 days elsewhere
 - search: a Survey Drone at a belt looks for a new resource site
 - travel to PLACE: moves the vessel, the player is asked to confirm. While it prints, it leaves after that print. stay: cancels a planned departure. travel CODE to PLACE: moves one device
@@ -72,7 +73,7 @@ ${WISSEN}`;
 
 export const finde = () => [join(homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(existsSync) || null;
 // Lange Sätze gehören zu Claude: sonst reagiert ein einzelnes Stichwort falsch. Gerätecodes zählen nicht mit.
-export const istFrei = text => !leseTransport(text) && !leseLieferung(text) && !/^(goals?|give|hand over|scout|complete|foothold|(set ?up|establish) (an? |the )?(new |next |first )?foothold)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
+export const istFrei = text => !leseTransport(text) && !leseLieferung(text) && !leseBaken(text) && !/^(goals?|give|hand over|scout|complete|foothold|(set ?up|establish) (an? |the )?(new |next |first )?foothold)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
 
 export class Berater {
   constructor({ pfad = finde(), frist = 90000, modell = process.env.LEITSTAND_MODELL || 'sonnet' } = {}) { this.pfad = pfad; this.frist = frist; this.modell = modell; this.ordner = null; this.laeuft = false; }

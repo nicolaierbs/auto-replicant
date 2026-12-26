@@ -8,10 +8,10 @@ import { Speicher } from '../store.js';
 import { Planer } from '../planner.js';
 import { befehl } from '../commands.js';
 import { istFrei } from '../advisor.js';
-import { leseLieferung, nochZu, naechsteLieferung, sternName } from '../delivery.js';
+import { leseLieferung, nochZu, naechsteLieferung, sternName, leseBaken } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), stern = o => String(o || '').split('-')[0];
-const KOST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
+const KOST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], ftl_beacon: [100, { conductive: 15 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
 let nr = 0; const T0 = Date.parse('2026-01-01T10:00:00Z'), geraet = (typ, ort, mehr = {}) => ({ device_code: (0xE0000000 + ++nr).toString(16).toUpperCase(), device_type: typ, status: 'idle', location: ort, stowed_in_device_code: null, attached_to_device_code: null, controller_device_code: null, operational_capacity: 100, replicant_code: ME, features: [], created_at: iso(T0 - 9e7), ...mehr });
 function welt({ dev = [], conductive = 5000, plate = 1, lager = {} } = {}) {
   const w = { t: T0, post: [], print: null, wartet: null, lager: { [B]: { structural: 5000, conductive }, ...lager } };
@@ -24,7 +24,8 @@ function welt({ dev = [], conductive = 5000, plate = 1, lager = {} } = {}) {
     if (p.startsWith('/inventory')) return { locations: Object.entries(w.lager).map(([location, items]) => ({ location, items: { ...items } })) };
     if (p === '/tutorials') return { tutorials: [] };
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]);
-    if (p.startsWith('/locations/')) return { resource_sites: [] };
+    if (p === '/locations/HOME-9') throw new Error('Location not found'); if (p.startsWith('/locations/')) return { resource_sites: [] };
+    if (p.startsWith('/accounts/events')) { w.asked = (w.asked || 0) + 1; return { events: w.requests || [] }; }
     if (p.startsWith('/devices?')) return { devices: structuredClone(w.dev.map(d => d.features.includes('attach') ? { ...d, attached_devices: dran(d).map(x => ({ device_code: x.device_code, device_type: x.device_type })) } : d)) };
     return { name: 'T-1', location: B, travel: null, hosted_device_code: SHIP, printing: w.print, print_queue: w.wartet ? [{ device_type: w.wartet }] : [] };
   };
@@ -76,7 +77,7 @@ test('eine Maintenance Drone kommt mit, repariert vorher nichts an der Basis und
   await lauf(180); const m = w.dev.find(d => d.device_type === 'maintenance_drone'); assert.equal(m.location, Z); assert.equal(m.ami_directive.name, 'patrol'); assert.equal(zuege().filter(x => /^maintenance_drone/.test(x)).length, 1); assert.equal(planer.p.lieferung, null); assert.equal(dev(HAUL).attached_to_device_code, PLATE); assert.deepEqual(klage(u), []);
 });
 test('ein Transporter, der gerade laden will, wird nicht leer nach Hause geholt', () => {
-  const plate = { device_code: PLATE, device_type: 'surge_plate', status: 'idle', location: Z, features: ['surge', 'attach'], attach_capacity: 1, attached_devices: [{ device_code: HAUL }] }, haul = { device_code: HAUL, device_type: 'transport_hauler', status: 'idle', location: Z, features: ['cruise', 'transport'], cargo_used: 0, attached_to_device_code: PLATE }, neu = { device_code: 'E1', device_type: 'mining_drone', status: 'reserved', location: B, features: [], lieferung: true };
+  const plate = { device_code: PLATE, device_type: 'surge_plate', status: 'idle', location: Z, features: ['surge', 'attach'], attach_capacity: 1, attached_devices: [{ device_code: HAUL }] }, haul = { device_code: HAUL, device_type: 'transport_hauler', status: 'idle', location: Z, features: ['cruise', 'transport'], cargo_used: 0, attached_to_device_code: PLATE }, neu = { device_code: 'E1', device_type: 'mining_drone', status: 'reserved', location: B, features: [], lieferung: 'ANNA' };
   const p = { lieferung: { stern: 'ANNA', ziel: Z, heim: B, offen: { mining_drone: 1 }, geliefert: {}, traeger: null, leihe: [] }, fest: {}, reparaturen: [], fracht: { [HAUL]: { job: 1, l: null } } }, s = { geraete: [plate, haul, neu], fern: [] };
   const n = naechsteLieferung(p, s); assert.equal(n.tun, undefined); assert.match(n.text, /waits until Surge Plate CCCCCCCC is free/); assert.equal(n.traeger, PLATE, 'vorgemerkt');
   p.fracht = {}; assert.deepEqual(naechsteLieferung(p, s).tun.slice(0, 2), [PLATE, { command: 'travel', destination: B }], 'ohne Auftrag kommt er gleich');
@@ -93,6 +94,29 @@ test('from: Abbrechen lässt Ausgesuchte stehen, wo sie sind', async () => {
 });
 test('rescan planets macht alle bekannten Planeten fällig und wird nicht als Lieferung gelesen', async () => {
   const { sag, planer } = welt(); planer.p.auto = { erkunden: true }; planer.p.scans = { 'HOME-1': { t: 5, stufe: 'none' }, 'HOME-2': { t: 9, stufe: 'intelligent' } }; for (const t of ['rescan planets', 'Scan all planets again']) { planer.p.scans['HOME-1'].t = 5; assert.match((await sag(t)).text, /your 2 known planets again/); assert.equal(planer.p.scans['HOME-1'].t, 0); } planer.p.auto.erkunden = false; assert.match((await sag('rescan planets')).text, /Type “explore on”/);
+});
+test('beacons go first, share the plate with a running delivery, and the hauler returns to it at the end', async () => {
+  const u = welt(), { w, planer, sag, lauf, an, dev } = u, beacons = () => w.dev.filter(d => d.device_type === 'ftl_beacon').map(d => d.location).sort();
+  await sag('deliver 3 survey drones to ANNA'); await lauf(40); assert.ok(dev(PLATE).travel, 'the first drone is on its way');
+  assert.match((await sag('place FTL Beacons at planet 2 and ANNA-1')).text, /2 FTL Beacons are next on the print list\. A Surge Plate takes them to HOME-2 and ANNA-1/); assert.deepEqual(planer.p.drucke.slice(0, 2), ['ftl_beacon', 'ftl_beacon']); assert.match((await sag('place a beacon at ANNA-1')).text, /ordered already/);
+  const b = await planer.bild(); assert.deepEqual(b.lieferungen.map(x => [x.stern, x.bake]), [['ANNA', false], ['HOME-2', true], ['ANNA-1', true]]); let before; for (let i = 0; i < 400 && planer.p.lieferung; i++) { await lauf(1); if (beacons().filter(x => /-[12]$/.test(x)).length === 2) before ??= an(Z).length; }
+  assert.ok(before < 3, 'both were set down before the last drone'); assert.deepEqual(beacons(), ['ANNA-1', 'HOME-2']); assert.equal(an(Z).length, 3); assert.equal(planer.p.lieferung, null); assert.deepEqual(planer.p.lieferungen, []); assert.equal(dev(HAUL).attached_to_device_code, PLATE); assert.equal(dev(PLATE).location, B); assert.deepEqual(klage(u), []); assert.match((await sag('place a beacon at ANNA-1')).text, /has a beacon already/);
+});
+test('with a second Surge Plate the hauler flies on during a delivery', async () => {
+  const u = welt(), { w, planer, sag, lauf, zuege, an, dev } = u; await sag('deliver 2 survey drones to ANNA'); await lauf(36); assert.equal(dev(HAUL).attached_to_device_code, null); const two = geraet('surge_plate', B, { features: ['surge', 'cruise', 'attach'], attach_capacity: 1 }); w.dev.push(two); await lauf(3);
+  assert.equal(dev(HAUL).attached_to_device_code, two.device_code); assert.equal(planer.p.lieferung.leihe.length, 0); await lauf(120); assert.equal(an(Z).length, 2); assert.equal(planer.p.lieferung, null); assert.equal(dev(HAUL).attached_to_device_code, two.device_code); assert.equal(dev(PLATE).location, B); assert.deepEqual(klage(u), []); assert.equal(zuege().filter(x => x === 'surge_plate attach transport_hauler').length, 1);
+});
+test('two deliveries at once: only what is missing is printed, and one can be cancelled alone', async () => {
+  const { planer, sag, lauf, an } = welt({ dev: [geraet('ftl_relay', 'CARLA-2-L4', { status: 'relaying' })] }); await sag('deliver 2 survey drones to ANNA'); assert.match((await sag('deliver 1 survey drone to CARLA')).text, /delivery to ANNA shares the Surge Plate/); assert.equal(planer.p.drucke.length, 3); await sag('deliver 1 survey drone to CARLA'); assert.equal(planer.p.drucke.length, 4); assert.equal(planer.p.lieferungen.length, 1);
+  assert.match((await sag('cancel delivery to Carla')).text, /delivery to CARLA is called off/); assert.equal(planer.p.lieferung.stern, 'ANNA'); assert.equal(planer.p.lieferungen.length, 0); assert.match((await sag('cancel delivery to HOME')).text, /No delivery to HOME/); await sag('deliver 1 survey drone to CARLA'); await lauf(330); assert.equal(an(Z).length, 2); assert.equal(an('CARLA-BELT-1').length, 1); assert.equal(planer.p.lieferung, null);
+});
+test('a new message makes the plan read the active requests once, but only with a beacon', async () => {
+  const u = welt(), { w, planer, sp, lauf } = u, msg = t => { sp.d.ereignisse = [{ event: 'message.new', created_at: iso(t), payload: {} }]; }; w.requests = [{ designation: 'ANNA-1-EVT-002', location: 'ANNA-1', title: 'Seed Shortage', criteria: { devices: [], resources: { carbon: 80 } }, rewards: { resources: { rares: 90 }, xp: 50 } }];
+  msg(w.t); await lauf(2); assert.equal(w.asked, undefined); w.dev.push(geraet('ftl_beacon', 'ANNA-1')); await lauf(3); assert.equal(w.asked, 1); assert.deepEqual(planer.p.hilfe['ANNA-1-EVT-002'].braucht, { carbon: 80 }); assert.equal(planer.p.hilfe['ANNA-1-EVT-002'].lohn, '90 Rares and 50 XP'); msg(w.t); await lauf(2); assert.equal(w.asked, 2);
+});
+test('what counts as a beacon order', async () => {
+  assert.deepEqual(leseBaken('Place FTL Beacons at HALPLON-4 and CERKEUS-3'), ['HALPLON-4', 'CERKEUS-3']); assert.deepEqual(leseBaken('print a beacon and deliver it to HALPLON-4'), ['HALPLON-4']); assert.deepEqual(leseBaken('put two beacons at A-1, B-2, and C-3'), ['A-1', 'B-2', 'C-3']); for (const t of ['print ftl beacon', 'deliver 2 mining drones to ANNA', 'why beacon']) assert.equal(leseBaken(t), null, t); assert.equal(istFrei('place FTL beacons at the planets HALPLON-4 and CERKEUS-3 please'), false);
+  const { sag, planer } = welt(); assert.match((await sag('place a beacon at ANNA')).text, /not a planet or moon/); assert.match((await sag('place a beacon at CARLA-1')).text, /no FTL Relay of yours in CARLA/); assert.match((await sag('place a beacon at HOME-9')).text, /no place called HOME-9/); assert.equal(planer.p.lieferung, null); assert.deepEqual(planer.p.drucke, []);
 });
 test('Verstehen und Rückfragen', async () => {
   assert.deepEqual(leseLieferung('At Alubiana, print 3 survey drones and 5 mining dreones'), { was: { survey_drone: 3, mining_drone: 5 }, stern: 'ALUBIANA', druck: true }); assert.deepEqual(leseLieferung('deliver two more survey drones to ANNA').was, { survey_drone: 2 }); assert.deepEqual(leseLieferung('Build a maintenance drone and deliver it to Alubiana'), { was: { maintenance_drone: 1 }, stern: 'ALUBIANA', druck: false }); assert.deepEqual(leseLieferung('deliver 2 mining drones from Cerkus to ALUBIANA'), { was: { mining_drone: 2 }, stern: 'ALUBIANA', von: 'CERKUS', druck: false }); assert.equal(leseLieferung('move 1 survey drone to ALUBIANA from CERKEUS-BELT-1').von, 'CERKEUS'); assert.equal(sternName('Cerkus', ['HALPLON', 'CERKEUS', 'ALUBIANA']), 'CERKEUS'); assert.equal(sternName('ANNE', ['ANNA', 'ANNI']), 'ANNE', 'nicht eindeutig'); for (const t of ['transport 40 conductive from CERKEUS to HALPLON', 'print 3 mining drones', 'bring 40 conductive to ANNA', 'print 2 mining drones on the vessel', 'deliver hub to ANNA']) assert.equal(leseLieferung(t), null, t); assert.equal(istFrei('deliver 3 survey drones and 5 mining drones to ALUBIANA'), false);
