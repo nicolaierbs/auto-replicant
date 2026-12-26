@@ -8,6 +8,7 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
+import { beaconless } from '../beacons.js';
 import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
@@ -223,6 +224,7 @@ test('auto beacons: every populated planet in reach gets exactly one, printed ne
 test('auto beacons: calling one off counts, a leftover goes along, and all can be ordered at once', async () => {
   const u = world(), { w, planner, tell, run } = u; planner.p.scans = { 'ANNA-1': { t: T0, level: 'spacefaring' } }; await tell('auto beacons on'); await run(9); assert.equal(planner.p.delivery.star, 'ANNA-1'); await tell('cancel delivery to ANNA-1'); await tell('remove ftl beacon'); const n = printed(u).length; await run(60); assert.equal(planner.p.delivery, null); assert.equal(planner.p.log.filter(x => /^An FTL Beacon will go/.test(x.text)).length, 1, 'not ordered again'); assert.equal(printed(u).length, n);
   const ask = 'Send FTL Beacons to all populated planets'; assert.equal(isFreeText(ask), false); w.dev = w.dev.filter(d => d.device_type !== 'ftl_beacon'); w.dev.push(device('ftl_beacon', B)); planner.p.scans['CARLA-1'] = { t: T0, level: 'intelligent' }; const before = printed(u).length, a = await tell(ask); assert.match(a.text, /takes it to ANNA-1 before any other delivery/); assert.match(a.text, /Out of reach until you have a foothold there: CARLA-1\./); assert.deepEqual(planner.p.prints, []); assert.deepEqual(planner.p.noBeacon, []);
+  const relays = [device('ftl_relay', 'ANNA-2-L4', { status: 'relaying' })], sp = { d: { responses: {} } }, p = { scans: { 'ANNA-1': { level: 'spacefaring' } } }; assert.deepEqual(beaconless(p, { present: false, devices: [], remote: relays }, sp), ['ANNA-1'], 'also while the vessel flies'); assert.deepEqual(beaconless(p, { present: true, devices: [], remote: relays }, sp), [], 'a relay without a link does not count');
   await run(90); assert.equal(printed(u).length, before); assert.deepEqual(w.dev.filter(d => d.device_type === 'ftl_beacon').map(d => d.location), ['ANNA-1']); assert.match((await tell(ask)).text, /^Every populated planet in reach has an FTL Beacon or gets one already\. Out of reach/); assert.match((await world().tell(ask)).text, /No populated planet is known yet/);
 });
 test('auto mining drones: a foothold without one gets a spare one, otherwise a new one, and never two', async () => {
