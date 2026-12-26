@@ -336,6 +336,13 @@ test('other system: scan the planets first, then search at the belt, moons last;
   sp.applyEvent({ id: '9', event: 'salvage.discovered', category: 'salvage', created_at: iso(w.t), payload: { designation: sal.designation, location: X + '-3', name: 'Wreck', resources: { conductive: 120 } } }); await runOn(20); const m = moves('D0000005'); assert.equal(m[m.length - 1], 'start_mining conductive', JSON.stringify(m)); assert.ok(m.includes('travel ' + X + '-3'), JSON.stringify(m));
   assert.ok(!finished.has(moons[0]), 'while something is missing, the search comes first'); w.supplies.conductive = 5000; for (const c of [SU2, 'E0000003']) dev(c).status = 'idle'; await runOn(30); assert.ok(moons.every(x => finished.has(x)), 'otherwise the moons too'); assert.equal(planner.p.on, true); assert.ok(!planner.p.log.some(x => /problem/.test(x.text)), JSON.stringify(planner.p.log.filter(x => /problem/.test(x.text))));
 });
+test('other system: a salvage site without anything needed left is finished on the spot, no flying back and forth between two of them', async () => {
+  const u = remote({ [XB]: {} }, { supply: true, clearSites: true, salvaging: true }), { w, sp, planner, tell, run, fresh, moves } = u, g = sp.source.get, sal = n => ({ designation: X + '-' + n + '-SAL-1', site_type: 'salvage', resources_remaining_pct: full100({ silicates: 100 }) });
+  sp.source.get = async p => p === '/locations/' + X + '-1' ? { resource_sites: [sal(1)] } : p === '/locations/' + X + '-3' ? { resource_sites: [sal(3)] } : p === '/locations/' + XB ? { resource_sites: [] } : g(p); u.freighter();
+  for (const n of [1, 3]) planner.p.finds[X + '-' + n + '-SAL-1'] = { place: X + '-' + n, name: 'Wreck ' + n, amounts: { conductive: 40, silicates: 90 }, empty: false }; // Conductive is used up already
+  fresh('D0000005', 'mining_drone', { location: X + '-1' }); w.supplies.structural = 5000; w.supplies.silicates = 5000; w.supplies.conductive = 0; await tell('print 3 mining drones'); await run(40);
+  assert.deepEqual(moves('D0000005'), ['start_mining silicates']);
+});
 test('giving up sites: the last rich one stays open for the Mining Drones at the belt', async () => {
   const { w, planner, tell, run, fresh, moves, dev } = fleet({}); w.scanned = [P1, P2]; planner.p.auto = { explore: true, dropSites: true }; w.sites = [1, 2, 3].map(n => ({ designation: B + '-SITE-' + n, resources_remaining_pct: full100({ silicates: 80 }) }));
   const post = () => w.post.filter(x => x[1].command === 'deactivate').map(x => x[0].slice(9)); fresh(SU2, 'survey_drone', { status: 'tracking', tracking_site: B + '-SITE-2' }); fresh('E0000003', 'survey_drone', { status: 'tracking', tracking_site: B + '-SITE-3' });
