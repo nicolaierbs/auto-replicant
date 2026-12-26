@@ -97,3 +97,4 @@ test('in a system without a relay the rest of the fleet is missing from the list
   w.dev = w.dev.filter(d => d.device_code !== D1); w.place = B; w.dev[0].location = B; await run(1); const c = (await planner.snapshot()).devices.map(x => x.code); assert.ok(!c.includes(D1), 'in range and no longer there: forgotten'); assert.ok(c.includes(F)); assert.ok(c.includes(W), 'a distant ward stays known');
   w.dev.push({ device_code: D1, device_type: 'mining_drone', status: 'idle', location: B, stowed_in_device_code: null, operational_capacity: 100, features: [] }); await run(1); assert.equal((await planner.snapshot()).devices.filter(x => x.code === D1).length, 1);
 });
+test('a rich belt comes first in the comparison', () => { assert.equal(finding({ planets: [], asteroid_belt: { belts: [{ resources: { conductive: 'low', carbon: 'rich', volatiles: 'high' } }] } }), '0 planets; belt with Carbon rich, Volatiles high, Conductive low'); });

@@ -7,6 +7,7 @@ import { frontIndex, assignment } from './printer.js';
 import { waitsFor } from './replicate.js';
 import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.js';
 import { KIT, RANGE, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
+import { seekStatus } from './next-foothold.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { observatory, nextSearch } from './observatory.js';
 import { parseDelivery, parseBeacons, toGoText, starName, orders, owed, footholdWaits, aboard, capacity, carriers } from './delivery.js';
@@ -24,7 +25,7 @@ export const HELP = [
   'Requests: complete planet 4 (handed over as soon as your vessel and the materials are there), cancel complete',
   'Automatic, each on or off: explore, finish sites, print searchers (new Survey Drones when all are busy), drop sites (that hold nothing you lack), auto repair, auto salvage, auto transport, auto supply (from other star systems), consolidate (brings everything else to your base too), auto upkeep (of your System Hubs), auto maintenance (a Maintenance Drone for every system, before Mining Drones), stay awake (for example “auto repair off”)',
   'Scout: scout (your vessel visits all unexplored systems and scans them), scout ARAELAR and EELDUNYR, cancel scouting, systems (compares the scanned ones)',
-  'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, cancel foothold, footholds (lists yours), keep at least 2 mining drones (no trip takes more away from a system), deliveries (lists what is on the way), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Cargo Vessel or Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), place FTL beacons at HALPLON-4 and CERKEUS-3 (tell you when the locals ask for help), cancel delivery, cancel delivery to ALUBIANA',
+  'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, next foothold (finds the system itself, scouts new stars if none is free), next foothold with 3 survey drones and 2 mining drones, cancel foothold, footholds (lists yours), keep at least 2 mining drones (no trip takes more away from a system), deliveries (lists what is on the way), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Cargo Vessel or Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), place FTL beacons at HALPLON-4 and CERKEUS-3 (tell you when the locals ask for help), cancel delivery, cancel delivery to ALUBIANA',
   'Travel: stay (cancels a planned departure), travel to belt, travel 7FC3A741 to planet 2',
   'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
@@ -63,12 +64,12 @@ export function describe(text, all) {
 }
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && p.scouting.open, p.foothold && [p.foothold.star, p.foothold.kit], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && p.scouting.open, p.foothold && [p.foothold.star, p.foothold.kit], p.nextFoothold && [p.nextFoothold.kit], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
 }
-async function execute(raw, { sp, planner, ok = false }) {
+export async function execute(raw, { sp, planner, ok = false }) {
   const input = String(raw || '').trim().slice(0, 400), whole = input.replace(/^(please|can you|could you)\s+/i, '').replace(/[.!?]+$/, '');
   if (!whole) return { text: HELP };
   const s = await planner.state(), gift = whole.match(/^(?:give|hand over|assign)\s+(.+?)\s+to\s+(.+)$/i), named = gift || /^dismiss\b/i.test(whole) ? { who: null, rest: whole } : describe(whole, s.all), text = named.rest || 'status', k = text.toLowerCase(), who = named.who || s.E;
@@ -251,7 +252,7 @@ async function execute(raw, { sp, planner, ok = false }) {
     if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.hubMove = { ...((p.hubMove || {}).borrowed ? { borrowed: p.hubMove.borrowed } : {}), goal, hub: h ? h.device_code : null, since: sp.now() }; sp.save();
     return { text: 'The move to ' + goal + ' is planned. The System Hub ' + nextStep(p, s, sp.now()).text.replace(/^next: /, 'starts now: ') + '. Type “cancel hub move” to call it off.' + pausedNote };
   }
-  if (/^(stay|cancel (the )?(departure|flight|travel|trip))$/.test(k)) { const z = p.departure || p.scouting || p.foothold; p.departure = p.scouting = p.foothold = null; sp.save(); return { text: z ? E.rep.travel ? 'Nothing more is planned after this flight.' : 'Your vessel stays here.' : 'No departure is planned.' }; }
+  if (/^(stay|cancel (the )?(departure|flight|travel|trip))$/.test(k)) { const z = p.departure || p.scouting || p.foothold || p.nextFoothold; p.departure = p.scouting = p.foothold = p.nextFoothold = null; sp.save(); return { text: z ? E.rep.travel ? 'Nothing more is planned after this flight.' : 'Your vessel stays here.' : 'No departure is planned.' }; }
   if (/^(?:stop|cancel|end) (?:the )?scout\w*(?: tour)?$/.test(k)) { const z = p.scouting; p.scouting = null; sp.save(); return { text: z ? 'The scouting tour is cancelled.' + (E.rep.travel ? ' Your vessel still finishes its flight to ' + E.rep.travel.destination + '.' : '') + ' Type “travel to ' + z.home + '” to bring it back.' : 'No scouting tour is planned.' }; }
   if (/^(?:compare )?(?:the )?(?:scanned |explored |known )?systems$|^scout\w* (?:report|results?)$/.test(k)) { const l = knownSystems(sp, p.place || s.place); return { text: l.map(x => x.name + (x.ly ? ', ' + x.ly + ' light years from ' + M.starOf(p.place || s.place) : '') + ': ' + x.text).join('\n') || 'No system is scanned yet.' }; }
   if ((m = k.match(/^(?:start )?(?:the |a )?scout(?:ing)?(?: tour)?(?:(?: to)? (.+))?$/))) { // fly to unexplored stars one by one and scan them
@@ -270,7 +271,15 @@ async function execute(raw, { sp, planner, ok = false }) {
     const found = [...m[1].matchAll(/(\d+|no)\s+(survey|mining|main\w*)\b/g)]; if (!found.length) return { text: 'Name the drones, for example “keep at least 2 survey drones, 2 mining drones and 1 maintenance drone”.' };
     p.minimum = { ...p.minimum }; for (const [, n, t] of found) p.minimum[(t.startsWith('main') ? 'maintenance' : t) + '_drone'] = Math.min(20, Number(n) || 0); sp.save(); return { text: minimumText(p) ? 'Every system keeps at least ' + minimumText(p) + '. Footholds and deliveries only take what is left over.' : 'No system keeps a minimum of drones any more.' };
   }
-  if (/^(?:stop|cancel|end) (?:the )?foothold\b/.test(k)) { const f = p.foothold; p.foothold = null; sp.save(); return { text: f ? 'The foothold at ' + f.star + ' is called off. What is on board stays there, and prints already on the list stay on it.' : 'No foothold is being set up.' }; }
+  if (/^(?:stop|cancel|end) (?:the )?next foothold$/.test(k)) { const f = p.nextFoothold; p.nextFoothold = null; sp.save(); return { text: f ? 'The next foothold is called off.' + (p.scouting ? ' The scouting tour goes on, type “cancel scouting” to stop it.' : '') : 'No next foothold is ordered.' }; }
+  if ((m = text.match(/^(?:(?:look for|find|seek|set ?up|establish|build|start|create|make|plan)\s+)?(?:yet\s+)?(?:(?:an?|the|my)\s+)?(?:next|another|new)\s+foothold(?:\s+with\s+(.+))?$/i))) { // the plan finds the system itself
+    if (who !== E || !E.isPrinting) return { text: 'The plan sets up a foothold only with a vessel that can fly between stars.' };
+    const drones = [...(m[1] || '').matchAll(/(\d+)\s+(survey|mining|maintenance)\s+drones?/gi)].map(x => piece(x[2].toLowerCase() + '_drone', Number(x[1]))), withText = drones.join(', ').replace(/, (?!.*, )/, ' and '); if (m[1] && !drones.length) return { text: 'Name the drones with numbers, for example “next foothold with 3 survey drones and 2 mining drones”.' };
+    const order = { kit: withText, since: sp.now() }, status = () => seekStatus({ ...p, nextFoothold: order }, s, sp), what = 'The plan looks for the next system with a belt in reach of your relays, and your vessel scouts unexplored stars for it if none is free. Then it sets up a foothold there' + (withText && ' with ' + withText) + '.';
+    if (!ok) return { text: what + ' Right now: ' + status() + '.', question: 'Look for it' };
+    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.nextFoothold = order; sp.save(); return { text: what + ' Right now: ' + status() + '. Type “cancel next foothold” to call it off.' + pausedNote };
+  }
+  if (/^(?:stop|cancel|end) (?:the )?foothold\b/.test(k)) { const f = p.foothold; if (!f && p.nextFoothold) { p.nextFoothold = null; sp.save(); return { text: 'The next foothold is called off.' }; } p.foothold = null; sp.save(); return { text: f ? 'The foothold at ' + f.star + ' is called off. What is on board stays there, and prints already on the list stay on it.' : 'No foothold is being set up.' }; }
   if (/^(?:show |list )?(?:my |the |all )?deliver(?:y|ies)\??$/.test(k)) return { text: deliveryLines(await planner.snapshot()).join('\n') || 'No delivery is running.' };
   if (/^(?:show |list )?(?:my |the |all )?footholds$/.test(k)) return { text: footholdList(p, s, sp.now()).map(x => x.star + (x.planned ? ', being set up: ' + x.planned : x.base ? ', your base' : '') + (x.network.length ? '. ' + x.network.join(', ') : '') + '. ' + minerText(x.miner) + (x.devices.length || x.more.length ? '. ' + [...x.devices, ...x.more].join(', ') : '') + (x.arriving ? '. To come: ' + x.arriving : '')).join('\n') || 'You have no foothold yet.' };
   if ((m = text.match(/^(?:(?:set ?up|establish|build|start|create|make|plan|open)\s+)?(?:(?:an?|the|my|another)\s+)?(?:(?:new|next|first)\s+)?foothold(?:\s+(?:at|in|on|to))?(?:\s+([A-Z][A-Z0-9_]*))?(?:\s+with\s+(.+))?$/i))) { // take a relay and drones to another system
@@ -372,6 +381,7 @@ async function execute(raw, { sp, planner, ok = false }) {
     z.push(...deliveryLines(b));
     if (b.scouting) z.push('Scouting tour: ' + b.scouting);
     if (b.foothold) z.push('Foothold at ' + b.foothold.star + ': ' + b.foothold.text);
+    if (b.nextFoothold) z.push('Next foothold: ' + b.nextFoothold);
     if (p.running) z.push('Repairing ' + p.running.code); if (p.repairs.length) z.push('Repairs planned: ' + p.repairs.join(', ')); if (!p.on && !unassigned(p)) z.push('Paused: ' + p.reason);
     return { text: z.join('\n') };
   }

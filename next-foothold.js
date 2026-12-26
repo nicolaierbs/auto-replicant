@@ -1,0 +1,46 @@
+// Order “next foothold”: finds the next star system for a foothold by itself and has it set up, with the same steps as “scout” and “foothold STAR”.
+// First choice is a scanned system with a belt, without a foothold and in reach of the relay network. If there is none, the vessel scouts the unexplored stars. If none of those is known either, the order waits until the Galactic Observatory has found new ones.
+import * as M from './dashboard/model.js';
+import { RANGE } from './foothold.js';
+import { knownSystems } from './scout.js';
+import { running } from './hub-move.js';
+import { readyToClone } from './replicate.js';
+
+const HUB_RANGE = 15; // light years, according to the guide twice as far as an FTL Relay
+const dataOf = (sp, star) => (sp.d.responses['/locations/' + star] || {}).data || {}, position = (sp, star) => (dataOf(sp, star).star || {}).position;
+
+const network = s => [...s.devices, ...s.remote].filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d));
+// Scanned systems with a belt and no foothold, much Conductive first, then the nearest. inReach: whether a relay there would find a link.
+export function candidates(p, s, sp) {
+  const reach = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); reach.set(x, Math.max(reach.get(x) || 0, d.device_type === 'system_hub' ? HUB_RANGE : RANGE)); }
+  const base = p.place || s.here, linked = a => !!a && [...reach].some(([x, ly]) => { const b = position(sp, x); return b && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= ly; });
+  return knownSystems(sp, base).filter(x => x.name !== M.starOf(base) && !reach.has(x.name) && !((p.nextFoothold || {}).skip || []).includes(x.name) && M.stations(dataOf(sp, x.name)).some(q => q.belt)).map(x => ({ name: x.name, inReach: linked(position(sp, x.name)) }));
+}
+// Stars nobody has scanned yet. What this order has sent the vessel to already does not count again.
+async function unexplored(p, s, sp) {
+  const r = await sp.get('/replicants/' + s.E.code + '/stars?per_page=50').catch(() => null);
+  return ((r && r.stars) || []).filter(x => !x.explored && !dataOf(sp, x.designation).system_scanned && !(p.nextFoothold.tried || []).includes(x.designation)).sort((a, b) => a.distance_from_replicant - b.distance_from_replicant).map(x => x.designation).slice(0, 12);
+}
+
+// What it is waiting for, for display and replies
+export function seekStatus(p, s, sp) {
+  if (p.scouting) return 'chosen once the scouting tour is over'; if (p.foothold) return 'comes after the foothold at ' + p.foothold.star;
+  const l = candidates(p, s, sp), x = l.find(q => q.inReach); if (x) return x.name + ' is next, once your vessel is free at the base';
+  const far = l.length ? '. ' + l.map(q => q.name).join(' and ') + (l.length > 1 ? ' have belts, but are' : ' has a belt, but is') + ' too far from your relays' : '', o = p.observatory;
+  return (o && !o.finished ? 'waits until the Galactic Observatory has found new stars' : 'waits for new stars, only a Galactic Observatory finds them') + far;
+}
+
+export async function seekFoothold(planner, s) {
+  const p = planner.p, k = p.nextFoothold, sp = planner.sp, base = p.place || s.here;
+  if (!k || p.scouting || p.foothold || p.departure || p.assist || s.rep.travel || !s.place || M.starOf(s.place) !== M.starOf(base) || readyToClone(p, s)) return; // it only starts from the base, and what was promised comes first
+  for (const x of new Set(network(s).map(d => M.starOf(d.location)))) if (!position(sp, x)) await sp.get('/locations/' + x).catch(() => null); // without its position the reach of a relay is unknown
+  const { execute } = await import('./commands.js'), order = text => execute(text, { sp, planner, ok: true }), x = candidates(p, s, sp).find(q => q.inReach);
+  if (x) {
+    const r = await order('foothold ' + x.name + (k.kit ? ' with ' + k.kit : ''));
+    if (p.foothold) { p.nextFoothold = null; planner.decision('The next foothold will be at ' + x.name, 'You ordered the next one, and it has a belt in reach of your relays'); } else { (k.skip ??= []).push(x.name); planner.note('No foothold at ' + x.name + ': ' + r.text); }
+    sp.save(); return;
+  }
+  const stars = await unexplored(p, s, sp); if (!stars.length) return;
+  (k.tried ??= []).push(...stars); await order('scout ' + stars.join(' and ')); sp.save();
+  if (p.scouting) planner.decision('Your vessel scouts ' + stars.join(', ') + ' to find the next foothold', 'You ordered the next one, and no scanned system with a belt is free in reach');
+}

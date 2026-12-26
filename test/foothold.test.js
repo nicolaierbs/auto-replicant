@@ -10,18 +10,20 @@ import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { unguarded } from '../guard.js';
 import { staying } from '../foothold.js';
+import { candidates } from '../next-foothold.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', B = 'HOME-BELT-1', XB = 'ANNA-BELT-1', Z = 'BERTA', ZP = 'BERTA-2-L4', ZB = 'BERTA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
-const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }] };
+const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40, DORA: 9, EMMA: 3 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }] };
 let nr = 0; const device = (type, place, more = {}) => ({ device_code: (0xC0000000 + ++nr).toString(16).toUpperCase(), device_type: type, status: 'idle', location: place, stowed_in_device_code: null, attached_to_device_code: null, controller_device_code: null, operational_capacity: 100, replicant_code: ME, features: [], ...more });
 // The server reports an FTL Relay that is not running as “inactive”, everything else as “idle” (seen on 2026-12-26)
 const out = type => type === 'ftl_relay' ? 'inactive' : 'idle';
 function world({ dev = [], conductive = 600, sites = {} } = {}) {
-  const w = { t: Date.parse('2026-01-01T10:00:00Z'), post: [], place: B, flight: null, print: null, storage: { [B]: { structural: 5000, conductive } }, refused: null, sites };
+  const w = { t: Date.parse('2026-01-01T10:00:00Z'), post: [], place: B, flight: null, print: null, storage: { [B]: { structural: 5000, conductive } }, refused: null, sites, stars: [], scanned: new Set() };
   w.dev = [{ ...device('heaven_vessel', B), device_code: SHIP, stow_capacity: 10, stow_used: 0 }, device('ftl_relay', 'HOME-2-L4', { status: 'relaying' }), device('ftl_relay', 'ANNA-2-L4', { status: 'relaying' }), ...dev];
   for (const d of w.dev) if (d.device_type === 'ftl_relay' && d.status === 'idle') d.status = 'inactive';
   const hasRelay = s => w.dev.some(d => d.device_type === 'ftl_relay' && d.status === 'relaying' && star(d.location) === s), present = d => { const s = star(w.place), o = star(d.location || (d.travel || {}).destination); return d.device_code === SHIP || d.stowed_in_device_code === SHIP || o === s || (hasRelay(s) && hasRelay(o)); };
-  const sys = n => ({ system_scanned: n !== 'CARLA', star: { designation: n, position: { x: POS[n], y: 0, z: 0 } }, entry_point: n + '-2-L4', planets: n === 'CARLA' ? undefined : [1, 2].map(i => ({ designation: n + '-' + i, type: 'dwarf', orbital_distance_au: i, scanned: true })), asteroid_belt: { belts: [{ designation: n + '-BELT-1', inner_radius_au: 3, outer_radius_au: 4, resources: { conductive: 'low' } }] }, outer_system: {} });
+  const NEW = ['CARLA', 'DORA', 'EMMA'], known = n => !NEW.includes(n) || w.scanned.has(n);
+  const sys = n => ({ system_scanned: known(n), star: { designation: n, position: { x: POS[n], y: 0, z: 0 } }, entry_point: n + '-2-L4', planets: !known(n) ? undefined : [1, 2].map(i => ({ designation: n + '-' + i, type: 'dwarf', orbital_distance_au: i, scanned: true })), asteroid_belt: n === 'EMMA' ? { present: false } : { belts: [{ designation: n + '-BELT-1', inner_radius_au: 3, outer_radius_au: 4, resources: { conductive: 'low' } }] }, outer_system: {} });
   const get = async p => {
     if (p === '/accounts/me') return { name: 'T', timezone: 'UTC', replicants: [{ replicant_code: ME, current_star: star(w.place) }] };
     if (p === '/blueprints') return { blueprints: Object.entries(COST).map(([device_type, [print_time, resources]]) => ({ device_type, print_time, resources })) };
@@ -29,12 +31,14 @@ function world({ dev = [], conductive = 600, sites = {} } = {}) {
     if (p === '/tutorials') return { tutorials: [] };
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]);
     if (p.startsWith('/locations/')) return { resource_sites: structuredClone(w.sites[p.slice(11)] || []) };
+    if (p.includes('/stars')) return { replicant_position: { x: POS[star(w.place)], y: 0, z: 0 }, stars: ['HOME', ...w.stars].map(n => ({ designation: n, position: { x: POS[n], y: 0, z: 0 }, explored: known(n), distance_from_replicant: POS[n] })) };
     if (p.startsWith('/devices?')) { w.dev[0].stow_used = w.dev.filter(d => d.stowed_in_device_code === SHIP).length; return { devices: w.flight ? [] : structuredClone(w.dev.filter(present)) }; }
     return { name: 'T-1', location: w.flight ? null : w.place, travel: w.flight, hosted_device_code: SHIP, printing: w.print, print_queue: [] };
   };
   const post = async (p, b) => {
     const [, kind, c, what] = p.split('/'), d = kind === 'devices' && w.dev.find(x => x.device_code === c); if (w.refused && w.refused(b, d)) throw new Error('refused'); w.post.push([d ? d.device_type : what, b.command || b.destination || b.device_type, d ? d.location || w.place : '', c]);
     if (what === 'travel') { assert.ok(!w.flight && !w.print, 'flying already or printing'); w.flight = { destination: b.destination, arrives_at: iso(w.t + 30000) }; }
+    if (what === 'scan') { assert.ok(!w.flight); w.scanned.add(star(w.place)); return sys(star(w.place)); }
     if (what === 'print') { assert.ok(!w.print); w.print = { device_type: b.device_type, started_at: iso(w.t), completes_at: iso(w.t + COST[b.device_type][0] * 1000) }; w.storage[B].conductive -= COST[b.device_type][1].conductive; }
     if (d) {
       assert.ok(present(d), 'out of range: ' + d.device_type + ' ' + b.command);
@@ -175,3 +179,29 @@ test('a Maintenance Drone another system waits for is printed before the vessel 
   const l = moves(); assert.equal(l.filter(x => x === 'print maintenance_drone').length, 2); assert.equal(planner.p.foothold, null); assert.ok(w.dev.some(d => d.device_type === 'maintenance_drone' && star(d.location) === Z));
   assert.ok(l.lastIndexOf('print maintenance_drone') < l.findIndex(x => /ANNA-BELT-1|BERTA/.test(x)), l.join(' | ')); assert.ok(!l.slice(0, l.lastIndexOf('print maintenance_drone')).includes('print mining_drone'));
 }));
+
+// “next foothold”: the plan finds the system itself
+const tours = u => u.w.post.filter(x => x[0] === 'scan' || (x[0] === 'travel' && !/-/.test(x[1]))).map(x => x[0] === 'scan' ? 'scan' : x[1]), free3 = () => [1, 2, 3].map(() => device('survey_drone', B));
+test('next foothold: asks first and takes a scanned system with a belt in reach', async () => {
+  const u = world({ dev: [...free3(), ...four(B), device('ftl_relay', B)] }), { planner, sp, tell, run } = u, text = 'look for yet another foothold with 3 survey drones and 2 mining drones'; await sp.get('/locations/BERTA'); assert.equal(isFreeText(text), false);
+  const a = await tell(text); assert.equal(a.question, 'Look for it'); assert.match(a.text, /with 3 Survey Drones and 2 Mining Drones\. Right now: BERTA is next/); assert.equal(planner.p.nextFoothold, null);
+  assert.match((await tell(text, true)).text, /Type “cancel next foothold” to call it off/); assert.match((await planner.snapshot()).nextFoothold, /^BERTA is next/); await run(1);
+  assert.equal(planner.p.foothold.star, Z); assert.equal(planner.p.foothold.kit.mining_drone, 2); assert.equal(planner.p.foothold.kit.survey_drone, 3); assert.equal(planner.p.nextFoothold, null); await run(40); assert.equal(u.on(ZB).length, 5); assert.deepEqual(tours(u), [], 'no tour needed');
+});
+test('next foothold: waits for new stars, scouts each once and takes the one with a belt in reach', async () => {
+  const u = world({ dev: [...free3(), ...four(B), device('ftl_relay', B)] }), { w, planner, tell, run } = u; await tell('next foothold with 2 mining drones', true); await run(5);
+  assert.deepEqual(w.post, []); assert.match((await tell('plan')).text, /Next foothold: waits for new stars, only a Galactic Observatory finds them/); planner.p.observatory = { goal: 'ANNA-1-L5', hub: 'F0000000' }; assert.match((await planner.snapshot()).nextFoothold, /^waits until the Galactic Observatory has found new stars$/); planner.p.observatory = null;
+  w.stars = ['CARLA', 'DORA', 'EMMA']; await run(1); assert.ok(planner.p.scouting); assert.match((await planner.snapshot()).nextFoothold, /once the scouting tour is over/); await run(60);
+  assert.deepEqual(tours(u), ['EMMA', 'scan', 'DORA', 'scan', 'CARLA', 'scan']); assert.equal(planner.p.nextFoothold, null); assert.deepEqual(u.on('DORA-BELT-1').filter(t => t === 'mining_drone').length, 2); assert.equal(w.place, B);
+});
+test('next foothold: a belt out of reach is named, a refused star is not tried again, and a hub reaches further', async () => {
+  const u = world(), { w, sp, planner, tell, run } = u; w.stars = ['CARLA', 'EMMA']; w.refused = b => b.destination === 'EMMA'; await tell('next foothold', true); await run(70); assert.deepEqual(tours(u), ['CARLA', 'scan']); assert.equal(planner.p.scouting, null); assert.equal(planner.p.foothold, null);
+  assert.match((await planner.snapshot()).nextFoothold, /CARLA has a belt, but is too far from your relays/); const s = await planner.state(), far = () => candidates(planner.p, s, sp).find(x => x.name === 'CARLA').inReach; assert.equal(far(), false);
+  POS.CARLA = 14; sp.d.responses['/locations/CARLA'].data.star.position.x = 14; assert.equal(far(), false); s.devices.push(device('system_hub', 'HOME-1-L5', { status: 'active' })); assert.equal(far(), true); POS.CARLA = 40;
+});
+test('next foothold: called off, never from elsewhere, and after what was promised', async () => {
+  const u = world(), { w, sp, planner, tell, run } = u; await sp.get('/locations/BERTA'); await tell('next foothold', true); assert.match((await tell('cancel next foothold')).text, /called off/); assert.equal(planner.p.nextFoothold, null); assert.match((await tell('cancel next foothold')).text, /No next foothold/);
+  for (const text of ['cancel foothold', 'stay']) { await tell('next foothold', true); await tell(text); assert.equal(planner.p.nextFoothold, null, text); }
+  await tell('next foothold', true); w.place = 'ANNA-1'; await run(3); assert.equal(planner.p.foothold, null, 'you flew it there yourself'); w.place = B; await run(1); assert.equal(planner.p.foothold.star, Z);
+  assert.match((await tell('next foothold with everything')).text, /Name the drones with numbers/);
+});

@@ -24,7 +24,7 @@ export function finding(d) {
   const pl = d.planets || [], g = ((d.asteroid_belt || {}).belts || []).map(b => 'belt with ' + M.RES.map(r => [r, (b.resources || {})[r]]).filter(([, x]) => x && x !== 'none').sort((a, b) => level(b[1]) - level(a[1])).map(([r, x]) => M.RES_NAME[r] + ' ' + x).join(', '));
   return [pl.length + (pl.length === 1 ? ' planet' : ' planets'), ...(g.length ? g : ['no belt']), d.life_detected ? 'life detected' : '', (d.active_location_events || []).length ? d.active_location_events.length + ' open request' + (d.active_location_events.length > 1 ? 's' : '') + ' or event' + (d.active_location_events.length > 1 ? 's' : '') : ''].filter(Boolean).join('; ');
 }
-const level = x => ['scarce', 'low', 'moderate', 'high', 'abundant'].indexOf(x);
+const level = x => ['scarce', 'low', 'moderate', 'high', 'rich'].indexOf(x);
 
 // All scanned systems from memory, those with much Conductive first
 export function knownSystems(sp, base) {
