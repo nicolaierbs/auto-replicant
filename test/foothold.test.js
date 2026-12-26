@@ -205,3 +205,20 @@ test('next foothold: called off, never from elsewhere, and after what was promis
   await tell('next foothold', true); w.place = 'ANNA-1'; await run(3); assert.equal(planner.p.foothold, null, 'you flew it there yourself'); w.place = B; await run(1); assert.equal(planner.p.foothold.star, Z);
   assert.match((await tell('next foothold with everything')).text, /Name the drones with numbers/);
 });
+// Several named footholds: one vessel, so they take turns
+test('a second foothold waits until the first is set up, then the vessel goes there, even without a belt', async () => {
+  const u = world({ dev: [...free3(), ...free3(), ...four(B), ...four(B), device('ftl_relay', B)] }), { w, sp, planner, tell, run } = u; planner.p.minimum = { survey_drone: 2, mining_drone: 2 }; w.scanned.add('EMMA'); await sp.get('/locations/BERTA'); await sp.get('/locations/EMMA'); await tell('foothold BERTA with 2 survey drones and 2 mining drones', true);
+  const text = 'After that, set a foothold in EMMA with 1 survey drone and 1 mining drone'; assert.equal(isFreeText(text), false); assert.equal(isFreeText('after that, set a foothold in the system EMMA for me please'), false);
+  const a = await tell(text); assert.equal(a.question, 'Line it up'); assert.match(a.text, /^After the foothold at BERTA, your vessel takes 1 FTL Relay, 1 Survey Drone, 1 Mining Drone to EMMA, although the system has no belt\./); assert.doesNotMatch(a.text, /Careful/); assert.deepEqual(planner.p.footholdQueue, []);
+  assert.match((await tell(text, true)).text, /Type “cancel foothold EMMA” to call it off/); await tell('next foothold', true); assert.equal(planner.p.foothold.star, Z, 'the first one goes on'); assert.deepEqual((await planner.snapshot()).footholdQueue, [{ star: 'EMMA', text: 'comes after the foothold at BERTA' }]);
+  assert.match((await tell('plan')).text, /Foothold at EMMA: comes after the foothold at BERTA\nNext foothold: comes after the foothold at EMMA/); assert.equal((await planner.snapshot()).chart.stars.find(x => x.star === 'EMMA').kind, 'planned');
+  await run(200); assert.deepEqual(planner.p.footholdQueue, []); assert.equal(planner.p.foothold, null); assert.equal(w.place, B); assert.deepEqual(u.on('EMMA-2-L4'), ['ftl_relay', 'mining_drone', 'survey_drone']); assert.equal(u.on(ZB).length, 4, 'the first foothold keeps its drones'); const m = u.moves(); assert.ok(m.indexOf('travel ' + ZP) < m.indexOf('travel EMMA-2-L4'));
+});
+test('waiting footholds: changed, called off one by one, and all by staying', async () => {
+  const u = world({ dev: [...free3(), ...four(B)] }), { w, sp, planner, tell } = u, waiting = () => planner.p.footholdQueue.map(q => q.star + ' ' + q.kit); for (const n of ['EMMA', 'DORA']) w.scanned.add(n); for (const n of ['BERTA', 'EMMA', 'DORA']) await sp.get('/locations/' + n);
+  await tell('foothold BERTA', true); await tell('then foothold EMMA', true); await tell('foothold DORA with 2 mining drones', true); assert.deepEqual(waiting(), ['EMMA 3 survey drones and 4 mining drones', 'DORA 3 survey drones and 2 mining drones']);
+  assert.match((await tell('foothold EMMA with 1 mining drone')).text, /^After the foothold at DORA/); await tell('foothold EMMA with 1 mining drone', true); assert.deepEqual(waiting(), ['DORA 3 survey drones and 2 mining drones', 'EMMA 3 survey drones and 1 mining drones'], 'the same system only once');
+  assert.match((await tell('cancel foothold CARLA')).text, /No foothold at CARLA/); assert.match((await tell('cancel foothold DORA')).text, /DORA is called off/); assert.equal(planner.p.foothold.star, Z);
+  assert.match((await tell('cancel foothold')).text, /BERTA is called off.*Next is EMMA/); assert.match((await tell('cancel foothold')).text, /EMMA is called off/); assert.deepEqual(waiting(), []); assert.match((await tell('cancel foothold')).text, /No foothold/);
+  await tell('foothold BERTA', true); await tell('foothold EMMA', true); await tell('stay'); assert.deepEqual(waiting(), []); assert.equal(planner.p.foothold, null);
+});

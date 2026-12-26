@@ -36,6 +36,13 @@ export function assignedDevices(p, devices) {
 // Mining Drones never stand idle: while they wait for a delivery they go on mining where they are, until the carrier has come for them. Everything else stays ready.
 export const boards = (p, devices, d, star) => d.device_type !== 'mining_drone' || !!(p.delivery && p.delivery.star === star && devices.some(x => code(x) === p.delivery.carrier && !x.travel && x.location === d.location));
 
+// Survey Drones that search or keep a site open. A delivery only takes them if the user agrees, because the search or the site is lost: first the ones whose search started last, those with a site at the end.
+export const busySearcher = d => d.device_type === 'survey_drone' && (/^search/.test(d.status) || !!d.tracking_site);
+export function interruptible(p, devices, count) {
+  const present = devices.filter(d => d.device_type === 'survey_drone' && d.location && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code), started = d => Date.parse((d.scan || d.search || {}).started_at) || 0;
+  return present.filter(d => busySearcher(d) && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !((p.foothold || {}).fetch || []).includes(code(d))).sort((x, y) => !!x.tracking_site - !!y.tracking_site || started(y) - started(x)).slice(0, Math.max(0, Math.min(count, present.length - ((p.minimum || {}).survey_drone || 0))));
+}
+
 // What comes next: { text, act: [device, command, message] }, or only { text } while waiting
 export function nextDelivery(p, s) {
   const a = p.delivery, all = [...s.devices, ...s.remote], lookup = c => all.find(d => code(d) === c), last = t => holds(t) ? all.filter(d => d.stowed_in_device_code === code(t) && d.device_type in a.open) : (t.attached_devices || []).map(x => lookup(code(x)) || x), launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
@@ -47,8 +54,8 @@ export function nextDelivery(p, s) {
   const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel).sort((x, y) => (y.device_type === 'maintenance_drone') - (x.device_type === 'maintenance_drone')), toFetch = a.fetch || {};
   let t = a.carrier && lookup(a.carrier); if (a.carrier && !t) return { text: 'waits until its carrier ' + a.carrier + ' is in contact again' };
   if (t && holds(t) && grounded(p, t) && !t.travel) { const [d] = last(t); if (d) return launch(d, { command: 'deploy' }, 'unload ' + name(d) + ', because ' + name(t) + ' can’t fly'); t = null; }
-  // whoever is still mining stops first
-  const at = (t, d, more) => d.mining ? launch(d, { command: 'deactivate' }, 'stop ' + name(d) + ' for its flight', more) : holds(t) ? launch(d, { command: 'stow', target: code(t) }, 'take ' + name(d) + ' aboard ' + name(t), { ...more, vessel: code(t) }) : launch(t, { command: 'attach', device: code(d) }, 'attach ' + name(d) + ' to ' + name(t), more);
+  // whoever is still mining, searching or keeping a site open stops first, and only now that the carrier is there
+  const at = (t, d, more) => d.mining || busySearcher(d) ? launch(d, { command: 'deactivate' }, 'stop ' + name(d) + ' for its flight', more) : holds(t) ? launch(d, { command: 'stow', target: code(t) }, 'take ' + name(d) + ' aboard ' + name(t), { ...more, vessel: code(t) }) : launch(t, { command: 'attach', device: code(d) }, 'attach ' + name(d) + ' to ' + name(t), more);
   // A flight with a large hold should be worth it: it waits for the ordered drone that is being printed at the base right now
   const printing = t => holds(t) && t.location === a.home && s.running.find(x => a.open[x.type] > s.devices.filter(d => d.device_type === x.type && d.delivery === a.star).length && s.printer.some(d => d.code === x.code) && !footholdWaits(p, s.devices, x.type)), waiting = (t, x) => ({ text: name(t) + ' waits for the ' + M.typeName(x.type) + ' that is being printed, ' + open + ' to go' });
   if (t && t.travel) return { text: name(t) + ' is on its way to ' + (t.travel.final_destination || t.travel.destination) + (last(t).length ? ' with ' + last(t).map(name).join(', ') : '') };
@@ -113,7 +120,7 @@ export async function deliver(planner, s, now) {
 // With “from CERKEUS” existing drones come from there, and nothing is printed
 export function parseDelivery(text) {
   let from = null; const sentence = String(text).replace(/\s+from\s+(?:the\s+)?([a-z][a-z0-9_]*)(?:-[a-z0-9-]*)?(?=[\s.!?]|$)/i, (_, x) => { from = x.toUpperCase(); return ''; });
-  const m = (from ? sentence.replace(/^\s*(?:move|take|transfer|transport|carry|fly)\s/i, 'deliver ') : sentence).trim().replace(/[.!?]+$/, '').replace(/^(?:print|build)\s+(.+?)[,\s]+(?:and|then)\s+(?:then\s+)?(?:deliver|bring|send|ship|take)\s+(?:it|them|those)\s+to\s+/i, 'deliver $1 to ').match(/^(?:at\s+([a-z][a-z0-9_]*)\s*,?\s+)?(deliver|bring|send|ship|print|build)\s+(.+?)(?:\s+(?:to|for|at|in)\s+([a-z][a-z0-9_]*))?$/i); if (!m || !!m[1] === !!m[4]) return null;
+  const m = (from ? sentence.replace(/^\s*(?:collect|fetch|get|grab|pick up)\s+(.+?)[,\s]+(?:and|then)\s+(?:then\s+)?(?:deliver|bring|send|take|fly|move)\s+(?:it|them|those)\s+(?:back\s+)?to\s+/i, 'deliver $1 to ').replace(/^\s*(?:move|take|transfer|transport|carry|fly)\s/i, 'deliver ') : sentence).trim().replace(/[.!?]+$/, '').replace(/^(?:print|build)\s+(.+?)[,\s]+(?:and|then)\s+(?:then\s+)?(?:deliver|bring|send|ship|take)\s+(?:it|them|those)\s+to\s+/i, 'deliver $1 to ').match(/^(?:at\s+([a-z][a-z0-9_]*)\s*,?\s+)?(deliver|bring|send|ship|print|build)\s+(.+?)(?:\s+(?:to|for|at|in)\s+([a-z][a-z0-9_]*))?$/i); if (!m || !!m[1] === !!m[4]) return null;
   const WORD = { a: 1, on: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }, what = {}; let rest = m[3];
   rest = rest.replace(/(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten)?\s*(?:more\s+|new\s+)?(survey|mining|maintenance)\s+dr\w+/gi, (_, n, t) => { what[t.toLowerCase() + '_drone'] = Math.min(20, (what[t.toLowerCase() + '_drone'] || 0) + (Number(n) || WORD[String(n).toLowerCase()] || 1)); return ''; });
   return Object.values(what).some(n => n > 0) && !rest.replace(/\band\b|[,&+\s]/gi, '') ? { what, star: (m[1] || m[4]).toUpperCase(), ...(from ? { from } : {}), printJob: /^(print|build)$/i.test(m[2]) } : null;

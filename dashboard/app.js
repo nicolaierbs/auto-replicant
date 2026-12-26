@@ -234,7 +234,7 @@ function drawHolds() {
 // Star chart next to them: footholds large, relay links as lines like on the system map. A click shows the system below.
 function drawChart() {
   const c = (S.plan || {}).chart, m = c && layout(c), sel = S.view || starOf(here()), n = v => Math.round(v * 10) / 10; $('chart').hidden = !m; $('overview').hidden = $('holds').hidden && !m; if (!m) return;
-  const base = m.stars.find(x => x.kind === 'base') || {}, about = x => [x.star + (x.kind === 'base' ? ', your home base' : x.kind === 'foothold' ? ', foothold' : x.kind === 'planned' ? ', foothold being set up' : ''), x.ly ? num(x.ly) + ' light years from ' + base.star : '', x.type ? 'star ' + x.type : '', ...(x.explored ? [x.planets === undefined ? '' : x.planets + (x.planets === 1 ? ' planet' : ' planets'), x.belt ? 'belt' : x.belt === false ? 'no belt' : '', x.life ? 'life detected' : ''] : ['not explored yet'])].filter(Boolean).join(', ');
+  const base = m.stars.find(x => x.kind === 'base') || {}, about = x => [x.star + (x.kind === 'base' ? ', your home base' : x.kind === 'foothold' ? ', foothold' : x.kind === 'planned' ? ', foothold planned' : ''), x.ly ? num(x.ly) + ' light years from ' + base.star : '', x.type ? 'star ' + x.type : '', ...(x.explored ? [x.planets === undefined ? '' : x.planets + (x.planets === 1 ? ' planet' : ' planets'), x.belt ? 'belt' : x.belt === false ? 'no belt' : '', x.life ? 'life detected' : ''] : ['not explored yet'])].filter(Boolean).join(', ');
   put('chart', html`<h2>Star chart</h2><svg viewBox="0 0 ${m.width} ${m.height}" role="group" aria-label="Known stars, seen from outside">
     ${m.links.map(l => html`<line x1="${n(l.x1)}" y1="${n(l.y1)}" x2="${n(l.x2)}" y2="${n(l.y2)}" stroke="var(--ink)" stroke-width="3.5"/>`)}
     ${m.vessels.filter(v => !v.star).map(v => html`<line x1="${n(v.x1)}" y1="${n(v.y1)}" x2="${n(v.x2)}" y2="${n(v.y2)}" stroke="#c4122f" stroke-width="1.5" stroke-dasharray="4 4"/>`)}
@@ -379,6 +379,7 @@ function drawJobs() {
     ${p.scouting ? order('Scouting tour', p.scouting, 'cancel scouting', 'Cancel') : ''}
     ${(p.deliveries || []).map(x => order((x.beacon ? 'FTL Beacon for ' : 'Drones for ') + x.star, x.text, 'cancel delivery to ' + x.star, 'Cancel'))}
     ${p.foothold ? order('Foothold at ' + p.foothold.star, p.foothold.text, 'cancel foothold', 'Cancel') : ''}
+    ${(p.footholdQueue || []).map(q => order('Foothold at ' + q.star, q.text, 'cancel foothold ' + q.star, 'Cancel'))}
     ${p.nextFoothold ? order('Next foothold', p.nextFoothold, 'cancel next foothold', 'Cancel') : ''}
     ${(p.goals || []).length > 1 ? html`<div><h3>Goals</h3>${p.goals.map((z, i) => html`<div class="job"><span><b>${typeName(z.type)}</b> <small>${z.isPrinting ? html`Being printed until ${when(z.isPrinting)}` : z.missing ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.missing : 'All materials are here'}</small></span></div>`)}</div>` : ''}
     ${p.transports.length ? html`<div><h3>Transports</h3>${p.transports.map(a => html`<div class="job"><span>${a.from} to ${a.to} <small>${[a.remote ? 'automatic supply' : a.upkeep ? 'hub upkeep' : '', a.delivered ? 'delivered ' + a.delivered : ''].filter(Boolean).join(', ')}</small></span><span>${a.open ? a.open + ' to load' : 'last load on the way'}</span></div>`)}</div>` : ''}

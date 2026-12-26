@@ -23,17 +23,27 @@ async function unexplored(p, s, sp) {
   return ((r && r.stars) || []).filter(x => !x.explored && !dataOf(sp, x.designation).system_scanned && !(p.nextFoothold.tried || []).includes(x.designation)).sort((a, b) => a.distance_from_replicant - b.distance_from_replicant).map(x => x.designation).slice(0, 12);
 }
 
+// Named footholds ordered while another one is under way (p.footholdQueue): one after the other, before the plan looks for one by itself
+export const queue = p => p.footholdQueue || [];
+export const queueStatus = p => queue(p).map((q, i) => ({ star: q.star, text: i ? 'comes after the foothold at ' + queue(p)[i - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : 'is next, once your vessel is free at the base' }));
+const atRest = (p, s) => !(p.scouting || p.foothold || p.departure || p.assist || s.rep.travel || !s.place || M.starOf(s.place) !== M.starOf(p.place || s.here) || readyToClone(p, s)); // it only starts from the base, and what was promised comes first
+export async function startQueued(planner, s) {
+  const p = planner.p, [q] = queue(p); if (!q || !atRest(p, s)) return;
+  const { execute } = await import('./commands.js'), r = await execute('foothold ' + q.star + (q.kit ? ' with ' + q.kit : ''), { sp: planner.sp, planner, ok: true }); if (!p.foothold) throw new Error(r.text);
+  p.footholdQueue = queue(p).filter(x => x !== q); planner.sp.save(); planner.decision('The foothold at ' + q.star + ' is next', 'You ordered it to follow the one before');
+}
+
 // What it is waiting for, for display and replies
 export function seekStatus(p, s, sp) {
-  if (p.scouting) return 'chosen once the scouting tour is over'; if (p.foothold) return 'comes after the foothold at ' + p.foothold.star;
+  if (p.scouting) return 'chosen once the scouting tour is over'; const before = queue(p).at(-1) || p.foothold; if (before) return 'comes after the foothold at ' + before.star;
   const l = candidates(p, s, sp), x = l.find(q => q.inReach); if (x) return x.name + ' is next, once your vessel is free at the base';
   const far = l.length ? '. ' + l.map(q => q.name).join(' and ') + (l.length > 1 ? ' have belts, but are' : ' has a belt, but is') + ' too far from your relays' : '', o = p.observatory;
   return (o && !o.finished ? 'waits until the Galactic Observatory has found new stars' : 'waits for new stars, only a Galactic Observatory finds them') + far;
 }
 
 export async function seekFoothold(planner, s) {
-  const p = planner.p, k = p.nextFoothold, sp = planner.sp, base = p.place || s.here;
-  if (!k || p.scouting || p.foothold || p.departure || p.assist || s.rep.travel || !s.place || M.starOf(s.place) !== M.starOf(base) || readyToClone(p, s)) return; // it only starts from the base, and what was promised comes first
+  const p = planner.p, k = p.nextFoothold, sp = planner.sp;
+  if (!k || queue(p).length || !atRest(p, s)) return;
   for (const x of new Set(network(s).map(d => M.starOf(d.location)))) if (!position(sp, x)) await sp.get('/locations/' + x).catch(() => null); // without its position the reach of a relay is unknown
   const { execute } = await import('./commands.js'), order = text => execute(text, { sp, planner, ok: true }), x = candidates(p, s, sp).find(q => q.inReach);
   if (x) {
