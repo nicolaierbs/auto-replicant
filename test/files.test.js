@@ -18,3 +18,7 @@ test('every part the page reloads by name can be loaded', () => {
   const names = [...src.match(/const BY_EVENT = \{.*\};/)[0].matchAll(/'(\w+)'/g), ...[...src.matchAll(/\b(?:want|load)\(((?:'\w+'(?:, )?)+)/g)].flatMap(m => [...m[1].matchAll(/'(\w+)'/g)])].map(m => m[1]);
   assert.ok(names.length > 20); for (const n of names) assert.ok(parts.has(n), n + ' is asked for but not in LOAD');
 });
+// The service only hands out the files on its list. One that is missing there would leave the page blank.
+test('the service hands out every file the page loads', () => {
+  const list = readText('control.js').match(/const PAGES = new Set\(\[(.*?)\]\)/)[1]; for (const f of readdirSync(join(D, 'dashboard')).filter(f => f.endsWith('.js'))) for (const m of readText('dashboard/' + f).matchAll(/from '\.\/([\w-]+\.js)'/g)) assert.ok(list.includes("'" + m[1] + "'"), f + ' loads ' + m[1]);
+});

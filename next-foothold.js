@@ -9,10 +9,11 @@ import { readyToClone } from './replicate.js';
 const HUB_RANGE = 15; // light years, according to the guide twice as far as an FTL Relay
 const dataOf = (sp, star) => (sp.d.responses['/locations/' + star] || {}).data || {}, position = (sp, star) => (dataOf(sp, star).star || {}).position;
 
-const network = s => [...s.devices, ...s.remote].filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d));
+export const reachOf = d => d.device_type === 'system_hub' ? HUB_RANGE : RANGE;
+export const network = s => [...s.devices, ...s.remote].filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d));
 // Scanned systems with a belt and no foothold, much Conductive first, then the nearest. inReach: whether a relay there would find a link.
 export function candidates(p, s, sp) {
-  const reach = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); reach.set(x, Math.max(reach.get(x) || 0, d.device_type === 'system_hub' ? HUB_RANGE : RANGE)); }
+  const reach = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); reach.set(x, Math.max(reach.get(x) || 0, reachOf(d))); }
   const base = p.place || s.here, linked = a => !!a && [...reach].some(([x, ly]) => { const b = position(sp, x); return b && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= ly; });
   return knownSystems(sp, base).filter(x => x.name !== M.starOf(base) && !reach.has(x.name) && !((p.nextFoothold || {}).skip || []).includes(x.name) && M.stations(dataOf(sp, x.name)).some(q => q.belt)).map(x => ({ name: x.name, inReach: linked(position(sp, x.name)) }));
 }

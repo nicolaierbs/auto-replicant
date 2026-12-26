@@ -39,7 +39,7 @@ export async function runObservatory(planner, s, now) {
     for (const direction of view ? [view.direction, null] : [null]) { // the default looks away from Sol
       try {
         const a = await sp.act('POST', '/devices/' + u.hub, { command: 'prospect', ...(direction ? { direction } : {}) }, 'You ordered the search for new stars' + (direction ? ', and in this direction ' + (view.known || 'no') + (view.known === 1 ? ' star is' : ' stars are') + ' known' : '')) || {};
-        u.look = { star: n.search, started: now, until: Date.parse(a.completes_at) || now + HOUR }; sp.save(); planner.note('The Galactic Observatory looks for new stars from ' + n.search); return;
+        u.look = { star: n.search, direction, started: now, until: Date.parse(a.completes_at) || now + HOUR }; sp.save(); planner.note('The Galactic Observatory looks for new stars from ' + n.search); return;
       } catch (e) { if (!(e.status >= 400 && e.status < 500 && e.status !== 429)) throw e; refused = e; }
     }
     if (!/no new stars|already/i.test(refused.message) && n.search === M.starOf(u.goal)) throw refused; // some other obstacle: it tries again

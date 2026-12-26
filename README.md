@@ -8,7 +8,7 @@ This is a private hobby project and not affiliated with replicant.space.
 
 ## What it does
 
-- **Dashboard:** star systems and footholds, devices, printers, stock, sites, the schedule and recommendations on one page.
+- **Dashboard:** a star chart with your footholds and their relay links, star systems, devices, printers, stock, sites, the schedule and recommendations on one page.
 - **Prompt box:** type commands such as `print survey drone next` or `why A1B2C3D4`. `help` lists them all.
 - **Print list:** splits your prints between the vessel and the Autofactories at your base, and says what is missing.
 - **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, every system gets a Maintenance Drone, and missing materials are fetched, also from other star systems. Each can be switched on or off.

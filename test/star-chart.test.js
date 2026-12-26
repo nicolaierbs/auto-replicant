@@ -1,0 +1,50 @@
+// Star chart: the data comes from memory alone, and the picture keeps names readable
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chartData } from '../stars.js';
+import { plane, layout } from '../dashboard/star-chart.js';
+
+const at = (x, y, z) => ({ x, y, z }), relay = (location, more = {}) => ({ device_code: 'F' + location, device_type: 'ftl_relay', status: 'relaying', location, ...more });
+const system = (n, position, belt = true) => ['/locations/' + n, { t: 5, data: { system_scanned: true, star: { designation: n, position, color: 'Red', spectral_type: 'M1' }, planets: [{ designation: n + '-1', type: 'dwarf', orbital_distance_au: 1 }], asteroid_belt: belt ? { belts: [{ designation: n + '-BELT-1', inner_radius_au: 2, outer_radius_au: 3, resources: {} }] } : { present: false }, outer_system: {}, life_detected: n === 'ANNA' } }];
+const listed = (n, position, explored) => ({ designation: n, position, color: 'Yellow', spectral_type: 'G2', explored });
+function situation({ devices = [relay('HOME-1-L4'), relay('ANNA-1-L4')], rep = { name: 'T-1', location: 'HOME-BELT-1' }, plan = {}, remote = [] } = {}) {
+  const sp = { d: { responses: Object.fromEntries([system('HOME', at(0, 0, 0)), system('ANNA', at(5, 0, 0)), system('BERTA', at(0, 9, 0), false),
+    ['/replicants/A/stars?per_page=50', { t: 9, data: { stars: [listed('HOME', at(0, 0, 0), true), listed('CARLA', at(-4, 3, 6), false)] } }], ['/replicants/A/stars?per_page=12', { t: 1, data: { stars: [listed('CARLA', at(1, 1, 1), true)] } }]]) }, get: () => assert.fail('asked the server') };
+  return [{ place: 'HOME-BELT-1', ...plan }, { here: 'HOME-BELT-1', devices, remote, all: [{ rep }] }, sp];
+}
+
+test('chart data: known stars, footholds, links in reach and new stars, without asking the server', () => {
+  const c = chartData(...situation()), star = n => c.stars.find(x => x.star === n); assert.equal(c.stars.length, 4);
+  assert.deepEqual([star('HOME').kind, star('ANNA').kind, star('BERTA').kind, star('CARLA').kind], ['base', 'foothold', null, null]); assert.deepEqual([star('ANNA').ly, star('ANNA').belt, star('ANNA').life, star('BERTA').belt], [5, true, true, false]);
+  assert.equal(star('CARLA').explored, false); assert.deepEqual(star('CARLA').position, [-4, 3, 6], 'the newest list counts'); assert.deepEqual(c.links, [['HOME', 'ANNA']]); assert.deepEqual(c.vessels, [{ name: 'T-1', at: 'HOME' }]); assert.equal(c.search, null);
+  const far = devices => chartData(...situation({ devices })).links; assert.deepEqual(far([relay('HOME-1-L4'), relay('BERTA-1-L4')]), [], '9 light years are too far for relays'); assert.deepEqual(far([relay('HOME-1-L4', { device_type: 'system_hub', status: 'active' }), relay('BERTA-1-L4')]), [['HOME', 'BERTA']]); assert.deepEqual(far([relay('HOME-1-L4'), relay('ANNA-1-L4', { status: 'inactive' })]), []);
+  assert.equal(chartData(...situation({ plan: { foothold: { star: 'CARLA' } } })).stars.find(x => x.star === 'CARLA').kind, 'planned');
+});
+test('chart data: a vessel between two stars, and where the Observatory looks', () => {
+  const travel = { origin: 'HOME-1-L4', destination: 'ANNA-1-L4', departed_at: '2026-01-01T10:00:00Z', arrives_at: '2026-01-01T10:04:00Z' }, start = Date.parse(travel.departed_at);
+  assert.deepEqual(chartData(...situation({ rep: { name: 'T-1', location: null, travel } })).vessels, [{ name: 'T-1', at: null, from: 'HOME', to: 'ANNA', start, end: start + 240000 }]);
+  assert.deepEqual(chartData(...situation({ rep: { name: 'T-1', location: null, travel: { ...travel, destination: 'HOME-2' } } })).vessels, [{ name: 'T-1', at: 'HOME' }], 'inside a system it stays at the star');
+  const scope = { device_code: 'C1', device_type: 'galactic_observatory', status: 'prospecting', location: 'HOME-BELT-1' }, look = more => chartData(...situation({ devices: [relay('HOME-1-L4'), scope], plan: { observatory: { hub: 'C1', goal: 'ANNA-1-L5', look: { star: 'HOME', until: 7, ...more } } } })).search;
+  assert.deepEqual(look({ direction: [0, 0, 1] }), { star: 'HOME', direction: [0, 0, 1], until: 7 }); assert.equal(look({ direction: null }), null, 'the server chose the direction itself'); const d = look({}).direction; assert.ok(Math.abs(Math.hypot(...d) - 1) < .01); assert.ok(d[1] < 0, 'away from the known stars');
+});
+
+let seed = 3; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647, NAMES = ['HALPHA', 'BELSHOR', 'CERK', 'PARUEEOR', 'KRYWOR', 'ALUBI', 'PHEHEL', 'UROPNI', 'EDRILY', 'EELDUN', 'ARAEL', 'GALCRES'];
+const sky = () => NAMES.map((star, i) => ({ star, position: [200 + rand() * 14, -150 + rand() * 10, 135 + rand() * 9], explored: true, kind: i === 0 ? 'base' : i % 3 === 0 ? 'foothold' : null }));
+const overlap = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1;
+test('the picture shows the widest side of space and does not depend on the order', () => {
+  const l = [[0, 0, 0], [10, 0, 0], [5, .1, 4], [2, -.1, -3]], a = plane(l), b = plane([...l].reverse()); assert.ok(Math.abs(a.axes[0][0]) > .95 && Math.abs(a.axes[1][2]) > .95, JSON.stringify(a.axes)); for (let i = 0; i < 2; i++) for (let k = 0; k < 3; k++) assert.ok(Math.abs(a.axes[i][k] - b.axes[i][k]) < 1e-6);
+  assert.equal(layout({ stars: [] }), null); for (const n of [1, 2]) for (const x of layout({ stars: sky().slice(0, n) }).stars) assert.ok(Number.isFinite(x.x + x.y + x.label.tx), n + ' stars');
+});
+test('all stars and names stay in the picture, and names hardly ever cover each other or a star', () => {
+  let covered = 0; const rounds = 40; for (let i = 0; i < rounds; i++) {
+    const m = layout({ stars: sky(), links: [['HALPHA', 'PARUEEOR'], ['HALPHA', 'PHEHEL']], vessels: [{ name: 'T-1', at: 'HALPHA' }, { name: 'T-2', at: 'HALPHA' }] });
+    for (const x of m.stars) { assert.ok(x.x - x.ring >= 0 && x.x + x.ring <= m.width && x.y - x.ring >= 0 && x.y + x.ring <= m.height); assert.ok(x.label.x >= 0 && x.label.x + x.label.w <= m.width && x.label.y >= 0 && x.label.y + x.label.h <= m.height, x.star); }
+    assert.deepEqual(m.vessels.map(v => v.text), ['T-1, T-2'], 'one sign for both'); assert.equal(m.links.length, 2);
+    for (const x of m.stars) covered += m.stars.filter(q => q !== x && (overlap(x.label, q.label) || overlap(x.label, { x: q.x - q.ring, y: q.y - q.ring, w: 2 * q.ring, h: 2 * q.ring }))).length;
+  } assert.ok(covered / (rounds * NAMES.length) < .06, covered + ' covered');
+});
+test('a vessel under way is on the line between its stars, and the arrow points where the Observatory looks', () => {
+  const stars = [[0, 0, 0], [10, 0, 0], [5, 0, 6], [5, 0, -6]].map((position, i) => ({ star: 'S' + i, position, explored: true, kind: i ? null : 'base' })), m = layout({ stars, vessels: [{ name: 'T-1', at: null, from: 'S0', to: 'S1', start: 0, end: 100 }], search: { star: 'S0', direction: [0, 0, 1], until: 5 } }, { now: 25 }), [a, b, up] = m.stars;
+  assert.ok(Math.abs(m.vessels[0].x - (a.x + (b.x - a.x) / 4)) < .01 && Math.abs(m.vessels[0].y - (a.y + (b.y - a.y) / 4)) < .01); const s = m.search; assert.ok(((s.x2 - s.x1) * (up.x - (a.x + b.x) / 2) + (s.y2 - s.y1) * (up.y - (a.y + b.y) / 2)) > 0, 'same side as S2');
+  assert.equal(layout({ stars, search: { star: 'S0', direction: [0, 1, 0], until: 5 } }).search, null, 'straight out of the picture there is nothing to draw');
+});

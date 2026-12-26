@@ -19,7 +19,7 @@ import { DecisionLog, runAs } from './decisions.js';
 const HERE = dirname(fileURLToPath(import.meta.url)), FILE = join(HERE, 'state', 'state.json');
 export const PORT = Number(process.env.CONTROL_ROOM_PORT) || 4173;
 const KINDS = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
-const PAGES = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'model.js', 'demo.js']);
+const PAGES = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'model.js', 'star-chart.js', 'demo.js']);
 
 function apiKey() {
   let k = null;

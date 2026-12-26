@@ -1,5 +1,6 @@
 import { createApi } from './api.js';
 import { createDemo } from './demo.js';
+import { layout } from './star-chart.js';
 import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName } from './model.js';
 
 const $ = id => document.getElementById(id);
@@ -78,7 +79,7 @@ const LOAD = {
   async msgs() { const r = await api.get('/messages?limit=15&latest=true'); S.msgs = r.messages || []; S.unread = r.unread_message_count ?? S.unread; },
   async log() { S.log = (await api.get('/events?limit=30')).events || []; },
   async plan() { if (api.local) S.plan = await api.plan(); }, // only the service knows the print list, schedule and recommendations
-  async stars() { S.stars = (await api.get('/replicants/' + enc(S.code) + '/stars?per_page=12')).stars || []; }
+  async stars() { S.stars = (await api.get('/replicants/' + enc(S.code) + '/stars?per_page=50')).stars || []; }
 };
 async function load(...keys) {
   const me = S;
@@ -162,6 +163,9 @@ document.addEventListener('click', e => {
   if (a === 'give') return ACT.give(others().length > 1 ? $('giveto').value : v);
   ACT[a](v);
 });
+document.addEventListener('keydown', e => { // the stars on the chart are drawn, not real buttons
+  const b = (e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('g[data-a]'); if (b) { e.preventDefault(); b.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+});
 document.addEventListener('change', e => {
   if (!S) return;
   if (e.target.dataset.dev) { e.target.checked ? S.sel.add(e.target.dataset.dev) : S.sel.delete(e.target.dataset.dev); draw(); }
@@ -226,6 +230,20 @@ function drawHolds() {
       ${x.miner ? html`<span><b>${x.miner.count}</b> ${x.miner.count === 1 ? 'Mining Drone' : 'Mining Drones'} <small>${[x.miner.count ? (x.miner.atWork === x.miner.count ? 'all' : x.miner.atWork || 'none') + ' mining' : '', x.miner.incoming ? x.miner.incoming + ' to come' : ''].filter(Boolean).join(', ')}</small></span>` : ''}
       ${x.devices.length || x.howMany ? html`<span>${x.devices.join(', ')}${x.howMany ? html` <small title="${x.more.join(', ')}">and ${x.howMany} more</small>` : ''}</span>` : ''}${x.arriving ? html`<span><small>${x.arriving} to come</small></span>` : ''}
       ${x.network.length || n || searching ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.devices.length ? 'no open site' : '', searching ? searching + ' searching' : ''].filter(Boolean).join(', ')}${x.network.map((q, i) => html`${i || x.devices.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
+}
+// Star chart next to them: footholds large, relay links as lines like on the system map. A click shows the system below.
+function drawChart() {
+  const c = (S.plan || {}).chart, m = c && layout(c), sel = S.view || starOf(here()), n = v => Math.round(v * 10) / 10; $('chart').hidden = !m; $('overview').hidden = $('holds').hidden && !m; if (!m) return;
+  const base = m.stars.find(x => x.kind === 'base') || {}, about = x => [x.star + (x.kind === 'base' ? ', your home base' : x.kind === 'foothold' ? ', foothold' : x.kind === 'planned' ? ', foothold being set up' : ''), x.ly ? num(x.ly) + ' light years from ' + base.star : '', x.type ? 'star ' + x.type : '', ...(x.explored ? [x.planets === undefined ? '' : x.planets + (x.planets === 1 ? ' planet' : ' planets'), x.belt ? 'belt' : x.belt === false ? 'no belt' : '', x.life ? 'life detected' : ''] : ['not explored yet'])].filter(Boolean).join(', ');
+  put('chart', html`<h2>Star chart</h2><svg viewBox="0 0 ${m.width} ${m.height}" role="group" aria-label="Known stars, seen from outside">
+    ${m.links.map(l => html`<line x1="${n(l.x1)}" y1="${n(l.y1)}" x2="${n(l.x2)}" y2="${n(l.y2)}" stroke="var(--ink)" stroke-width="3.5"/>`)}
+    ${m.vessels.filter(v => !v.star).map(v => html`<line x1="${n(v.x1)}" y1="${n(v.y1)}" x2="${n(v.x2)}" y2="${n(v.y2)}" stroke="#c4122f" stroke-width="1.5" stroke-dasharray="4 4"/>`)}
+    ${m.search ? html`<g><title>The Galactic Observatory looks for new stars in this direction until ${clock(m.search.until)}</title><line x1="${n(m.search.x1)}" y1="${n(m.search.y1)}" x2="${n(m.search.x2)}" y2="${n(m.search.y2)}" stroke="var(--blue)" stroke-width="2" stroke-dasharray="5 4"/><path d="M0 0l-9 -5v10z" fill="var(--blue)" transform="translate(${n(m.search.x2)} ${n(m.search.y2)}) rotate(${n(m.search.angle)})"/></g>` : ''}
+    ${m.stars.map(x => html`<g class="spot ${x.kind ? 'big' : ''}" ${x.explored ? html`data-a="view" data-v="${x.star}" role="button" tabindex="0" aria-pressed="${sel === x.star}"` : ''} aria-label="${about(x)}"><title>${about(x)}</title><circle class="aim" cx="${n(x.x)}" cy="${n(x.y)}" r="${x.r + 5}" fill="transparent"/>
+      ${x.kind === 'base' ? html`<circle cx="${n(x.x)}" cy="${n(x.y)}" r="${x.ring}" fill="var(--sig)"/>` : ''}<circle cx="${n(x.x)}" cy="${n(x.y)}" r="${x.r}" fill="${x.explored ? SUN[String(x.color || '').toLowerCase()] || '#ffb52e' : 'var(--bg)'}" stroke="var(--ink)" stroke-width="${x.kind ? 2.5 : 1.5}" ${x.explored ? '' : html`stroke-dasharray="2.5 2"`}/>
+      <rect x="${n(x.label.x - 3)}" y="${n(x.label.y - 1)}" width="${n(x.label.w + 6)}" height="15" rx="3" fill="none"/><text x="${n(x.label.tx)}" y="${n(x.label.ty)}" text-anchor="${x.label.anchor}">${x.star}</text></g>`)}
+    ${m.vessels.map(v => html`<g><rect class="sign" x="${n(v.x - v.w / 2)}" y="${n(v.y - 19)}" width="${n(v.w)}" height="15" rx="3"/><text x="${n(v.x)}" y="${n(v.y - 7.5)}" text-anchor="middle">${v.text}</text></g>`)}</svg>
+    <small>Large: footholds, lines: relay links${m.stars.some(x => !x.explored) ? ', hollow: not explored yet' : ''}.${m.search ? html` Arrow: the Observatory looks there until ${clock(m.search.until)}.` : ''} Point at a star for its real distance, the picture is flat.</small>`);
 }
 function drawLine() {
   const sys = mapSystem(), st = stations(sys), r = S.rep || {}, t = r.travel, present = x => stationOf(st, x) >= 0, back = S.view ? btn('view', '', 'Back to your vessel', { c: 'link' }) : '';
@@ -369,7 +387,7 @@ function drawJobs() {
     <small>Times with ~ are estimates.${p.awake ? ' Your Mac stays awake while the plan has work.' : ''}</small>`);
 }
 function drawDesk() { $('talkbox').hidden = $('jobs').hidden = !S.plan; $('desk').classList.toggle('solo', !S.plan); drawSites(); if (S.plan) { drawAsk(); drawRecs(); drawJobs(); } }
-function draw() { if (!S || !S.me) return; drawDesk(); drawHead(); drawHolds(); drawLine(); drawPlace(); drawFleet(); drawMake(); drawGoal(); drawLog(); drawStars(); drawMail(); tick(); }
+function draw() { if (!S || !S.me) return; drawDesk(); drawHead(); drawHolds(); drawChart(); drawLine(); drawPlace(); drawFleet(); drawMake(); drawGoal(); drawLog(); drawStars(); drawMail(); tick(); }
 function tick() {
   const now = Date.now(); let over = false;
   document.querySelectorAll('[data-t0]').forEach(el => { const f = Math.min(1, Math.max(0, (now - el.dataset.t0) / (el.dataset.t1 - el.dataset.t0))); if (el.dataset.from) el.style.left = +el.dataset.from + (el.dataset.to - el.dataset.from) * f + '%'; else el.style.width = f * 100 + '%'; });
