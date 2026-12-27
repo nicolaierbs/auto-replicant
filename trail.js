@@ -87,7 +87,7 @@ export async function followTrail(planner, s, now) {
 // Returns a reply, or null if the text means something else
 export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }) {
   const p = planner.p, k = p.trail, t = String(text).trim().replace(/[“”"']/g, '').replace(/[.!?]+$/, ''), say = x => ({ text: x }), status = () => nextStep(p, s).text;
-  let m;
+  let m; const again = () => k && k.finished && (s.place === k.home || before(p, s)) ? { started: null } : {}; // a new start from home comes after what the vessel was promised meanwhile
   if ((m = t.match(/^(?:(?:show|read)\s+)?(?:me\s+)?(?:the\s+)?(?:trail|logs?|last log)(?:\s+(?:at|from|in|of)?\s*([A-Z][A-Z0-9]{2,}))?$/i))) {
     if (!k) return say('No trail is being followed. Type “follow the trail”.');
     const l = m[1] ? k.logs.filter(x => x.star === m[1].toUpperCase()) : k.logs.slice(-1); if (!l.length) return say('No log from ' + m[1].toUpperCase() + ' yet. Found so far: ' + k.logs.map(x => x.star).join(', ') + '.');
@@ -95,7 +95,7 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
   }
   if ((m = t.match(/^(?:take|choose|pick|follow|try)\s+(?:the\s+)?(?:other\s+)?(?:path|way|trail|choice)\s+(?:to|at|towards?)\s+(\w+)$/i))) {
     const star = m[1].toUpperCase(), all = k ? [...(k.choice || []), ...k.open] : []; if (!all.some(x => x.star === star)) return say(all.length ? 'The logs leave these choices: ' + all.map(x => x.star).join(', ') + '.' : 'No log leaves you a choice right now.');
-    Object.assign(k, { next: star, open: all.filter(x => x.star !== star), choice: null, ended: null, missing: false, over: false, finished: null, far: null }); sp.save(); return say('Your vessel takes the path to ' + star + (k.stop ? ', after a stop at ' + centre(k.stop) : '') + '.' + (k.open.length ? ' You can still come back to ' + k.open.map(x => x.star).join(' and ') + '.' : '') + pausedNote);
+    const first = again(); Object.assign(k, { next: star, open: all.filter(x => x.star !== star), choice: null, ended: null, missing: false, over: false, finished: null, far: null, ...first }); sp.save(); return say('Your vessel takes the path to ' + star + (k.stop ? ', after a stop at ' + centre(k.stop) : '') + '.' + (k.open.length ? ' You can still come back to ' + k.open.map(x => x.star).join(' and ') + '.' : '') + (first.started === null && before(p, s) ? ' It ' + before(p, s) + '.' : '') + pausedNote);
   }
   if (/^(?:stop|cancel|end|give up|leave)\s+(?:following\s+)?(?:the\s+)?(?:trail|mission|(?:the\s+)?long way home)$/i.test(t)) {
     if (!k || (k.finished && s.place === k.home)) return say('No trail is being followed.');
@@ -115,7 +115,7 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
     const l = k ? null : firstLog(sp); if (!k && !l) return say('No log of the trail is known yet. The first one is at Sol, type “travel to Sol”.');
     const names = k ? [] : namesIn(l.text, l.star), next = k ? k.next : names.length === 1 ? names[0].star : null, what = 'Your vessel follows the trail “' + TITLE + '”' + (k && k.stop ? ', stops at ' + centre(k.stop) + ' and studies there, then goes on' : '') + (next ? ' to ' + next : '') + ', scans there, reads the next log and goes on. Where a log leaves a choice, you decide. It takes the wormhole gate at TWAFFY if that is faster, asks before any flight of more than a day and comes home at the end. Footholds and prints on your vessel wait meanwhile.';
     if (!ok) return { text: what, question: 'Follow it' };
-    if (k) Object.assign(k, { finished: null, over: false, missing: false, far: null, anyway: false }); else p.trail = { home: p.place || s.place, since: sp.now(), started: null, logs: [{ star: l.star, code: l.code, text: l.text, t: l.t }], next, choice: next ? null : names, open: [], ended: null, over: false, finished: null };
+    if (k) Object.assign(k, { finished: null, over: false, missing: false, far: null, anyway: false, ...again() }); else p.trail = { home: p.place || s.place, since: sp.now(), started: null, logs: [{ star: l.star, code: l.code, text: l.text, t: l.t }], next, choice: next ? null : names, open: [], ended: null, over: false, finished: null };
     if (k && k.ended && !k.open.length && !k.choice) { k.finished = sp.now(); sp.save(); return say('The trail is done already. Type “trail” to read the logs.'); }
     sp.save(); return say(what + ' Now: ' + status() + '. Type “cancel trail” to come home.' + pausedNote);
   }

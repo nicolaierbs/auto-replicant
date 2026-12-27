@@ -134,3 +134,9 @@ test('a stop: no centre, no topics, several centres, a refused flight, cancelled
   u = await at({}, 0); assert.match((await u.tell('research at NOWHERE')).text, /don’t know the star NOWHERE/); assert.equal(u.planner.p.trail.stop.star, 'DELTA');
   for (const x of ['Add a stop at Delta’s research centre', 'stop at the research centre in DELTA', 'visit the datacentre in DELTA', 'cancel the stop', 'research at DELTA']) assert.equal(isFreeText(x), false, x);
 });
+test('going on with the trail waits for a foothold or tour that began meanwhile', async () => {
+  for (const say of ['take the path to HANNE', 'follow the trail']) {
+    const u = world({ FERN: LOG2, HANNE: 'the end, Tully' }), { w, planner, tell, run, begin } = u; await begin(); await run(4); await tell('cancel trail'); await run(10); assert.equal(w.place, B); const n = w.post.length; await tell('stop at the research centre'); planner.p.departure = 'HOME-1'; w.refused = b => b.destination === 'HOME-1' ? Object.assign(new Error('not yet'), { status: 400 }) : null;
+    const r = await tell(say, true); if (/HANNE/.test(say)) assert.match(r.text, /It comes after the trip to HOME-1/); await run(5); assert.ok(!w.post.slice(n).some(x => /^DELTA/.test(x)), say); assert.match((await planner.snapshot()).trail.text, /comes after the trip to HOME-1/); planner.p.departure = null; await run(2); assert.equal(w.post.at(-1), TO_DELTA); assert.ok(planner.p.trail.started);
+  }
+});
