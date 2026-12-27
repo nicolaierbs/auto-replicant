@@ -380,7 +380,7 @@ function drawJobs() {
     ${p.assist ? order('Complete “' + p.assist.title + '” at ' + p.assist.place, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}
     ${p.scouting ? order('Scouting tour', p.scouting, 'cancel scouting', 'Cancel') : ''}
     ${(p.deliveries || []).map(x => order((x.beacon ? 'FTL Beacon for ' : 'Drones for ') + x.star, x.text, 'cancel delivery to ' + x.star, 'Cancel'))}
-    ${p.foothold ? order('Foothold at ' + p.foothold.star, p.foothold.text, 'cancel foothold', 'Cancel') : ''}
+    ${p.foothold ? order('Foothold at ' + p.foothold.star + (p.foothold.by ? ', set up by ' + p.foothold.by : ''), p.foothold.text, 'cancel foothold', 'Cancel') : ''}
     ${(p.footholdQueue || []).map(q => order('Foothold at ' + q.star, q.text, 'cancel foothold ' + q.star, 'Cancel'))}
     ${p.nextFoothold ? order('Next foothold', p.nextFoothold, 'cancel next foothold', 'Cancel') : ''}
     ${p.sol ? order('Trip to Sol', p.sol.text, p.sol.stay ? 'come back from Sol' : 'cancel trip to Sol', p.sol.stay ? 'Come back' : p.sol.away ? 'Stay there' : 'Cancel') : ''}

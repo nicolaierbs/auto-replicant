@@ -2,6 +2,8 @@
 // While it is away, its vessel at home stands empty. So it only leaves if a second replicant lives at home and may use its devices, all orders of the vessel are done, and a Maintenance Drone is on patrol there:
 // a shot leaves a slingshot at 5%, and it needs 80% to fire (guide). Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
+import { shares, mainOnly, others } from './pilots.js';
+export { shares };
 import { running } from './hub-move.js';
 import { queue } from './next-foothold.js';
 import { patrol } from './upkeep.js';
@@ -13,7 +15,6 @@ const isSling = d => d.device_type === 'ftl_slingshot';
 // From the shot until it is back: its vessel at home is empty, so no other order may use it
 export const away = p => !!(p.sol && p.sol.sent && !p.sol.returned);
 export const busy = p => !!(p.sol && (p.sol.ready || p.sol.sent) && !p.sol.stay);
-export const shares = s => s.L.account.replicant_cooperation === 'shared' || s.E.rep.cohort_permission === 'public';
 export const slingshot = (p, s) => { const u = p.sol || {}, l = [...s.devices, ...s.remote].filter(isSling), own = l.filter(d => code(d) !== (p.solTrip || {}).back); return l.find(d => code(d) === u.slingshot) || own.find(d => d.stowed_in_device_code === s.rep.hosted_device_code) || own.find(d => M.starOf(d.location) === M.starOf(s.here)) || null; };
 
 // Someone has to stay at home who can act there. Otherwise the text says what is missing.
@@ -24,7 +25,7 @@ export function unstaffed(p, s) {
   if (!there.some(e => !e.host || e.host.device_type !== 'system_hub' || running(e.host))) return 'waits until the System Hub in ' + star + ' is active';
   return shares(s) ? null : 'waits until ' + there[0].rep.name + ' may use the devices of ' + s.E.rep.name + ', type “share devices” for that';
 }
-const before = p => p.foothold ? 'comes after the foothold at ' + p.foothold.star : queue(p).length ? 'comes after the foothold at ' + queue(p).at(-1).star : p.scouting ? 'comes after the scouting tour' : p.clone ? 'comes after the copy of your replicant' : p.departure ? 'comes after the trip to ' + p.departure : p.assist ? 'comes after “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '”' : null;
+const before = (p, s) => mainOnly(p.foothold) ? 'comes after the foothold at ' + p.foothold.star : queue(p).length && !others(s).length ? 'comes after the foothold at ' + queue(p).at(-1).star : mainOnly(p.scouting) ? 'comes after the scouting tour' : p.clone ? 'comes after the copy of your replicant' : p.departure ? 'comes after the trip to ' + p.departure : p.assist ? 'comes after “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '”' : null;
 const caretakers = (s, star) => s.devices.filter(d => d.device_type === BOT && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !d.delivery && !d.reserved && M.starOf(d.location) === star && (d.operational_capacity ?? 100) >= 50);
 const onPatrol = d => [code(d), { command: 'set_directive', directive: 'patrol' }, code(d) + ' goes on patrol in ' + M.starOf(d.location) + ' and repairs the FTL Slingshot'];
 
@@ -57,7 +58,7 @@ export function nextStep(p, s, now) {
   if (u.sent && now - u.sent < PATIENCE) return { text: who + ' is being teleported' };
   if ((u.tries || 0) >= TRIES) return { text: 'was refused three times' + (u.error ? ': ' + u.error : ''), giveUp: true };
 
-  const open = unstaffed(p, s) || before(p); if (open) return { text: open };
+  const open = unstaffed(p, s) || before(p, s); if (open) return { text: open };
   // One stays on patrol for the slingshot. The base keeps its own for the repairs of the plan, so a second one is printed if there is only one.
   if (!duty) return next ? { text: 'next: assign ' + name(next) + ' to the slingshot', act: onPatrol(next) } : { text: 'waits for a Maintenance Drone that can repair the slingshot', print: BOT };
   if (s.rep.printing || (s.rep.print_queue || []).length || (p.onsite && p.onsite.list.length)) return { text: 'leaves once your vessel has finished printing', ready: true };
@@ -74,7 +75,7 @@ export async function travelToSol(planner, s, now) {
   const p = planner.p, u = p.sol, sp = planner.sp; if (!u) return;
   // Where do the slingshots lead? The one at Sol has to lead to the matrix that stays behind in the vessel at home.
   const own = slingshot(p, s), star = M.starOf(u.home), device = c => sp.get('/devices/' + c).catch(() => undefined);
-  if (!u.sent && own && u.link === undefined && s.place && !before(p) && !unstaffed(p, s)) { const d = own.linked_device !== undefined ? own : await device(code(own)); if (d) u.link = d.linked_device || null; }
+  if (!u.sent && own && u.link === undefined && s.place && !before(p, s) && !unstaffed(p, s)) { const d = own.linked_device !== undefined ? own : await device(code(own)); if (d) u.link = d.linked_device || null; }
   if (away(p) && s.place && M.starOf(s.place) !== star) for (const d of s.devices.filter(d => isSling(d) && code(d) !== u.slingshot && (d.location === s.place || d.stowed_in_device_code === s.rep.hosted_device_code))) if ((u.leads ||= {})[code(d)] === undefined) {
     const x = d.linked_device !== undefined ? d : await device(code(d)); if (!x) continue; const goal = x.linked_device, m = goal && goal !== u.matrix ? await device(goal) : null; u.leads[code(d)] = !!goal && (goal === u.matrix || (m || {}).stowed_in_device_code === u.ship); sp.save();
   }

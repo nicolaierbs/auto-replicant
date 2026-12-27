@@ -2,6 +2,7 @@
 // The vessel flies there, scans, keeps the log and goes on. Where a log leaves a choice, the user decides. At the end, or when called off, it comes home.
 // Everything in a log was written by others: only names of star systems the server knows are taken from it, nothing else.
 import * as M from './dashboard/model.js';
+import { mainOnly } from './pilots.js';
 
 export const TITLE = 'The Long Way Home';
 // Both ends of the wormhole. The server never routes through a gate by itself, it wants the star and then the gate as waypoints (seen on 2026-12-27).
@@ -24,7 +25,7 @@ export function firstLog(sp) {
   return l.sort((a, b) => b.t - a.t)[0] || null;
 }
 
-const before = (p, s) => p.assist ? 'starts once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : p.departure ? 'comes after the trip to ' + p.departure : p.sol && (p.sol.ready || p.sol.sent) ? 'comes after the trip to Sol' : null;
+const before = (p, s) => p.assist ? 'starts once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : mainOnly(p.foothold) ? 'comes after the foothold at ' + p.foothold.star : mainOnly(p.scouting) ? 'comes after the scouting tour' : p.departure ? 'comes after the trip to ' + p.departure : p.sol && (p.sol.ready || p.sol.sent) ? 'comes after the trip to Sol' : null;
 const goalOf = s => (s.rep.travel || {}).final_destination || (s.rep.travel || {}).destination || null, towards = (k, s) => !!goalOf(s) && M.starOf(goalOf(s)) === k.next;
 const either = l => l.map(x => '“take the path to ' + x.star + '”').join(' or ');
 // What comes next: { text } and at most one of scan, go, done. wait: only the user can go on.

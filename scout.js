@@ -1,6 +1,7 @@
 // Order “scout”: the vessel flies to unexplored stars on the shortest route, scans every system and returns to the base.
 // The order waits until all prints of the vessel are done. Steering the vessel by hand ends it.
 import * as M from './dashboard/model.js';
+import { view, vessel, upper } from './pilots.js';
 
 export const MAX_STARS = 12, MIN_PER_LY = 0.5; // measured: about 30 s per light year
 const distance = (a, b) => a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : 0;
@@ -34,17 +35,17 @@ export function knownSystems(sp, base) {
 }
 
 // Finish printing first: the server does not let a printing vessel fly. An ordered flight and a promised handover come first too.
-const before = (p, s) => p.assist ? 'once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : p.departure ? 'after the trip to ' + p.departure : isPrinting(p, s) ? 'once your vessel has finished printing' : '';
+const before = (p, s) => p.scouting.who ? isPrinting(p, s) ? 'once ' + vessel(s, p.scouting) + ' has finished printing' : '' : p.assist ? 'once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : p.departure ? 'after the trip to ' + p.departure : isPrinting(p, s) ? 'once your vessel has finished printing' : '';
 const isPrinting = (p, s) => !!(s.rep.printing || (s.rep.print_queue || []).length || (p.onsite && p.onsite.place === s.place && p.onsite.list.length));
-export function tourStatus(p, s) {
-  const k = p.scouting, from = k.open.length + k.seen.length, rest = k.open.length > 1 ? ', then ' + (k.open.length - 1) + ' more' : '', count = k.seen.length ? k.seen.length + ' of ' + from + ' scanned, ' : '';
+export function tourStatus(p, all) {
+  const k = p.scouting, s = view(all, k), from = k.open.length + k.seen.length, rest = k.open.length > 1 ? ', then ' + (k.open.length - 1) + ' more' : '', count = (k.who ? s.E.rep.name + ' flies, ' : '') + (k.seen.length ? k.seen.length + ' of ' + from + ' scanned, ' : '');
   const first = before(p, s); if (first) return count + (k.seen.length ? 'continues' : 'starts') + ' with ' + (k.open[0] || k.home) + rest + ', ' + first;
   if (s.rep.travel) return count + (k.open.length ? 'on the way to ' + k.open[0] + rest : 'returning to ' + k.home);
   return count + (k.open.length ? 'next is ' + k.open[0] + rest : 'returning to ' + k.home);
 }
 
-export async function runScouting(planner, s, now) {
-  const p = planner.p, k = p.scouting, sp = planner.sp; if (!k || s.rep.travel || !s.place || before(p, s)) return;
+export async function runScouting(planner, all, now) {
+  const p = planner.p, k = p.scouting, sp = planner.sp, s = k ? view(all, k) : all; if (!k || s.rep.travel || !s.place || before(p, s)) return;
   const here = M.starOf(s.place), send = async (what, x, reason) => { try { return await sp.act('POST', '/replicants/' + s.E.code + '/' + what, x, reason); } finally { sp.expire(['replicant', 'devices']); } }; // after an error too, look again first
   // If the server refuses something three times, it goes on without that star. An outage does not count.
   const step = async (star, act) => {
@@ -58,5 +59,5 @@ export async function runScouting(planner, s, now) {
   }
   if (!k.open.length && (s.place === k.home || (!k.seen.length && M.starOf(k.home) === here))) { p.scouting = null; sp.save(); planner.decision('Scouting tour finished, ' + k.seen.length + (k.seen.length === 1 ? ' system' : ' systems') + ' scanned. Type “systems” to compare them', 'All ordered stars were visited'); return; }
   const goal = k.open[0] || k.home; await step(k.open[0] || null, () => send('travel', { destination: goal }, k.open.length ? 'Scouting tour: ' + goal + ' is not explored yet' : 'Scouting tour finished, back to the base'));
-  planner.note('Your vessel flies to ' + goal + (k.open.length ? ' to scan it' : ', the scouting tour is done'));
+  planner.note(upper(vessel(s, k)) + ' flies to ' + goal + (k.open.length ? ' to scan it' : ', the scouting tour is done'));
 }

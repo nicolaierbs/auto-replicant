@@ -1,6 +1,7 @@
 // Order “replicate”: once an Empty Replicant Matrix and a finished System Hub (or, if ordered so, a new HEAVEN Vessel) are where the vessel is, the matrix is stowed in it and the replicant is copied into it once.
 // Both cannot be undone or are visible to others, so only on explicit order and exactly once. Then the order ends and the hub or vessel stays where it is.
 import * as M from './dashboard/model.js';
+import { shares, atBase } from './pilots.js';
 
 const type = (d, t) => d.device_type === t, hostType = k => k.want || 'system_hub', empty = 'empty_replicant_matrix', VESSEL = 'heaven_vessel';
 // A spare vessel in another system, such as the one at Sol, and the matrix in it are there for the way back and do not count
@@ -21,20 +22,35 @@ export function cloneStatus(p, s) {
   const m = s.devices.filter(d => type(d, empty) && d.replicant_code === E.code);
   return { source: s.devices.find(d => type(d, 'replicant_matrix') && d.stowed_in_device_code === ship) || null, hub, matrix: (hub && m.find(d => d.stowed_in_device_code === hub.device_code)) || m.find(d => present(d) || (s.place && d.stowed_in_device_code === ship)) || null };
 }
+// What can be done now for the copy: act is stow, fly or copy, or null while something is missing. Usually the replicant of the plan is the original, and everything has to be where it is.
+// If it is away, another replicant at the base is copied into a new vessel instead: the empty vessel flies to it, with the matrix on board. From the guide, a vessel takes travel as a device command; after three refusals it waits for the replicant of the plan.
+export function nextCopy(p, s) {
+  const l = cloneStatus(p, s), k = p.clone; if (l.source && l.hub && l.matrix) return { ...l, act: l.matrix.stowed_in_device_code === l.hub.device_code ? 'copy' : 'stow' }; if (k.want !== VESSEL) return { act: null };
+  const base = p.place || s.here, loose = d => !d.travel && !d.attached_to_device_code && !d.stowed_in_device_code && !!d.location, matrixOf = e => s.devices.find(d => type(d, 'replicant_matrix') && d.stowed_in_device_code === e.rep.hosted_device_code);
+  const hub = s.devices.find(d => type(d, VESSEL) && loose(d) && M.starOf(d.location) === M.starOf(base) && !taken(s, d) && !inhabited(d)); if (!hub) return { act: null };
+  const matrix = s.devices.find(d => type(d, empty) && (d.stowed_in_device_code === hub.device_code || (loose(d) && d.location === hub.location))), aboard = !!matrix && matrix.stowed_in_device_code === hub.device_code;
+  const other = shares(s) && (k.refusals || 0) < 3 ? s.all.find(e => e !== s.E && atBase(p, s, e) && matrixOf(e)) : null, there = other && hub.location === other.rep.location, source = other && matrixOf(other);
+  if (there && aboard) return { act: 'copy', source, hub, matrix, other };
+  if (atBase(p, s, s.E) || !other) return hub.location === base ? { act: null } : { act: 'fly', hub, goal: base }; // the original of the plan is here or comes back
+  if (!matrix) return { act: null };
+  return aboard ? { act: 'fly', hub, matrix, goal: other.rep.location, other } : { act: 'stow', source, hub, matrix, other };
+}
 // What the order is still waiting for, for display and replies
 export function waitsFor(p, s) {
-  const k = p.clone, vessel = k.want === VESSEL, missing = [!available(p, s, empty) && 'Empty Replicant Matrix', !(vessel ? available(p, s, VESSEL) : s.devices.some(d => fits(p, s, d))) && M.typeName(hostType(k))].filter(Boolean), l = cloneStatus(p, s);
-  return missing.length ? 'once the ' + missing.join(' and the ') + (missing.length > 1 ? ' are' : ' is') + ' printed' : l.hub && l.matrix ? 'now' : vessel ? 'once ' + s.E.rep.name + ' is at the base with the new vessel and the matrix' : 'once your vessel, the matrix and the unfolded hub are in the same place';
+  const k = p.clone, vessel = k.want === VESSEL, missing = [!available(p, s, empty) && 'Empty Replicant Matrix', !(vessel ? available(p, s, VESSEL) : s.devices.some(d => fits(p, s, d))) && M.typeName(hostType(k))].filter(Boolean), l = cloneStatus(p, s), n = nextCopy(p, s);
+  return missing.length ? 'once the ' + missing.join(' and the ') + (missing.length > 1 ? ' are' : ' is') + ' printed' : l.hub && l.matrix ? 'now' : n.act === 'fly' ? 'once the new vessel has flown to ' + n.goal : n.act ? 'now, ' + n.other.rep.name + ' is the original' : vessel ? 'once ' + s.E.rep.name + ' is at the base with the new vessel and the matrix' : 'once your vessel, the matrix and the unfolded hub are in the same place';
 }
-export const readyToClone = (p, s) => { if (!p.clone) return false; const l = cloneStatus(p, s); return !!(l.source && l.hub && l.matrix); };
+export const readyToClone = (p, s) => !!p.clone && !!nextCopy(p, s).act;
 
 export async function replicate(planner, s, now) {
   const p = planner.p, k = p.clone; if (!k) return;
   const finished = (name, code) => { p.clone = null; planner.decision('Replicated: ' + [name, code && '(' + code + ')'].filter(Boolean).join(' ') + ' now lives in ' + M.typeName(k.type) + ' ' + k.hub, 'You ordered it for when the matrix and the hub are ready'); };
   // If the server's reply did not arrive, the new occupant shows that it worked
   const fresh = k.sent && s.all.find(e => e !== s.E && e.rep.hosted_device_code === k.hub); if (fresh) return finished(fresh.rep.name, fresh.code);
-  if (!readyToClone(p, s)) return; const { source, hub, matrix } = cloneStatus(p, s), act = (d, x) => planner.sp.act('POST', '/devices/' + d.device_code, x, 'You ordered a copy of your replicant in ' + M.typeName(hub.device_type) + ' ' + hub.device_code);
-  if (now - (planner.movedAt[matrix.device_code] || 0) < 9000) return; planner.movedAt[matrix.device_code] = now;
+  const n = nextCopy(p, s); if (!n.act) return; const { source, hub, matrix } = n, sp = planner.sp, key = (matrix || hub).device_code;
+  const act = async (d, x) => { try { return await sp.act('POST', '/devices/' + d.device_code, x, 'You ordered a copy of your replicant in ' + M.typeName(hub.device_type) + ' ' + hub.device_code + (n.other ? ', and ' + n.other.rep.name + ' is at the base' : '')); } catch (e) { if (n.other && e.status >= 400 && e.status < 500 && e.status !== 429) { k.refusals = (k.refusals || 0) + 1; if (k.refusals === 3) planner.note('The copy of ' + n.other.rep.name + ' was refused three times, it waits for ' + s.E.rep.name + ' now'); sp.save(); } throw e; } finally { sp.expire(['devices']); } };
+  if (now - (planner.movedAt[key] || 0) < 9000) return; planner.movedAt[key] = now;
+  if (n.act === 'fly') { await act(hub, { command: 'travel', destination: n.goal }); planner.note(M.typeName(hub.device_type) + ' ' + hub.device_code + ' flies to ' + n.goal + (n.other ? ', where ' + n.other.rep.name + ' gets copied into it' : '')); return; }
   if (matrix.stowed_in_device_code !== hub.device_code) { await act(matrix, { command: 'stow', target: hub.device_code }); planner.note('Empty Replicant Matrix ' + matrix.device_code + ' is stowed in ' + M.typeName(hub.device_type) + ' ' + hub.device_code); return; }
   Object.assign(k, { hub: hub.device_code, type: hub.device_type, sent: now }); planner.sp.save();
   try { const r = await act(source, { command: 'replicate', target: matrix.device_code }) || {}; finished(r.new_replicant_name || 'your new replicant', r.new_replicant_code); }

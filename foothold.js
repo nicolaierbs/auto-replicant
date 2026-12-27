@@ -1,8 +1,9 @@
-// Order “foothold”: the vessel takes an FTL Relay, Survey Drones, a Maintenance Drone and Mining Drones to another star system, switches the relay on at an L4 or L5 point, sets the drones down at the belt and flies back.
+// Order “foothold”: a vessel takes an FTL Relay, Survey Drones, a Maintenance Drone and Mining Drones to another star system, switches the relay on at an L4 or L5 point, sets the drones down at the belt and flies back.
 // It prints what is missing first. Otherwise it takes drones with nothing to do, from other systems on the way too. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { orders, owed, footholdWaits, forFoothold } from './delivery.js';
+import { view, vessel, upper } from './pilots.js';
 
 export const KIT = { ftl_relay: 1, survey_drone: 3, maintenance_drone: 1, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
 const TYPES = Object.keys(KIT), PATIENCE = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
@@ -12,7 +13,7 @@ const missing = (k, s, t) => Math.max(0, (k.kit[t] || 0) - onBoard(s, t).length)
 
 // What nobody needs may come along: nothing the user has placed, an AMI steers, keeps a site open or is being repaired
 export function free(p, d, who) {
-  const c = code(d), k = p.foothold || {}; if (!KIT[d.device_type] || (d.replicant_code && d.replicant_code !== who) || !d.location || d.travel || d.delivery || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.pinned[c] || p.repairs.includes(c) || (p.running || {}).code === c || (p.salvage && p.salvage.codes.includes(c)) || ((k.refused || {})[c] || 0) >= 3) return false;
+  const c = code(d), k = p.foothold || {}; if (!KIT[d.device_type] || (d.replicant_code && d.replicant_code !== who && !d.shared) || !d.location || d.travel || d.delivery || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || d.tracking_site || p.pinned[c] || p.repairs.includes(c) || (p.running || {}).code === c || (p.salvage && p.salvage.codes.includes(c)) || ((k.refused || {})[c] || 0) >= 3) return false;
   if (d.stays) return false; // part of the minimum its system keeps
   if (d.device_type === 'maintenance_drone' && !(k.since && Date.parse(d.created_at) >= k.since)) return false; // the others look after their own system, or the base
   return isIdle(d) || (d.device_type === 'mining_drone' && !!d.mining);
@@ -64,9 +65,11 @@ export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missi
 export const boarding = (p, s) => !(s.E.rep.printing || (s.E.rep.print_queue || []).length || isPrinting(p, s).length);
 
 // What comes next: { text, act: [[path, command, message], …] }, or only { text } while waiting
-export function nextStep(p, s, now) {
-  const k = p.foothold, { rep } = s.E, place = s.place, device = (d, b, text) => ['/devices/' + code(d), b, text], flight = (goal, why = '') => ({ text: 'next: fly to ' + goal + why, act: [['/replicants/' + s.E.code + '/travel', { destination: goal }, 'Your vessel flies to ' + goal + why]] });
-  if (rep.travel || !place) return { text: 'your vessel is on its way to ' + ((rep.travel || {}).final_destination || (rep.travel || {}).destination || k.star) };
+export function nextStep(p, all, now) {
+  const k = p.foothold, s = view(all, k), { rep } = s.E, place = s.place, ship = vessel(s, k), Ship = upper(ship), device = (d, b, text) => ['/devices/' + code(d), b, text], flight = (goal, why = '') => ({ text: 'next: fly to ' + goal + why, act: [['/replicants/' + s.E.code + '/travel', { destination: goal }, Ship + ' flies to ' + goal + why]] });
+  // Another replicant takes the devices over first: then it can steer them where no relay reaches yet. Without a target the server loads into the vessel of the owner (guide).
+  const board = d => d.mining ? device(d, { command: 'deactivate' }, code(d) + ' stops mining, it moves to ' + k.star) : foreign(d) && !(k.kept || {})[code(d)] ? device(d, { command: 'change_owner', target: s.E.code }, name(d) + ' belongs to ' + s.E.rep.name + ' now') : device(d, k.who || foreign(d) ? { command: 'stow', target: rep.hosted_device_code } : { command: 'stow' }, name(d) + ' is on board for ' + k.star), foreign = d => !!d.replicant_code && d.replicant_code !== s.E.code;
+  if (rep.travel || !place) return { text: ship + ' is on its way to ' + ((rep.travel || {}).final_destination || (rep.travel || {}).destination || k.star) };
   if (M.starOf(place) === k.star) {
     const network = s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && M.starOf(d.location) === k.star), parked = network.find(d => d.device_type === 'ftl_relay' && !d.travel), [relays] = onBoard(s, 'ftl_relay'), at = network.some(running);
     if (!at && parked) return { present: true, text: 'next: activate the FTL Relay', act: [device(parked, { command: 'activate' }, name(parked) + ' is switched on at ' + parked.location)] };
@@ -76,14 +79,14 @@ export function nextStep(p, s, now) {
     const bot = s.devices.find(d => d.device_type === 'maintenance_drone' && d.location && M.starOf(d.location) === k.star && d.status === 'idle' && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !(d.ami_directive || {}).name && !p.pinned[code(d)]); if (bot) return { present: true, text: 'next: put the Maintenance Drone on patrol', act: [device(bot, { command: 'set_directive', directive: 'patrol' }, code(bot) + ' goes on patrol in ' + k.star)] };
     // One searches at once, so that the Mining Drones soon have something to do. The others explore the planets first.
     const searchers = s.devices.find(d => d.device_type === 'survey_drone' && d.location === k.belt && d.status === 'idle' && !d.tracking_site); if (k.belt && !k.searching && searchers) return { present: true, searching: true, text: 'next: search the belt', act: [device(searchers, { command: 'search' }, code(searchers) + ' searches ' + k.belt + ' for a site')] };
-    const connected = s.devices.some(d => d.location && M.starOf(d.location) !== k.star); if (!connected && now - (k.present || now) < PATIENCE) return { present: true, text: 'waits until the FTL Relay is linked to your other systems' };
+    const away = d => d.location && M.starOf(d.location) !== k.star, connected = k.who && ![...s.devices, ...s.remote].some(d => away(d) && !foreign(d)) ? true : s.devices.some(d => away(d) && !(k.who && foreign(d))); if (!connected && now - (k.present || now) < PATIENCE) return { present: true, text: 'waits until the FTL Relay is linked to your other systems' };
     return { present: true, finished: true, connected, text: 'is set up' };
   }
-  const ship = s.devices.find(d => code(d) === rep.hosted_device_code) || {}, room = ship.stow_capacity ? ship.stow_capacity - (ship.stow_used || 0) : Infinity, here = s.devices.filter(d => d.reserved && d.location === place && (d.device_type !== 'mining_drone' || boarding(p, s))).sort((a, b) => TYPES.indexOf(a.device_type) - TYPES.indexOf(b.device_type));
-  if (here.length && room > 0) return { text: 'next: take ' + here.slice(0, room).map(name).join(', ') + ' on board', act: here.slice(0, room).map(d => d.mining ? device(d, { command: 'deactivate' }, code(d) + ' stops mining, it moves to ' + k.star) : device(d, { command: 'stow' }, name(d) + ' is on board for ' + k.star)) };
+  const hold = s.devices.find(d => code(d) === rep.hosted_device_code) || {}, room = hold.stow_capacity ? hold.stow_capacity - (hold.stow_used || 0) : Infinity, here = s.devices.filter(d => d.reserved && d.location === place && (d.device_type !== 'mining_drone' || boarding(p, s))).sort((a, b) => TYPES.indexOf(a.device_type) - TYPES.indexOf(b.device_type));
+  if (here.length && room > 0) return { text: 'next: take ' + here.slice(0, room).map(name).join(', ') + ' on board', act: here.slice(0, room).map(board) };
   const printJob = isPrinting(p, s); if (printJob.length && room > 0) return place === k.home ? { text: 'waits until the ' + printJob.map(M.typeName).join(' and the ') + (printJob.length > 1 ? ' are' : ' is') + ' printed' } : flight(k.home, ' to pick up what is being printed');
-  if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once your vessel has finished printing' };
-  if (place === k.home && s.present !== false && beaconsNow(p, s) && now - (k.beacon || now) < 10 * 60000) return { beacon: true, text: 'leaves once the FTL Beacon is printed' }; // not forever, if the server refuses that print
+  if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once ' + ship + ' has finished printing' };
+  if (!k.who && place === k.home && s.present !== false && beaconsNow(p, s) && now - (k.beacon || now) < 10 * 60000) return { beacon: true, text: 'leaves once the FTL Beacon is printed' }; // not forever, if the server refuses that print
   const count = {}, pendingTypes = []; if (room > 0) for (const t of TYPES) { const flying = s.devices.filter(d => d.device_type === t && incoming(p, d, s.E.code)), n = missing(k, s, t) - flying.length; if (missing(k, s, t)) pendingTypes.push(...flying); if (n <= 0 && !missing(k, s, t)) continue; const w = s.devices.filter(d => d.device_type === t && free(p, d, s.E.code) && open(k, d, place)), pinned = w.filter(d => (k.fetch || []).includes(code(d))); for (const d of pinned.length >= n ? pinned : [...pinned, ...w.filter(d => !pinned.includes(d) && isIdle(d))]) count[d.location] = (count[d.location] || 0) + 1; }
   // Without a relay the trip is not worth it: one has to be there before it sets off
   const relayMissing = k.kit.ftl_relay && !onBoard(s, 'ftl_relay').length; if (relayMissing && !s.devices.some(d => d.device_type === 'ftl_relay' && free(p, d, s.E.code))) return { text: 'waits for a free FTL Relay', stuck: true };
@@ -94,18 +97,19 @@ export function nextStep(p, s, now) {
   return flight(k.kit.ftl_relay ? k.point : k.belt || k.point, ' to set up the foothold');
 }
 
-export async function buildFoothold(planner, s, now) {
-  const p = planner.p, k = p.foothold, sp = planner.sp; if (!k || p.departure || p.assist || p.scouting) return;
+export async function buildFoothold(planner, all, now) {
+  const p = planner.p, k = p.foothold, sp = planner.sp; if (!k || (!k.who && (p.departure || p.assist)) || (p.scouting && (p.scouting.who || null) === (k.who || null))) return;
+  const s = view(all, k), order = k.auto ? 'The automation for footholds chose ' + k.star : 'You ordered a foothold at ' + k.star;
   const n = nextStep(p, s, now); if (n.present) k.present ??= now; if (n.beacon) k.beacon ??= now;
   if (n.stuck && k.reported !== n.text) { k.reported = n.text; planner.note('The foothold at ' + k.star + ' ' + n.text); sp.save(); } // otherwise nobody notices that it is stuck
   if (n.finished) {
-    p.foothold = null; sp.save(); planner.decision('The foothold at ' + k.star + ' is set up' + (n.connected ? '' : ', but its FTL Relay has no link to your other systems yet'), 'You ordered it');
-    if (k.home && k.home !== s.place) { await sp.act('POST', '/replicants/' + s.E.code + '/travel', { destination: k.home }, 'The foothold at ' + k.star + ' is set up, back to the base'); sp.expire(['replicant', 'devices']); planner.note('Your vessel flies to ' + k.home); }
+    p.foothold = null; sp.save(); planner.decision('The foothold at ' + k.star + ' is set up' + (n.connected ? '' : ', but its FTL Relay has no link to your other systems yet'), order);
+    if (k.home && k.home !== s.place) { await sp.act('POST', '/replicants/' + s.E.code + '/travel', { destination: k.home }, 'The foothold at ' + k.star + ' is set up, back to the base'); sp.expire(['replicant', 'devices']); planner.note(upper(vessel(s, k)) + ' flies to ' + k.home); }
     return;
   }
   for (const [path, b, text] of n.act || []) {
     const c = path.split('/')[2]; if (now - (planner.movedAt[c] || 0) < 9000) continue; planner.movedAt[c] = now;
-    try { await sp.act('POST', path, b, 'You ordered a foothold at ' + k.star); } catch (e) { if (b.command === 'stow' && !sp.outage()) (k.refused ??= {})[c] = (k.refused[c] || 0) + 1; throw e; } finally { sp.expire(['replicant', 'devices']); }
+    try { await sp.act('POST', path, b, order); } catch (e) { if (b.command === 'change_owner' && !sp.outage()) (k.kept ??= {})[c] = true; if (b.command === 'stow' && !sp.outage()) (k.refused ??= {})[c] = (k.refused[c] || 0) + 1; throw e; } finally { sp.expire(['replicant', 'devices']); }
     if (b.destination && !k.visited.includes(s.place)) k.visited.push(s.place); if (n.searching) k.searching = true; planner.note(text); sp.save();
   }
 }

@@ -1,6 +1,7 @@
 // Printers: the vessel and every Autofactory at the base. Splits the print list between them and remembers what was ordered where.
 import * as M from './dashboard/model.js';
 import { stillToPrint } from './foothold.js';
+import { mainOnly } from './pilots.js';
 
 const MIN = 60000, LONG = 3600; // seconds: longer prints would tie up the vessel for too long, it can neither fly nor do anything else meanwhile
 const types = l => (l || []).map(q => typeof q === 'string' ? q : q.device_type);
@@ -52,8 +53,8 @@ export async function runPrinters(planner, s, now) {
     await planner.attempt('Autofactory ' + d.code, 2 * MIN, async () => { await planner.sp.act('POST', '/devices/' + d.code, { command: 'dequeue_print', index: 0 }, M.typeName(type) + ' is further up the print list and has all its materials'); Object.assign(memo(p, d.code), { order: null, sent: 0 }); planner.note(M.typeName(p.prints[i]) + ' makes room for ' + M.typeName(type) + ' in Autofactory ' + d.code); }); return;
   }
   const who = assignment(p, all, now), supplies = { ...s.stock }, lock = d => 'Autofactory ' + d.code;
-  const only = p.foothold ? stillToPrint(p, s) : null; // before leaving for a foothold the vessel prints only what goes along
-  const free = all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (d.factory ? now >= (planner.lock[lock(d)] || 0) : !p.departure && !p.scouting && !(p.sol && p.sol.ready) && (!only || only.length)));
+  const only = mainOnly(p.foothold) ? stillToPrint(p, s) : null; // before leaving for a foothold the vessel prints only what goes along
+  const free = all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (d.factory ? now >= (planner.lock[lock(d)] || 0) : !p.departure && !mainOnly(p.scouting) && !(p.sol && p.sol.ready) && (!only || only.length)));
   // The order is the priority: what is further up keeps its material. Only the first one that has to wait is ordered ahead.
   let waiting = false;
   for (const [i, type] of [...p.prints].entries()) {

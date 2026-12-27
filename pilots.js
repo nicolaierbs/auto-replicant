@@ -1,0 +1,14 @@
+// Who flies: a foothold or a scouting tour goes to another replicant with a vessel of its own, if there is one, so that the vessel of the plan's replicant stays free for the trail, requests and Sol.
+// Such an order carries the code of its pilot in who. Without who it is the vessel of the plan, as with everything else.
+import * as M from './dashboard/model.js';
+
+// Devices of others can only be used if the account or their owner allows it (guide: replicant_cooperation, cohort_permission)
+export const shares = s => s.L.account.replicant_cooperation === 'shared' || s.E.rep.cohort_permission === 'public';
+export const others = s => shares(s) ? s.all.filter(e => e !== s.E && !!e.host && e.host.device_type === 'heaven_vessel') : [];
+export const unitOf = (s, order) => (order && order.who && s.all.find(e => e.code === order.who)) || s.E;
+// The same state seen from the pilot of an order
+export const view = (s, order) => { const e = unitOf(s, order); return e === s.E ? s : { ...s, E: e, rep: e.rep, place: e.rep.location }; };
+export const mainOnly = order => order && !order.who ? order : null; // only these tie the vessel of the plan
+export const vessel = (s, order) => order && order.who ? unitOf(s, order).rep.name + '’s vessel' : 'your vessel';
+export const upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+export const atBase = (p, s, e) => !e.rep.travel && !!e.rep.location && M.starOf(e.rep.location) === M.starOf(p.place || s.here);
