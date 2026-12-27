@@ -132,7 +132,7 @@ export class Planner {
       .map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null, pinned: !!(d.mining && p.pinned[d.device_code] === d.mining.resource_type) }));
     const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !d.reserved && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
     const running = ongoing(sight, ...all.map(e => e.rep)), dr = printer(devices, E.rep, here, place === here && E.isPrinting);
-    return { L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
+    return { now: this.sp.now(), L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
   }
 
   async tick() {

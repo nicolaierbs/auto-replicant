@@ -9,6 +9,7 @@ import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { nextDivert } from '../divert.js';
+import { pilot, seekStatus, queueStatus } from '../next-foothold.js';
 
 const B = 'TESTA-BELT-1', O = 'TESTA-OBJ-1', G = 'TESTA-2', A = 'AAAA0001', TWO = 'AAAA0002', SHIP = '5A1B0001', NEW = '5A1B0002', FA = 'FAC00001', PL = 'B1A70001', HA = 'AA010001', HOUR = 3600000, MIN = 60000, T = 'propulsor';
 // The replicant of the plan is far away. unlocks: which scan brings the blueprint, empty (a vessel nobody lives in), host (only with a replicant aboard) or never
@@ -152,4 +153,12 @@ test('divert: the replicant of the plan comes home while the Autofactory is busy
     await u.until(() => u.at(O).filter(x => x.status === 'thrusting').length === 4); assert.ok(w.t - home < 3 * HOUR, 'took ' + (w.t - home) / MIN); assert.equal(u.dev(SHIP).location, B, 'it does not leave'); assert.ok(!w.post.some(x => x.startsWith(SHIP + ' travel')));
     await u.until(() => u.planner.p.divert === null); assert.match(u.text(), /is safe/);
   }
+});
+test('divert: a foothold waits until the scan is over and all Propulsors are printed, also with another vessel, but not without a blueprint', async () => {
+  const u = world({ unlocks: 'host' }), { w, tell } = u, ship = u.dev(SHIP), iso = t => new Date(t).toISOString(), home = w.t + HOUR; ship.travel = { destination: B, arrives_at: iso(home) }; ship.print_queue = []; ship.in_control_range = true; u.dev(FA).printing.completes_at = iso(w.t + 5 * HOUR); await tell('plan'); await tell('divert the asteroid');
+  const free = async () => { const s = await u.planner.state(); return s.place === B && !!pilot(u.planner.p, s); }, made = () => w.dev.filter(x => x.device_type === T).length; let checked = 0; while (made() < 4) { await u.advance(); if (made() < 4) assert.equal(await free(), false, made() + ' printed'); if (w.t > home) checked++; assert.ok(checked < 300); } await u.advance(); assert.equal(await free(), true);
+  const E = { code: A, rep: { name: 'T-1', location: B, hosted_device_code: SHIP } }, two = { code: TWO, rep: { name: 'T-2', location: B, hosted_device_code: NEW }, host: { device_code: NEW, device_type: 'heaven_vessel' } }, v = { device_code: SHIP, device_type: 'heaven_vessel', features: ['system_scan'], location: B, status: 'idle', hosting_replicant: { replicant_code: A } };
+  const s = { now: 0, E, all: [E, two], here: B, L: { account: { replicant_cooperation: 'shared' } }, devices: [v], remote: [], costs: {} }, k = { object: O, star: 'TESTA', target: G, eta: 30 * HOUR, count: 4, tries: [], status: 'active', likelihood: 100 }, p = { place: B, divert: k, footholdQueue: [{ star: 'ANNA' }] };
+  const waits = text => { assert.equal(pilot(p, s), null, text); assert.match(queueStatus(p, s)[0].text, /^waits for the Propulsors against TESTA-OBJ-1$/); assert.match(seekStatus({ ...p, footholdQueue: [], nextFoothold: {} }, s, {}), /^waits for the Propulsors/); };
+  waits('a vessel is about to scan'); k.tries = [SHIP + ' with ' + A]; assert.equal(pilot(p, s), two, 'the scan brought nothing, so nothing holds it'); k.look = 1; waits('the scan is running'); k.look = null; s.costs = { [T]: { structural: 1 } }; waits('nothing printed yet'); k.likelihood = 1; assert.equal(pilot(p, s), two); k.likelihood = 100; k.status = 'off_target'; assert.equal(pilot(p, s), two); k.status = 'active'; k.eta = HOUR; assert.equal(pilot(p, s), two, 'too late to print any'); p.divert = null; assert.equal(pilot(p, s), two); assert.match(queueStatus(p, s)[0].text, /^is next/);
 });

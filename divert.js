@@ -25,6 +25,11 @@ const attempt = d => code(d) + (d.hosting_replicant ? ' with ' + d.hosting_repli
 const scanner = (s, k) => [...s.devices, ...s.remote].find(d => can(d, 'system_scan') && loose(d) && M.starOf(d.location) === k.star && !k.tries.includes(attempt(d)));
 // While it is about to show whether Propulsors can be printed, nothing starts printing at the base, because the next print there can take hours
 export const holds = (p, s, events, now) => !!p.divert && !s.costs[T] && !!(p.divert.look || p.divert.unlocked || scanner(s, p.divert) || events.some(e => e.event === 'print.completed' && (e.payload || {}).device_type === 'heaven_vessel' && now - Date.parse(e.created_at) < 3 * MIN));
+// A foothold can wait, an asteroid can’t: vessels stay at the base while one is about to scan and until all Propulsors are printed
+export function needsVessel(p, s) {
+  const k = p.divert; if (!k || k.status === 'off_target' || (k.likelihood != null && k.likelihood <= ENOUGH)) return false; if (!s.costs[T]) return !!(k.look || k.unlocked || scanner(s, k));
+  return k.eta - s.now > 2 * HOUR && [...s.devices, ...s.remote].filter(d => d.device_type === T).length < k.count;
+}
 // An empty vessel at the base has a printer of its own
 const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !s.all.some(e => e.rep.hosted_device_code === code(d))) : null;
 

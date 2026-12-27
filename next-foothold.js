@@ -6,6 +6,7 @@ import { knownSystems } from './scout.js';
 import { running } from './hub-move.js';
 import { readyToClone } from './replicate.js';
 import { active as onTrail } from './trail.js';
+import { needsVessel } from './divert.js';
 import { others, mainOnly, view, vessel, atBase } from './pilots.js';
 
 const HUB_RANGE = 15, FAR = 50; // light years: a hub reaches twice as far as an FTL Relay (guide). Beyond FAR nothing is looked for, even if the trip to Sol has shown the whole galaxy.
@@ -33,10 +34,10 @@ export const queue = p => p.footholdQueue || [];
 export const copied = s => s.all.some(e => e !== s.E && !!e.host && e.host.device_type === 'system_hub');
 export const due = (p, s) => queue(p).filter(q => q.needs !== 'copy' || copied(s));
 export const noCopy = p => p.clone ? '' : ' No copy is ordered yet, type “replicate” for that.';
-const TRAIL = 'comes after the trail your vessel follows', trail = (p, s) => onTrail(p) && !others(s).length ? TRAIL + (p.clone && p.clone.want === 'heaven_vessel' ? ', or starts as soon as the new replicant can fly' : '') : null, vacant = s => 'once ' + (others(s).length ? 'a' : 'your') + ' vessel is free at the base';
-export const queueStatus = (p, s) => { const l = due(p, s); return queue(p).map(q => ({ star: q.star, text: !l.includes(q) ? 'waits until a second replicant lives in the System Hub' + (p.clone ? '' : ', type “replicate” to order the copy') : l.indexOf(q) ? 'comes after the foothold at ' + l[l.indexOf(q) - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : trail(p, s) || 'is next, ' + vacant(s) })); };
-// It only starts from the base, and what was promised to the vessel comes first
-const ready = (p, s, e) => atBase(p, s, e) && (e === s.E ? !(onTrail(p) || mainOnly(p.scouting) || p.departure || p.assist || readyToClone(p, s)) : (p.scouting || {}).who !== e.code);
+const TRAIL = 'comes after the trail your vessel follows', trail = (p, s) => onTrail(p) && !others(s).length ? TRAIL + (p.clone && p.clone.want === 'heaven_vessel' ? ', or starts as soon as the new replicant can fly' : '') : null, before = (p, s) => needsVessel(p, s) ? 'waits for the Propulsors against ' + p.divert.object : trail(p, s), vacant = s => 'once ' + (others(s).length ? 'a' : 'your') + ' vessel is free at the base';
+export const queueStatus = (p, s) => { const l = due(p, s); return queue(p).map(q => ({ star: q.star, text: !l.includes(q) ? 'waits until a second replicant lives in the System Hub' + (p.clone ? '' : ', type “replicate” to order the copy') : l.indexOf(q) ? 'comes after the foothold at ' + l[l.indexOf(q) - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : before(p, s) || 'is next, ' + vacant(s) })); };
+// It only starts from the base, and what was promised to the vessel comes first, an asteroid too
+const ready = (p, s, e) => atBase(p, s, e) && !needsVessel(p, s) && (e === s.E ? !(onTrail(p) || mainOnly(p.scouting) || p.departure || p.assist || readyToClone(p, s)) : (p.scouting || {}).who !== e.code);
 // Who can fly now. Others come first, so that the vessel of the plan stays free. One foothold at a time, because the material does not last for more.
 export const pilot = (p, s) => [...others(s), s.E].find(e => ready(p, s, e)) || null;
 const by = (s, e) => others(s).length ? e.code + ': ' : ''; // the name in front of a command
@@ -48,7 +49,7 @@ export async function startQueued(planner, s) {
 
 // What it is waiting for, for display and replies
 export function seekStatus(p, s, sp) {
-  if (p.scouting) return 'chosen once the scouting tour is over'; const before = due(p, s).at(-1) || p.foothold; if (before) return 'comes after the foothold at ' + before.star; const t = trail(p, s); if (t) return t;
+  if (p.scouting) return 'chosen once the scouting tour is over'; const other = due(p, s).at(-1) || p.foothold; if (other) return 'comes after the foothold at ' + other.star; const t = before(p, s); if (t) return t;
   const auto = !!(p.nextFoothold || {}).auto, l = candidates(p, s, sp, auto), x = l.find(q => q.inReach && q.belt) || l.find(q => q.inReach); if (x) return x.name + ' is next, ' + vacant(s);
   const belts = l.filter(q => q.belt), far = belts.length ? '. ' + belts.map(q => q.name).join(' and ') + (belts.length > 1 ? ' have belts, but are' : ' has a belt, but is') + ' too far from your relays' : '', o = p.observatory;
   return (o && !o.finished ? 'waits until the Galactic Observatory has found new stars' : 'waits for new stars, only a Galactic Observatory finds them') + far;
