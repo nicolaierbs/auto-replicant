@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { COPY_INTO } from './replicate.js';
 import * as M from './dashboard/model.js';
 import { runCommand } from './commands.js';
 import { parseTransport } from './transport.js';
@@ -40,7 +41,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - replicants: lists the player's replicants, where they are and what they live in
 - give CODE [CODE ...] to NAME | give all mining drones to NAME | give all devices at belt to NAME: hands devices over to another replicant of the player, who is asked to confirm. NAME is a replicant's name
 - travel to Sol | travel to Sol and stay: the player's replicant teleports to Sol through its FTL Slingshot, scans it and comes back. It waits until a second replicant is at home, may use the devices, the vessel's orders are done and a Maintenance Drone looks after the slingshot. The player is asked to confirm. come back from Sol. cancel trip to Sol. share devices on|off: an account setting that lets the player's replicants use each other's devices, the player is asked to confirm
-- replicate | replicate in CODE: copies the player's replicant into the System Hub, or into another device with a cradle, as soon as an Empty Replicant Matrix and that device are where the vessel is. Both have to be printed or on the print list. The player is asked to confirm. cancel replicate: calls it off
+- replicate | replicate into the new HEAVEN Vessel | replicate in CODE: copies the player's replicant into the System Hub, into a new vessel at the base that nobody lives in, or into another device with a cradle, as soon as an Empty Replicant Matrix and that device are where the vessel is. Both have to be printed or on the print list. The player is asked to confirm. cancel replicate: calls it off
 - move hub to SYSTEM (or PLANET, or an L4/L5 point such as CERKEUS-6-L5): brings the System Hub there and activates it. If a copy of the replicant into the hub is planned, that happens first. Between star systems the hub is folded, carried by a Surge Plate and unfolded, each 30% of its print time, and a System Ward there is switched off just before the hub is activated. The player is asked to confirm. cancel hub move: calls it off
 - move observatory to SYSTEM (or an L4/L5 point): once the Galactic Observatory is printed, it looks for new stars where it stands, a Surge Plate takes it to a system with a foothold, folded and unfolded for 30% of its print time each, and it looks again from there. look for new stars: only searches where it stands. The player is asked to confirm both. cancel observatory: calls it off
 - NAME: travel to PLACE | NAME: scan system | NAME: status: for one certain replicant. Without a name the one that runs the plan is meant
@@ -81,7 +82,7 @@ ${KNOWLEDGE}`;
 
 export const lookup = () => [join(homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(existsSync) || null;
 // Long sentences go to Claude: otherwise a single keyword triggers the wrong reply. Device codes do not count.
-export const isFreeText = text => !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|((and )?(after (that|this)|afterwards|then),? )?((set( ?up)?|establish) )?(an? |the )?(new |next |first )?foothold|((look for|find|seek|set ?up|establish|build|start|create|make|plan) )?(yet )?((an?|the|my) )?(next|another|new) foothold with)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
+export const isFreeText = text => !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !COPY_INTO.test(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|((and )?(after (that|this)|afterwards|then),? )?((set( ?up)?|establish) )?(an? |the )?(new |next |first )?foothold|((look for|find|seek|set ?up|establish|build|start|create|make|plan) )?(yet )?((an?|the|my) )?(next|another|new) foothold with)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
 
 export class Advisor {
   constructor({ path = lookup(), deadline = 90000, model = process.env.CONTROL_ROOM_MODEL || 'sonnet' } = {}) { this.path = path; this.deadline = deadline; this.model = model; this.folder = null; this.running = false; }

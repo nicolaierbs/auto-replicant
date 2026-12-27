@@ -373,7 +373,7 @@ function drawJobs() {
       ${p.ongoing.map(l => html`<div class="job"><span><b>${typeName(l.type)}</b> <small>${l.where || ''}</small></span><span>until ${when(l.until)}</span><div class="bar"><i data-t0="${l.from}" data-t1="${l.until}" style="width:0"></i></div></div>`)}
       ${p.prints.map(d => html`<div class="job"><span><b>${typeName(d.type)}</b> <small>${[d.where, d.from ? '' : d.reason.replace(/^./, c => c.toLowerCase()), d.status === 'planned' ? '' : d.status].filter(Boolean).join(', ')}</small></span><span>${d.from ? html`${when(d.from, true)} to ${when(d.until, true)}` : ''}</span></div>`)}
       ${full ? '' : html`<p><small>Nothing to print. Type “print mining drone” to add something.</small></p>`}</div>
-    ${p.clone ? order('Copy your replicant into the System Hub', p.clone, 'cancel replicate', 'Cancel') : ''}
+    ${p.clone ? order('Copy your replicant into ' + (p.cloneInto || 'the System Hub'), p.clone, 'cancel replicate', 'Cancel') : ''}
     ${p.hubMove ? order('Move the System Hub to ' + p.hubMove.goal + ' and activate it', p.hubMove.text, 'cancel hub move', 'Cancel') : ''}
     ${p.observatory ? order('Galactic Observatory to ' + p.observatory.goal, html`${p.observatory.text}${p.observatory.until ? html` until ${when(p.observatory.until)}` : ''}`, 'cancel observatory', 'Cancel') : ''}
     ${p.departure ? order('Departure to ' + p.departure, 'once the printer is done', 'stay', 'Stay here') : ''}

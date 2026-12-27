@@ -83,7 +83,7 @@ test('never flies for days without asking, and an outage is not taken for a clos
 });
 test('comes after what was promised, and other orders wait while it is under way', async () => {
   const u = world({ FERN: 'Tully. NEXT LOG ▸ GABEL system', GABEL: 'Tully, the end' }), { w, sp, planner, tell, run, begin } = u, p = planner.p; p.helpRequests.X = { place: 'ANNA-1', title: 'Boom', needs: { structural: 5 }, devices: [] }; p.assist = 'X'; await sp.get('/locations/ANNA'); await begin(); await run(5);
-  assert.deepEqual(w.post, []); assert.match((await planner.snapshot()).trail.text, /starts once “Boom” is completed/); await tell('next foothold', true); assert.match((await planner.snapshot()).nextFoothold, /comes after the trail/); p.assist = null; await run(1); assert.deepEqual(w.post, ['FERN ' + IN]);
+  assert.deepEqual(w.post, []); assert.match((await planner.snapshot()).trail.text, /starts once “Boom” is completed/); w.flight = { destination: 'ANNA-1', arrives_at: iso(w.t + 35000) }; await run(1); assert.match((await planner.snapshot()).trail.text, /starts once “Boom” is completed/, 'this flight is not its own'); assert.ok(!planner.p.trail.started); await run(5); await tell('next foothold', true); assert.match((await planner.snapshot()).nextFoothold, /comes after the trail/); p.assist = null; await run(1); assert.deepEqual(w.post, ['FERN ' + IN]);
   assert.match((await tell('foothold ANNA', true)).text, /follows the trail and sets up no foothold/); p.departure = 'ANNA-1'; p.foothold = null; await run(4); assert.ok(!w.post.includes('ANNA-1'), 'an ordered departure waits too'); p.departure = null; p.nextFoothold = null; await run(40); assert.equal(w.place, B);
 });
 test('called off it comes home, steered by hand it rests, and it can go on', async () => {
@@ -94,5 +94,8 @@ test('called off it comes home, steered by hand it rests, and it can go on', asy
 });
 test('a lost reply does not start a second flight', async () => {
   const u = world({ FERN: 'Tully, the end' }), { w, run, begin } = u; await begin(); let once = true; w.refused = (b, what) => { if (what === 'travel' && !b.dry_run && once) { once = false; w.post.push('lost'); w.flight = { destination: b.destination, arrives_at: iso(w.t + 20000) }; return Object.assign(new Error('timeout'), { status: 0 }); } return null; };
-  await run(1); await run(30); assert.deepEqual(w.post, ['lost', 'scan', B + ' ' + OUT]);
+  await run(1); await run(1); assert.ok(u.planner.p.trail.started, 'counts as under way, so no other order takes the vessel'); await run(30); assert.deepEqual(w.post, ['lost', 'scan', B + ' ' + OUT]);
+});
+test('a restart right after take-off: the flight still counts as the trail’s own', async () => {
+  const u = world({ FERN: 'Tully, the end' }), { planner, run, begin } = u; await begin(); await run(1); planner.p.trail.started = null; await run(1); assert.ok(planner.p.trail.started);
 });

@@ -99,20 +99,20 @@ test('Mining Drones: first whatever is lowest in stock, without back and forth',
 
 // Replicating: the order waits for matrix and hub, stows, copies exactly once and then stops
 const Q = '4A7B0001', LM = '4A7B0002', AF = 'AF000001';
-function cloneWorld() {
+function cloneWorld(HOST = HUB) {
   const u = world({ clone: false }), { w, sp } = u, g = sp.source.get, po = sp.source.post, d = (device_code, device_type, x = {}) => ({ device_code, device_type, replicant_code: A, status: 'idle', location: B, stowed_in_device_code: null, operational_capacity: 100, features: [], in_control_range: true, ...x }), dev = c => w.dev.find(x => x.device_code === c);
   w.dev.push(d(Q, 'replicant_matrix', { status: 'stowed', location: null, stowed_in_device_code: SHIP })); w.fresh = false; w.lost = false; w.refused = null;
   sp.source.get = async p => {
-    if (p === '/blueprints') { const b = await g(p); b.blueprints.push({ device_type: 'empty_replicant_matrix', print_time: 14400, resources: { conductive: 400 } }); return b; }
+    if (p === '/blueprints') { const b = await g(p); b.blueprints.push({ device_type: 'empty_replicant_matrix', print_time: 14400, resources: { conductive: 400 } }, { device_type: 'heaven_vessel', print_time: 28800, resources: { conductive: 1000 } }); return b; }
     if (w.fresh && p === '/accounts/me') { const a = await g(p); a.replicants.unshift({ replicant_code: K, current_star: S }); return a; }
-    if (p === '/replicants/' + K) return { name: 'T-2', location: dev(HUB).location, hosted_device_code: HUB };
+    if (p === '/replicants/' + K) return { name: 'T-2', location: dev(HOST).location, hosted_device_code: HOST };
     if (p === '/replicants/' + A) return { ...(await g(p)), print_queue: ['system_hub'].map(device_type => ({ device_type })) }; // the printer waits, so that nothing else happens here
     return g(p);
   };
   sp.source.post = async (p, b) => {
     if (w.refused && w.refused === b.command) { await po(p, b); throw new Error('Not right now'); } const r = await po(p, b), x = dev(p.split('/').pop());
     if (b.command === 'stow') { assert.equal(x.device_type, 'empty_replicant_matrix'); assert.equal(dev(b.target).location, x.location); x.stowed_in_device_code = b.target; x.location = null; x.status = 'stowed'; dev(b.target).stowed_devices = [{ device_code: x.device_code, device_type: x.device_type }]; }
-    if (b.command === 'replicate') { const m = dev(b.target); assert.equal(x.device_code, Q); if (m.device_type !== 'empty_replicant_matrix') throw new Error('Target is not empty'); assert.equal(m.stowed_in_device_code, HUB); Object.assign(m, { device_type: 'replicant_matrix', replicant_code: K }); dev(HUB).hosting_replicant = { name: 'T-2' }; dev(HUB).stowed_devices[0].device_type = 'replicant_matrix'; w.fresh = true; if (w.lost) throw new Error('timeout'); return { status: 'replicated', new_replicant_code: K, new_replicant_name: 'T-2' }; }
+    if (b.command === 'replicate') { const m = dev(b.target); assert.equal(x.device_code, Q); if (m.device_type !== 'empty_replicant_matrix') throw new Error('Target is not empty'); assert.equal(m.stowed_in_device_code, HOST); Object.assign(m, { device_type: 'replicant_matrix', replicant_code: K }); dev(HOST).hosting_replicant = { name: 'T-2' }; dev(HOST).stowed_devices[0].device_type = 'replicant_matrix'; w.fresh = true; if (w.lost) throw new Error('timeout'); return { status: 'replicated', new_replicant_code: K, new_replicant_name: 'T-2' }; }
     return r;
   };
   const commands = () => w.post.filter(([, b]) => /stow|replicate|activate|compact|travel/.test(b.command || '')).map(([p, b]) => p.slice(9) + ' ' + b.command + ' ' + b.target);
@@ -133,4 +133,12 @@ test('Replicating: only where the vessel is, not into a compacted or occupied hu
 test('Replicating: a refusal by the server is tried again later, a lost reply makes no second clone', async () => {
   const u = cloneWorld(), { w, tell, advance, planner, commands } = u; u.matrix(); u.hub(); await tell('replicate', true); w.refused = 'stow'; await advance(); await advance(); assert.equal(commands().length, 1); assert.equal(planner.p.on, true); assert.match(planner.p.log.map(l => l.text).join('\n'), /Replicating had a problem/); w.refused = null; await advance(300000); assert.equal(commands().length, 2);
   w.lost = true; await advance(); assert.equal(commands().filter(x => /replicate/.test(x)).length, 1); assert.ok(planner.p.clone); await advance(300000); await advance(); assert.equal(planner.p.clone, null); assert.equal(commands().filter(x => /replicate/.test(x)).length, 1); assert.match(planner.p.log.map(l => l.text).join('\n'), /Replicated: T-2/);
+});
+test('Replicating into a new vessel: not into the spare one far away, waits for the original at the base, copies once', async () => {
+  const NEW = '5B0B0002', FAR = '5B0B0003', FM = '4A7B0003', u = cloneWorld(NEW), { w, tell, advance, planner, commands, dev } = u, text = 'Add a replicant to the new heaven vessel which is currently printed', vessel = (c, x) => u.hub({ device_code: c, device_type: 'heaven_vessel', features: ['print', 'cradle', 'surge'], ...x });
+  vessel(FAR, { location: 'FARAWAY-2-L4', status: 'out_of_range' }); u.matrix({ device_code: FM, location: null, status: 'stowed', stowed_in_device_code: FAR }); assert.equal(isFreeText(text), false); assert.equal(isFreeText('Is there a reason why my replicant does not fly to the vessel'), true);
+  assert.match((await tell(text)).text, /takes a new Empty Replicant Matrix and a new HEAVEN Vessel/, 'what stands far away does not count'); await tell('print heaven vessel'); await tell('print empty replicant matrix'); const a = await tell(text); assert.equal(a.question, 'Replicate'); assert.match(a.text, /Copy T-1 into the new HEAVEN Vessel\?/); assert.equal(planner.p.clone, null);
+  assert.match((await tell('replicate into the new HEAVEN Vessel', true)).text, /into the new HEAVEN Vessel, once the Empty Replicant Matrix and the HEAVEN Vessel are printed/); await advance(); assert.deepEqual(commands(), []); u.matrix(); await advance(); assert.match((await planner.snapshot()).clone, /once the HEAVEN Vessel is printed/); assert.equal((await planner.snapshot()).cloneInto, 'the new HEAVEN Vessel');
+  vessel(NEW, { hosting_replicant: { name: 'X' } }); await advance(); assert.deepEqual(commands(), [], 'somebody lives there'); delete dev(NEW).hosting_replicant; dev(NEW).location = S + '-2-L4'; await advance(); assert.deepEqual(commands(), []); assert.match((await tell('plan')).text, /Copy of T-1 into the new HEAVEN Vessel, once T-1 is at the base with the new vessel and the matrix/);
+  dev(NEW).location = B; await advance(); assert.deepEqual(commands(), [LM + ' stow ' + NEW]); await advance(); assert.deepEqual(commands(), [LM + ' stow ' + NEW, Q + ' replicate ' + LM]); assert.equal(planner.p.clone, null); assert.match(planner.p.log.map(l => l.text).join('\n'), /Replicated: T-2 \(BBBB0002\) now lives in HEAVEN Vessel 5B0B0002/); for (let i = 0; i < 4; i++) await advance(); assert.equal(commands().length, 2);
 });
