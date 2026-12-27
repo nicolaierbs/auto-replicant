@@ -107,7 +107,7 @@ export async function deliver(planner, s, now) {
   if (n.finished) { p.delivery = null; logFinished(planner, a); planner.sp.save(); return; }
   if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
   if (n.borrow) { a.borrowed = n.borrow; for (const q of p.transports) if (q.remote && q.codes.some(y => n.borrow.includes(y))) q.open = {}; for (const y of n.borrow) { delete p.freight[y]; planner.movedAt[y] = now; } planner.sp.save(); }
-  try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); if (n.vessel && p.grounded) delete p.grounded[n.vessel]; } catch (e) {
+  try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : a.what ? 'It is needed to divert the asteroid' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); if (n.vessel && p.grounded) delete p.grounded[n.vessel]; } catch (e) {
     if (!n.vessel || planner.sp.outage() || e.status === 429) throw e; const k = (p.grounded ??= {})[n.vessel] = ((p.grounded || {})[n.vessel] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
     planner.note('Cargo Vessel ' + n.vessel + ' stays where it is, the server refused three times: ' + e.message + '. Surge Plates take the drones instead.'); return;
   } finally { planner.sp.expire(['devices']); }

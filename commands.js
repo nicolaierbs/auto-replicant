@@ -14,6 +14,7 @@ import { beaconless, orderBeacons, populated } from './beacons.js';
 import { nextStep as nextSolStep, slingshot, shares, away, worn } from './sol.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { observatory, nextSearch } from './observatory.js';
+import { asteroids, reachable, nextDivert, cancelDivert, FIRST, MOST } from './divert.js';
 import { interruptible, parseDelivery, parseBeacons, toGoText, starName, orders, owed, footholdWaits, aboard, capacity, carriers } from './delivery.js';
 import { amount, isTransporter, free, parseTransport, missing, canReach, interstellar, handOver } from './transport.js';
 
@@ -36,9 +37,10 @@ export const HELP = [
   'Sol: travel to Sol (teleports there, scans it, has the slingshot there repaired if it is worn, and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
   'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), cancel observatory',
+  'Asteroids: divert HALPLON-OBJ-1 (Propulsors push it off its course; without their blueprint a vessel there scans the system first, which may unlock it), divert the asteroid with 6 propulsors, cancel divert',
   'Plan: pause, resume, goal autofactory'
 ].join('\n');
-const deliveryLines = b => b.deliveries.map(x => (x.beacon ? 'FTL Beacon for ' : 'Drones for ') + x.star + ': ' + x.text);
+const deliveryLines = b => b.deliveries.map(x => (x.what ? M.typeName(x.what) + 's for ' : x.beacon ? 'FTL Beacon for ' : 'Drones for ') + x.star + ': ' + x.text);
 const whereTo = (b, clock) => b.ongoing.length ? b.ongoing.map(l => 'Printing ' + M.typeName(l.type) + ' until ' + clock(l.until) + (l.where ? ', ' + l.where : '')) : ['Printer idle'];
 const hubActive = d => !!d && d.device_type === 'system_hub' && !/^(idle|stationary|deployed|travel|compact|unfurl|attach)/.test(d.status || '');
 const bareWords = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -70,7 +72,7 @@ export function describe(text, all) {
 }
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && [p.scouting.open, p.scouting.who], p.foothold && [p.foothold.star, p.foothold.kit, p.foothold.who], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.assist, p.scouting && [p.scouting.open, p.scouting.who], p.foothold && [p.foothold.star, p.foothold.kit, p.foothold.who], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.divert && [p.divert.object, p.divert.count], p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
@@ -119,6 +121,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
 
   if ((m = text.match(/^(?:stop|cancel|end)\s+(?:the\s+|all\s+)*deliver(?:y|ies)(?:\s+(?:to|for)\s+(\S+?))?[.!]?$/i))) {
     const l = orders(p), bareWords = m[1] && starName(m[1], l.map(x => x.star)), a = p.delivery; if (!l.length) return { text: 'No delivery is running.' }; if (bareWords && !l.some(x => x.star === bareWords)) return { text: 'No delivery to ' + bareWords + ' is running.' };
+    if (p.divert && (!bareWords || bareWords === p.divert.object) && l.some(x => x.goal === p.divert.object)) cancelDivert(planner, s); // otherwise it would order them again at once
     for (const x of l) if (x.open.maintenance_drone > 0 && (!bareWords || x.star === bareWords)) p.noGuard = [...new Set([...(p.noGuard || []), x.star])]; // otherwise “auto maintenance” would order it again at once
     for (const x of l) if (x.beacon && x.open.ftl_beacon > 0 && (!bareWords || x.star === bareWords)) p.noBeacon = [...new Set([...(p.noBeacon || []), x.star])]; // the same for “auto beacons”
     for (const x of l) if (x.open.mining_drone > 0 && (!bareWords || x.star === bareWords)) p.noMiner = [...new Set([...(p.noMiner || []), x.star])]; // and for “auto mining drones”
@@ -412,6 +415,14 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const w = m[1].split(/\s*(?:,|;|\bthen\b)\s*(?:then\s+|and\s+)?/).filter(Boolean), t = w.map(x => findType(x, L.plans)); if (!t.length || t.includes(null) || t.includes(undefined)) return { text: 'I don’t know that device' + (w.length > 1 ? ': ' + w.filter((_, i) => !t[i]).join(', ') : '') + '.' };
     planner.setGoals(t); return { text: 'Goal set to ' + t.map(M.typeName).join(', then ') + '.' };
   }
+  if (/^(?:stop|cancel|end) (?:the )?(?:divert\w*|diversion|deflect\w*)(?: .+)?$/.test(k)) { const u = cancelDivert(planner, s); return { text: u ? 'The order to divert ' + u.object + ' is called off. Propulsors that push already go on, what is on the way turns round, and what is not printed yet leaves the list.' : 'No asteroid is being diverted.' }; }
+  if ((m = text.match(/^(?:please\s+)?(?:divert|deflect|stop)\s+(?:the\s+)?(?:incoming\s+)?(?:(?:asteroid|rock|object)|([a-z][a-z0-9_]*-obj-\d+))(?:\s+(?:from|away from|off)\s+\S+)?(?:\s+with\s+(\d+)\s+propulsors?)?[.!]?$/i))) { // Propulsors push it aside
+    const l = asteroids(sp.d.responses, sp.now()), o = m[1] ? l.find(x => x.designation === m[1].toUpperCase()) : l[0]; if (!o) return { text: m[1] ? 'No asteroid ' + m[1].toUpperCase() + ' is on its way to a planet.' : 'No asteroid is on its way to a planet that I know of.' };
+    if (!reachable(s, o.star)) return { text: 'I can’t reach ' + o.designation + ', none of your devices in ' + o.star + ' is in range.' };
+    if (p.divert && p.divert.object !== o.designation) return { text: p.divert.object + ' is being diverted at the moment. Type “cancel divert” first.' };
+    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); const count = Math.min(MOST, Number(m[2]) || 0); p.divert = { tries: [], look: null, unlocked: false, since: sp.now(), ...(p.divert || {}), object: o.designation, target: o.impact_target, star: o.star, eta: o.eta, count: count || FIRST, fixed: !!count }; sp.save();
+    return { text: o.designation + ' hits ' + o.impact_target + ' ' + clock(o.eta) + '. ' + (s.costs.propulsor ? p.divert.count + ' Propulsors get printed first, go to it and push it aside.' : 'You can’t print Propulsors yet. A scan of ' + o.star + ' by a vessel may unlock them; then ' + p.divert.count + ' get printed first, go to it and push it aside.') + ' Now: ' + nextDivert(p, s, sp.now()).text.replace(/^next: /, '') + '. Type “cancel divert” to call it off.' + (p.on ? '' : pausedNote) };
+  }
   if ((m = text.match(/^dismiss\s+(\S+)$/i))) { if (!p.dismissed.includes(m[1])) p.dismissed.push(m[1]); sp.save(); return { text: 'Recommendation dismissed.', silent: true }; }
 
   // Questions
@@ -426,6 +437,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const goalList = b.goals || []; if (goalList.length > 1) for (const [i, g] of goalList.entries()) z.push((i ? 'Then: ' : 'Goal: ') + M.typeName(g.type) + (g.isPrinting ? ', being printed until ' + clock(g.isPrinting) : g.missing ? ', still missing' + (i ? ' in total ' : ' ') + g.missing : ', all materials are here'));
     if (p.clone) z.push('Copy of ' + E.rep.name + ' into ' + into(p) + ', ' + waitsFor(p, s));
     if (b.observatory) z.push('Galactic Observatory to ' + b.observatory.goal + ': ' + b.observatory.text + (b.observatory.until ? ' until ' + clock(b.observatory.until) : ''));
+    if (b.divert) z.push('Divert ' + b.divert.object + ' from ' + b.divert.target + ': ' + b.divert.text + '. Impact ' + clock(b.divert.until));
     if (b.hubMove) z.push('Move of the System Hub to ' + b.hubMove.goal + ': ' + b.hubMove.text);
     if (p.departure) z.push('Departure to ' + p.departure + ' once the printer is done');
     if (b.assist) z.push('“' + b.assist.title + '” at ' + b.assist.place + ': handed over as soon as your vessel and the materials are there');

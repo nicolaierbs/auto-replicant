@@ -27,7 +27,7 @@ export function cloneStatus(p, s) {
 export function nextCopy(p, s) {
   const l = cloneStatus(p, s), k = p.clone; if (l.source && l.hub && l.matrix) return { ...l, act: l.matrix.stowed_in_device_code === l.hub.device_code ? 'copy' : 'stow' }; if (k.want !== VESSEL) return { act: null };
   const base = p.place || s.here, loose = d => !d.travel && !d.attached_to_device_code && !d.stowed_in_device_code && !!d.location, matrixOf = e => s.devices.find(d => type(d, 'replicant_matrix') && d.stowed_in_device_code === e.rep.hosted_device_code);
-  const hub = s.devices.find(d => type(d, VESSEL) && loose(d) && M.starOf(d.location) === M.starOf(base) && !taken(s, d) && !inhabited(d)); if (!hub) return { act: null };
+  const hub = s.devices.find(d => type(d, VESSEL) && loose(d) && !d.printing && M.starOf(d.location) === M.starOf(base) && !taken(s, d) && !inhabited(d)); if (!hub) return { act: null };
   const matrix = s.devices.find(d => type(d, empty) && (d.stowed_in_device_code === hub.device_code || (loose(d) && d.location === hub.location))), aboard = !!matrix && matrix.stowed_in_device_code === hub.device_code;
   const other = shares(s) && (k.refusals || 0) < 3 ? s.all.find(e => e !== s.E && atBase(p, s, e) && matrixOf(e)) : null, there = other && hub.location === other.rep.location, source = other && matrixOf(other);
   if (there && aboard) return { act: 'copy', source, hub, matrix, other };
