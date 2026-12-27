@@ -1,6 +1,6 @@
 // Usage:  node control.js                       show the status report (uses the running service, otherwise direct)
 //         node control.js serve                 start the service with the Control Room at http://localhost:4173
-//         node control.js scan UNIT | travel UNIT PLACE [--dry-run] | print UNIT TYPE
+//         node control.js scan UNIT | travel UNIT PLACE [GATE] [--dry-run] | print UNIT TYPE
 //         node control.js device CODE COMMAND ['{"json":1}'] | goal TYPE | get PATH
 //         node control.js sql "SELECT source, count(*) FROM decisions GROUP BY 1"   query the decisions (read only, DuckDB)
 //         node control.js say "print survey drone next" [--yes]   like the prompt box, needs the running service
@@ -133,7 +133,7 @@ async function main([what, ...a]) {
   if (!what) return console.log(await v.summary());
   if (what === 'get') return show(await v.get(a[0]));
   if (what === 'goal') { await v.goal(a[0]); return console.log(await v.summary()); }
-  const move = { scan: () => ['/replicants/' + a[0] + '/scan', {}], travel: () => ['/replicants/' + a[0] + '/travel', { destination: a[1], ...(dryRun ? { dry_run: true } : {}) }], print: () => ['/replicants/' + a[0] + '/print', { device_type: a[1] }], device: () => ['/devices/' + a[0], { command: a[1], ...(a[2] ? JSON.parse(a[2]) : {}) }] }[what];
+  const move = { scan: () => ['/replicants/' + a[0] + '/scan', {}], travel: () => ['/replicants/' + a[0] + '/travel', { destination: a[1], ...(a[2] ? { via: a.slice(2) } : {}), ...(dryRun ? { dry_run: true } : {}) }], print: () => ['/replicants/' + a[0] + '/print', { device_type: a[1] }], device: () => ['/devices/' + a[0], { command: a[1], ...(a[2] ? JSON.parse(a[2]) : {}) }] }[what];
   if (!move || !a[0] || (what !== 'scan' && !a[1])) { console.error('Unknown or incomplete command. Available: scan, travel, print, device, goal, get, say, sql, serve'); process.exit(1); }
   if (what === 'device' && needsConsent(a[1], confirmed)) { console.error(a[1] + ' cannot be undone or is visible to others. Only with explicit consent, using --yes.'); process.exit(1); }
   const [p, b] = move(); if (!permitted('POST', p)) { console.error('Invalid arguments'); process.exit(1); }

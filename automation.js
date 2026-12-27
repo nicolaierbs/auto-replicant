@@ -22,7 +22,8 @@ export const AUTO = [
   ['maintain', 'auto upkeep', 'Your System Hubs keep Structural and Carbon in stock and a Maintenance Drone on patrol in their system'],
   ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones'],
   ['beacons', 'auto beacons', 'Every populated planet in reach of your FTL Relays gets an FTL Beacon that reports when its inhabitants ask for help'],
-  ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one']
+  ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one'],
+  ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
 ];
 const BELT = /-BELT-\d+$/, WEAR_LIMIT = 90, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
 export const openSites = placeInfo => ((placeInfo && placeInfo.resource_sites) || []).filter(x => x.site_type !== 'salvage').length;
