@@ -62,7 +62,7 @@ const KNOWLEDGE = `- The plan in the status runs by itself: it starts the prints
 - Blueprints also come from achievements and progress, from trades, or from decommissioning an unknown device at an Autofactory (about 60 % of its material comes back). Equipment Lockers are caches owned by game characters, one use per account.
 - Terraforming devices need an Autofactory and the training simulation at MIRFAKA-OBJ-1. Order of work: temperature 200 to 350 K, pressure above 0.3 but far below 10 atm, tectonic index below 60, toxicity below 20 and oxygen 10 to 35 %, water above 10 %, then Bio Seeders, last an Atmospheric Regulator.
 - A Maintenance Drone repairs about 1 % in 16 s and switches the device off meanwhile. Its patrol mode picks devices by itself, so it could switch off a tracking Survey Drone.
-- An active System Ward stops other players from mining or salvaging in the system.
+- An active System Ward stops other players from mining or salvaging in the system. Its blueprint comes from having a ward taken apart at an Autofactory, and only a limited number of wards can be active per account.
 - Kuiper objects need a vector charge and mining rigs. The Oort cloud holds no resource sites here.
 - An AMI Mining Controller steers many Mining Drones at once.
 - A Galactic Observatory finds stars that nobody knows yet, but only in a direction with few known stars, and each star can be searched from only once. A refused search costs nothing.
