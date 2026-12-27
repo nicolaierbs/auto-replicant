@@ -81,7 +81,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
   const input = String(raw || '').trim().slice(0, 400), whole = input.replace(/^(please|can you|could you)\s+/i, '').replace(/[.!?]+$/, '');
   if (!whole) return { text: HELP };
   const s = await planner.state(), gift = whole.match(/^(?:give|hand over|assign)\s+(.+?)\s+to\s+(.+)$/i), named = gift || /^dismiss\b/i.test(whole) ? { who: null, rest: whole } : describe(whole, s.all), text = named.rest || 'status', k = text.toLowerCase(), who = named.who || s.E;
-  const { L, E, devices } = s, p = planner.p, tz = L.account.timezone, clock = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+  const { L, E, devices } = s, p = planner.p, tz = L.account.timezone, clock = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }), day = t => new Date(t).toLocaleDateString('en-GB', { timeZone: tz, weekday: 'long' }), dated = t => (day(t) === day(sp.now()) ? '' : 'on ' + day(t) + ' ') + 'at ' + clock(t); // more than a week ahead does not occur
   const codes = (text.toUpperCase().match(/\b[0-9A-F]{8}\b/g) || []), device = c => devices.find(d => d.device_code === c) || s.remote.find(d => d.device_code === c), foreign = codes.find(c => !device(c)), far = codes.find(c => s.remote.some(d => d.device_code === c));
   const res = M.RES.find(r => new RegExp('\\b' + r.replace(/s$/, '') + 's?\\b').test(k)), pausedNote = p.on ? '' : ' The plan is paused, type “resume” to continue it.';
   // Who flies a foothold or a tour: the one named, otherwise whoever is free, otherwise another replicant with a vessel of its own
@@ -421,7 +421,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (!reachable(s, o.star)) return { text: 'I can’t reach ' + o.designation + ', none of your devices in ' + o.star + ' is in range.' };
     if (p.divert && p.divert.object !== o.designation) return { text: p.divert.object + ' is being diverted at the moment. Type “cancel divert” first.' };
     if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); const count = Math.min(MOST, Number(m[2]) || 0); p.divert = { tries: [], look: null, unlocked: false, since: sp.now(), ...(p.divert || {}), object: o.designation, target: o.impact_target, star: o.star, eta: o.eta, count: count || FIRST, fixed: !!count }; sp.save();
-    return { text: o.designation + ' hits ' + o.impact_target + ' ' + clock(o.eta) + '. ' + (s.costs.propulsor ? p.divert.count + ' Propulsors get printed first, go to it and push it aside.' : 'You can’t print Propulsors yet. A scan of ' + o.star + ' by a vessel may unlock them; then ' + p.divert.count + ' get printed first, go to it and push it aside.') + ' Now: ' + nextDivert(p, s, sp.now()).text.replace(/^next: /, '') + '. Type “cancel divert” to call it off.' + (p.on ? '' : pausedNote) };
+    return { text: o.designation + ' hits ' + o.impact_target + ' ' + dated(o.eta) + '. ' + (s.costs.propulsor ? p.divert.count + ' Propulsors get printed first, go to it and push it aside.' : 'You can’t print Propulsors yet. A scan of ' + o.star + ' by a vessel may unlock them; then ' + p.divert.count + ' get printed first, go to it and push it aside.') + ' Now: ' + nextDivert(p, s, sp.now()).text.replace(/^next: /, '') + '. Type “cancel divert” to call it off.' + (p.on ? '' : pausedNote) };
   }
   if ((m = text.match(/^dismiss\s+(\S+)$/i))) { if (!p.dismissed.includes(m[1])) p.dismissed.push(m[1]); sp.save(); return { text: 'Recommendation dismissed.', silent: true }; }
 
@@ -437,7 +437,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const goalList = b.goals || []; if (goalList.length > 1) for (const [i, g] of goalList.entries()) z.push((i ? 'Then: ' : 'Goal: ') + M.typeName(g.type) + (g.isPrinting ? ', being printed until ' + clock(g.isPrinting) : g.missing ? ', still missing' + (i ? ' in total ' : ' ') + g.missing : ', all materials are here'));
     if (p.clone) z.push('Copy of ' + E.rep.name + ' into ' + into(p) + ', ' + waitsFor(p, s));
     if (b.observatory) z.push('Galactic Observatory to ' + b.observatory.goal + ': ' + b.observatory.text + (b.observatory.until ? ' until ' + clock(b.observatory.until) : ''));
-    if (b.divert) z.push('Divert ' + b.divert.object + ' from ' + b.divert.target + ': ' + b.divert.text + '. Impact ' + clock(b.divert.until));
+    if (b.divert) z.push('Divert ' + b.divert.object + ' from ' + b.divert.target + ': ' + b.divert.text + '. Impact ' + dated(b.divert.until));
     if (b.hubMove) z.push('Move of the System Hub to ' + b.hubMove.goal + ': ' + b.hubMove.text);
     if (p.departure) z.push('Departure to ' + p.departure + ' once the printer is done');
     if (b.assist) z.push('“' + b.assist.title + '” at ' + b.assist.place + ': handed over as soon as your vessel and the materials are there');

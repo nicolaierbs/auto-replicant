@@ -64,7 +64,7 @@ function world({ unlocks = 'empty', cruise = false, known = false, vessel = fals
 
 test('divert: the new vessel scans as soon as it is printed, the matrix waits for that, then Propulsors get printed first, fly on a plate and push', async () => {
   const u = world(), { w, tell } = u; await tell('plan'); assert.match((await tell('recommendations')).text, /TESTA-OBJ-1, is on its way to TESTA-2.*may unlock them.*lasting mining bonus/);
-  const r = await tell('divert testa-obj-1'); assert.match(r.text, /TESTA-OBJ-1 hits TESTA-2 .*can’t print Propulsors yet.*4 get printed first.*waits for a vessel to scan TESTA.*new HEAVEN Vessel does it as soon as it is printed/); assert.ok(!r.question);
+  const r = await tell('divert testa-obj-1'); assert.match(r.text, /TESTA-OBJ-1 hits TESTA-2 on Friday at 16:00\. You can’t print Propulsors yet.*4 get printed first.*waits for a vessel to scan TESTA.*new HEAVEN Vessel does it as soon as it is printed/); assert.ok(!r.question);
   assert.match((await tell('plan')).text, /Divert TESTA-OBJ-1 from TESTA-2: waits for a vessel/); assert.ok(!/OBJ/.test((await tell('recommendations')).text), 'it is ordered already'); await u.advance(); assert.equal(w.post.length, 0);
   await u.until(() => w.known); assert.equal(w.post[0], NEW + ' system_scan'); assert.equal(w.post.length, 1, 'the Autofactory waits for the scan'); await u.until(() => u.times('enqueue_print') >= 2);
   assert.deepEqual(w.post.slice(1, 3).sort(), [FA + ' enqueue_print propulsor', NEW + ' enqueue_print propulsor'].sort()); assert.equal(u.times('empty_replicant_matrix'), 0); assert.match(u.text(), /Propulsors can be printed now/);
