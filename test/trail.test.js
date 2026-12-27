@@ -25,13 +25,17 @@ function world(logs = {}) {
     if (p.startsWith('/inventory')) return { locations: [{ location: B, items: { conductive: 500 } }] };
     if (p === '/tutorials') return { tutorials: [] };
     const one = p.match(/\/stars\/(\w+)$/); if (one) { if (!(one[1] in POS)) throw Object.assign(new Error('Star not found'), { status: 404 }); return { star: { designation: one[1] } }; }
+    if (p.includes('/scan/devices')) { w.asked = (w.asked || 0) + 1; if (w.down) throw w.down; return { devices: star(w.place) === 'DELTA' && !w.flight ? w.centres : [] }; }
+    const lab = p.match(/^\/devices\/(\w+)\/research$/); if (lab) return { research: w.topics[lab[1]] };
     if (p.includes('/stars')) return { stars: [] };
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]); if (p.startsWith('/locations/')) return { resource_sites: [] };
     if (p.startsWith('/devices?')) return { devices: p.includes(TWO) ? [] : structuredClone(dev.map(d => d.device_code === SHIP ? { ...d, location: w.flight ? null : w.place } : d)) };
     if (p === '/replicants/' + TWO) return { name: 'T-2', location: 'HOME-2-L5', hosted_device_code: HUB };
     return { name: 'T-1', location: w.flight ? null : w.place, travel: w.flight, hosted_device_code: SHIP, printing: w.print, print_queue: [] };
   };
+  Object.assign(w, { centres: [{ device_code: 'AB000001', device_type: 'replicant_interface', location: 'DELTA-OBJ-1', owner_name: 'Kepler' }], topics: { AB000001: [{ topic: 'crystals', title: 'Crystal Epitaxy', completed: false }, { topic: 'old', title: 'Known', completed: true }, { topic: 'echo', title: 'Builder’s Echo', completed: false }, { topic: '../travel', title: 'Bad', completed: false }] } });
   const post = async (p, b) => {
+    const r = p.match(/^\/devices\/(\w+)\/research\/(.+)$/); if (r) { w.post.push('study ' + r[2]); assert.ok(!w.flight); assert.equal(w.place, w.centres.find(x => x.device_code === r[1]).location); if (w.lose) { w.lose = false; throw new Error('timeout'); } if (w.shut === r[2]) throw Object.assign(new Error('Complete the training simulation first'), { status: 403 }); const x = w.topics[r[1]].find(y => y.topic === r[2]); if (x.completed) throw Object.assign(new Error('Already completed'), { status: 409 }); x.completed = true; return { topic: x.topic, unlocked_blueprints: ['sensor_array', 'compute_core'] }; }
     const what = p.split('/')[3], goal = b.destination; if (w.refused) { const e = w.refused(b, what); if (e) throw e; }
     if (what === 'travel') {
       const from = star(w.place), s = seconds(from, star(goal), b.via); if (w.flight) throw Object.assign(new Error('Already travelling'), { status: 409 });
@@ -99,10 +103,34 @@ test('a lost reply does not start a second flight', async () => {
 });
 test('a restart right after take-off: the flight still counts as the trail’s own', async () => {
   const u = world({ FERN: 'Tully, the end' }), { planner, run, begin } = u; await begin(); await run(1); planner.p.trail.started = null; await run(1); assert.ok(planner.p.trail.started);
+  const v = world({ FERN: 'Tully, the end' }); await v.begin(); await v.tell('research at DELTA'); await v.run(1); assert.equal(v.w.post[0], TO_DELTA); v.planner.p.trail.started = null; await v.run(1); assert.ok(v.planner.p.trail.started, 'with a stop too');
 });
 test('on the way home too, days of flight need another yes', async () => {
   const u = world({ FERN: 'Tully. NEXT LOG ▸ GABEL system' }), { w, planner, tell, run, begin } = u, closed = Object.assign(new Error('Gate closed'), { status: 400 }); await begin(); await run(1); await tell('cancel trail'); w.refused = b => b.via ? closed : null; await run(30); const n = w.post.length, asked = w.dry.length;
   assert.equal(w.place, 'FERN-2-L4'); assert.match((await planner.snapshot()).trail.text, /HOME-BELT-1 is 10 days away, even through the wormhole.*“cancel trail” again to fly home anyway/); await run(20); assert.deepEqual([w.post.length, w.dry.length], [n, asked], 'waits');
   await tell('cancel trail'); await run(2); assert.equal(w.post.at(-1), B, 'the long way, because the user wants it'); assert.equal(w.post.length, n + 1);
   const v = world({ FERN: 'Tully. NEXT LOG ▸ GABEL system', GABEL: 'the end, Tully' }); await v.begin(); await v.run(1); await v.tell('cancel trail'); v.w.refused = b => b.via ? closed : null; await v.run(30); v.w.refused = null; await v.tell('follow the trail', true); await v.run(60); assert.deepEqual(v.w.post.slice(1), ['scan', 'GABEL', 'scan', B + ' ' + OUT], 'goes on, and the gate is tried again');
+});
+const LOG2 = 'Tully.\nIF HE WAITS ▸ GABEL system\nIF HE SETS OFF ▸ HANNE system', TO_DELTA = 'DELTA ' + IN;
+test('a stop at the research centre: on the next flight, before the choice, each open topic once, then the trail goes on', async () => {
+  const u = world({ FERN: LOG2, HANNE: 'the end, Tully' }), { w, planner, tell, run, begin } = u; assert.match((await tell('stop at the research centre in DELTA')).text, /no trail is being followed/); await begin(); await run(4); assert.ok(planner.p.trail.choice); await tell('cancel trail'); await run(10); assert.equal(w.place, B); const n = w.post.length;
+  const r = await tell('Add a stop at Delta’s research centre'); assert.match(r.text, /stops at the research centre in DELTA first when it goes on with the trail.*“follow the trail” or “take the path to GABEL” or “take the path to HANNE”/); assert.ok(!r.question); await run(5); assert.equal(w.post.length, n, 'waits for the next flight'); assert.match((await tell('trail')).text, /Its next flight stops at the research centre in DELTA first/); assert.match((await tell('research at delta')).text, /ordered already/);
+  assert.match((await tell('take the path to HANNE')).text, /takes the path to HANNE, after a stop at the research centre in DELTA/); await run(1); assert.match((await planner.snapshot()).trail.text, /on the way to the research centre in DELTA$/); w.shut = 'crystals'; await run(40);
+  assert.deepEqual(w.post.slice(n), [TO_DELTA, 'DELTA-OBJ-1', 'study crystals', 'study echo', 'HANNE', 'scan'].concat(w.post.slice(n + 6))); assert.equal(planner.p.trail.stop, null); assert.ok(!w.post.some(x => /travel|old/.test(x))); const log = planner.p.log.map(l => l.text).join('\n');
+  assert.match(log, /“Builder’s Echo” is studied, it unlocked Sensor Array, Compute Core/); assert.match(log, /“Crystal Epitaxy” can’t be studied: Complete the training simulation first/); assert.match(log, /The stop at the research centre in DELTA is over: 1 studied, 1 not possible yet \(Crystal Epitaxy\)/);
+});
+test('a stop goes ahead while a choice is open, and the choice is asked for afterwards. It survives a lost reply, a restart and an outage', async () => {
+  const u = world({ FERN: LOG2 }), { w, planner, tell, run, begin } = u; await begin(); await run(4); assert.ok(planner.p.trail.choice); w.down = Object.assign(new Error('down'), { status: 503 }); w.lose = true; const r = await tell('stop at the research centre'); assert.match(r.text, /DELTA next, .*Now: 2 logs found, next: fly to the research centre in DELTA/); await run(20); assert.equal(planner.p.trail.stop.sites, undefined, 'an outage is no answer'); assert.ok(planner.p.trail.stop); w.down = null; await run(60);
+  assert.deepEqual(w.post.slice(2), ['DELTA', 'DELTA-OBJ-1', 'study crystals', 'study crystals', 'study echo']); assert.match((await planner.snapshot()).trail.text, /the log at FERN leaves you a choice/); await tell('cancel trail'); await run(5); assert.equal(w.post.at(-1), B + ' via DELTA-OBJ-2 HOME');
+});
+test('a stop: no centre, no topics, several centres, a refused flight, cancelled, too far, and another star', async () => {
+  const at = async (x, n = 40) => { const u = world({ FERN: 'Tully. NEXT LOG ▸ GABEL system', GABEL: LOG2.replace('GABEL', 'IVAR') }); await u.begin(); Object.assign(u.w, x); await u.tell('research at DELTA'); await u.run(n); return { ...u, log: u.planner.p.log.map(l => l.text).join('\n') }; };
+  let u = await at({ centres: [] }); assert.match(u.log, /No research centre is to be found in DELTA, the trail goes on/); assert.equal(u.w.asked, 3); assert.deepEqual(u.w.post, [TO_DELTA, 'FERN', 'scan', 'GABEL', 'scan']);
+  u = await at({ topics: { AB000001: [] } }); assert.match(u.log, /No topic is offered at/); assert.ok(u.w.post.includes('FERN')); u = await at({ topics: { AB000001: [{ topic: 'old', completed: true }] } }); assert.match(u.log, /Everything at the research centre in DELTA is studied already/);
+  u = await at({ centres: [{ device_code: 'AB000001', device_type: 'replicant_interface', location: 'DELTA-OBJ-1' }, { device_code: 'AB000002', device_type: 'replicant_interface', location: 'DELTA-3' }, { device_code: 'AB000003', device_type: 'replicant_interface', location: 'FERN-1' }], topics: { AB000001: [{ topic: 'a', title: 'A' }], AB000002: [{ topic: 'b', title: 'B' }] } }); assert.deepEqual(u.w.post.slice(1, 5), ['DELTA-OBJ-1', 'study a', 'DELTA-3', 'study b']); assert.match(u.log, /is over: 2 studied/);
+  u = await at({ refused: (b, what) => what === 'travel' && b.destination === 'DELTA-OBJ-1' && !b.dry_run ? Object.assign(new Error('Closed'), { status: 400 }) : null }, 120); assert.match(u.log, /The stop at the research centre in DELTA is left out/); assert.ok(u.w.post.includes('FERN')); assert.equal(u.planner.p.on, true);
+  u = await at({}, 0); assert.match((await u.tell('cancel the stop')).text, /There is no stop at the research centre in DELTA any more/); await u.run(40); assert.ok(!u.w.post.some(x => /^DELTA|study/.test(x)));
+  u = await at({ refused: b => b.via ? Object.assign(new Error('Gate closed'), { status: 400 }) : null }); assert.deepEqual(u.w.post, []); assert.match((await u.planner.snapshot()).trail.text, /the research centre in DELTA is 10 days away.*“cancel the stop”/); u.w.refused = null; await u.tell('cancel the stop'); await u.run(3); assert.equal(u.w.post[0], 'FERN ' + IN);
+  u = await at({}, 0); assert.match((await u.tell('research at NOWHERE')).text, /don’t know the star NOWHERE/); assert.equal(u.planner.p.trail.stop.star, 'DELTA');
+  for (const x of ['Add a stop at Delta’s research centre', 'stop at the research centre in DELTA', 'visit the datacentre in DELTA', 'cancel the stop', 'research at DELTA']) assert.equal(isFreeText(x), false, x);
 });

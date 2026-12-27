@@ -12,7 +12,7 @@ This is a private hobby project and not affiliated with replicant.space.
 - **Prompt box:** type commands such as `print survey drone next` or `why A1B2C3D4`. `help` lists them all.
 - **Print list:** splits your prints between the vessel and the Autofactories at your base, and says what is missing.
 - **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, every system gets a Maintenance Drone, every populated planet an FTL Beacon, every foothold keeps at least one Mining Drone, and missing materials are fetched, also from other star systems. If you like, a vessel sets up one foothold after the other, a second replicant with its own vessel first. Each can be switched on or off.
-- **Long orders:** scout unexplored stars, set up footholds, deliver drones to them, place FTL Beacons, replicate into a System Hub or a new vessel, move a System Hub or a Galactic Observatory, divert an incoming asteroid, travel to Sol and back, and follow the story trail “The Long Way Home” through the wormhole. They survive restarts.
+- **Long orders:** scout unexplored stars, set up footholds, deliver drones to them, place FTL Beacons, replicate into a System Hub or a new vessel, move a System Hub or a Galactic Observatory, divert an incoming asteroid, travel to Sol and back, and follow the story trail “The Long Way Home” through the wormhole, with a stop at a research centre if you like. They survive restarts.
 - **Decision log:** every move is recorded with its reason, and you can query the log with SQL.
 
 ## What you need
