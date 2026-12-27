@@ -2,13 +2,14 @@
 // Without the blueprint a vessel in the system scans it first, because that counts as discovering the asteroid and blueprints come with achievements. No source says that this one brings the Propulsor.
 // Propulsors print at the base, in a free vessel there too. Those with a drive fly to the asteroid, the others go with a Surge Plate (delivery.js). There they are switched on, and the measured thrust shows whether more are needed.
 // Everything left at the asteroid is lost in the end, so nothing sets off for it in the last hour. Once it is off its course, all Propulsors but one come home.
+// From another player's notes (Sk3yNet/Replicant.Space-frontend on GitHub), not seen here yet: the likelihood never drops to 0, 1% is enough, and an asteroid can strike many hours after its time.
 import * as M from './dashboard/model.js';
 import { orders, aboard } from './delivery.js';
 import { assignment } from './printer.js';
 import { nextCopy } from './replicate.js';
 
 const T = 'propulsor', MIN = 60000, HOUR = 60 * MIN, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, f) => (d.features || []).includes(f);
-export const FIRST = 4, MOST = 10, SHARE = .6; // the thrust weakens on the way in, so only this share of it is counted on
+export const FIRST = 4, MOST = 10, SHARE = .6, ENOUGH = 1, OVERDUE = 48 * HOUR; // the thrust weakens on the way in, so only this share of it is counted on. From a likelihood of 1% on more thrust is wasted
 const loose = d => !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code && d.in_control_range !== false, off = d => !d.status || /^(idle|inactive|stationary|deployed|offline)/.test(d.status);
 const piece = n => n + ' Propulsor' + (n === 1 ? '' : 's');
 
@@ -31,12 +32,15 @@ const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).
 export function nextDivert(p, s, now) {
   const k = p.divert, left = k.eta - now, all = [...s.devices, ...s.remote], mine = all.filter(d => d.device_type === T), there = mine.filter(d => loose(d) && d.location === k.object), home = p.place || s.here, drives = d => can(d, 'cruise') && M.starOf(home) === k.star, launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
   const carried = orders(p).filter(a => a.goal === k.object), busy = true;
-  if (k.status === 'off_target') {
-    if (carried.length) return { text: 'calls back what is on its way', recall: true };
-    const spare = left > 2 * HOUR ? there.slice(1) : [], on = spare.find(d => !off(d) || (k.on || {})[code(d)]); if (on) return launch(on, { command: 'deactivate' }, 'switch off ' + name(on) + ', it comes home');
+  const missed = k.status === 'off_target', on = d => !off(d) || (k.on || {})[code(d)];
+  if (missed || (k.likelihood != null && k.likelihood <= ENOUGH)) {
+    if (carried.length || p.prints.includes(T)) return { text: 'calls back what is on its way', recall: true };
+    const stays = there.find(on) || there[0], spare = left > 2 * HOUR ? there.filter(d => d !== stays) : [], runs = spare.find(on); if (runs) return launch(runs, { command: 'deactivate' }, 'switch off ' + name(runs) + ', it comes home');
     const flies = spare.find(drives); if (flies) return launch(flies, { command: 'travel', destination: home }, 'bring ' + name(flies) + ' home');
     const fetch = spare.filter(d => !orders(p).some(a => (a.fetch || {})[code(d)])); if (fetch.length) return { text: 'next: have a Surge Plate bring ' + piece(fetch.length) + ' home', fetch: fetch.map(code) };
-    return { text: 'is off its course, ' + k.target + ' is safe', finished: true };
+    if (missed) return { text: 'is off its course, ' + k.target + ' is safe', finished: true };
+    if (stays && !on(stays)) return launch(stays, { command: 'activate' }, 'switch on ' + name(stays), { on: true });
+    return { text: 'only ' + Math.round(k.likelihood) + '% likely to hit ' + k.target + ' now' + (stays ? ', one Propulsor keeps pushing' : '') };
   }
   if (!s.costs[T]) {
     if (left < 3 * HOUR) return { text: 'there is no blueprint for a Propulsor in time', finished: true };
@@ -46,7 +50,7 @@ export function nextDivert(p, s, now) {
   }
   const late = left < HOUR + 10 * MIN; if (late && (carried.length || p.prints.includes(T))) return { text: 'calls back what would arrive too late', recall: true };
   const idle = there.find(d => off(d) && now - ((k.on || {})[code(d)] || 0) > 10 * MIN); if (idle) return launch(idle, { command: 'activate' }, 'switch on ' + name(idle), { on: true, busy });
-  const pushing = there.filter(d => !off(d) || (k.on || {})[code(d)]).length, state = (pushing ? piece(pushing) + ' push' + (pushing === 1 ? 'es' : '') + ', it hits ' + k.target + ' with ' + Math.round(k.likelihood ?? 100) + '%' : 'no Propulsor pushes yet'); if (late) return { text: state + ', too late for more' };
+  const pushing = there.filter(on).length, state = (pushing ? piece(pushing) + ' push' + (pushing === 1 ? 'es' : '') + ', it hits ' + k.target + ' with ' + Math.round(k.likelihood ?? 100) + '%' : 'no Propulsor pushes yet'); if (late) return { text: state + (left < 0 ? ', the impact is overdue' : ', too late for more') };
   const flies = mine.find(d => drives(d) && loose(d) && off(d) && d.location !== k.object && M.starOf(d.location) === k.star && !p.pinned[code(d)]); if (flies) return launch(flies, { command: 'travel', destination: k.object }, 'fly ' + name(flies) + ' to ' + k.object, { busy });
   // Print what is missing, but no more than the stock at the base pays for, so that the rest of the print list does not wait for material. The first one is printed in any case.
   const listed = p.prints.filter(t => t === T).length, have = mine.length + listed + s.running.filter(x => x.type === T).length, cost = s.costs[T], paid = Math.min(...M.RES.filter(r => cost[r] > 0).map(r => Math.floor(((s.stock[r] || 0) - listed * cost[r]) / cost[r])));
@@ -69,7 +73,7 @@ export async function divert(planner, s, now) {
   const p = planner.p, k = p.divert, sp = planner.sp; if (!k) return; const over = (text, reason) => { cancelDivert(planner, s); planner.decision(text, reason); };
   // How it ended is in the events. Until then the server says how likely the impact is; it is asked every half hour, and at once after an event.
   const end = sp.d.events.find(e => /^system\.object_(diverted|impacted)$/.test(e.event) && (e.payload || {}).object_designation === k.object); if (end) return over(/diverted/.test(end.event) ? k.object + ' has missed ' + k.target + ', it was diverted' : k.object + ' has hit ' + k.target, 'The game server reported it');
-  const place = await sp.get('/locations/' + k.object).catch(e => { if (e.status === 404) return null; throw e; }), o = (place || {}).object; if (!place || now > k.eta + 10 * MIN) return over(k.object + ' is no longer in ' + k.star, 'Its impact was due');
+  const place = await sp.get('/locations/' + k.object).catch(e => { if (e.status === 404) return null; throw e; }), o = (place || {}).object; if (!place) return over(k.object + ' is no longer in ' + k.star, 'Its impact was due'); if (now > k.eta + OVERDUE) return over(k.object + ' is two days overdue', 'The game server has not said how it ended');
   if (o) {
     Object.assign(k, { eta: Date.parse(o.impact_eta) || k.eta, status: o.status, likelihood: o.impact_likelihood }); const hours = (k.eta - now) / HOUR - 1, each = o.current_thrust_per_hour / o.active_propulsors;
     if (each > 0 && hours > 0 && !k.fixed && k.status !== 'off_target') { const need = Math.min(MOST, Math.ceil(o.required_strength * (o.impact_likelihood ?? 100) / 100 / (each * hours * SHARE))); if (need > k.count) { k.count = need; planner.decision(k.object + ' needs ' + piece(need), 'Each one pushes with ' + Math.round(each * 10) / 10 + ' an hour, and ' + Math.round(hours) + ' hours are left'); } }
