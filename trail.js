@@ -35,6 +35,7 @@ export function nextStep(p, s) {
   if (s.rep.travel || !s.place) return { text: count + 'on the way to ' + (k.over ? k.home : k.next), until: s.rep.travel ? Date.parse(s.rep.travel.final_arrives_at || s.rep.travel.arrives_at) || null : null };
   const first = !k.started && before(p, s); if (first) return { text: count + first };
   if (s.rep.printing || (s.rep.print_queue || []).length || (p.onsite && p.onsite.list.length && p.onsite.place === s.place)) return { text: count + 'leaves once your vessel has finished printing' };
+  if (k.over && s.place !== k.home && k.far && !k.anyway) return { text: count + k.home + ' is ' + k.far + ' away, even through the wormhole. Type “cancel trail” again to fly home anyway', wait: true };
   if (k.over) return s.place === k.home ? { text: 'is done', done: true } : { text: count + 'next: fly home to ' + k.home, go: k.home };
   if (k.choice) return { text: count + 'the log at ' + here + ' leaves you a choice. Type “trail” to read it, then ' + either(k.choice), wait: true };
   if (k.ended) return { text: count + 'the trail ends at ' + k.ended + '. Go back to an earlier choice with ' + either(k.open) + ', or type “cancel trail” to come home', wait: true };
@@ -44,11 +45,11 @@ export function nextStep(p, s) {
 }
 
 const refused = e => { if (e.status >= 400 && e.status < 500 && e.status !== 429) return null; throw e; }; // an outage is no answer
-// The fastest way: straight, or through the wormhole if that takes long
+// The fastest way: straight, or through the wormhole if that takes long. Behind the gate the server accepts a place only with its star in between (seen 2026-12-27).
 export async function route(sp, code, here, goal) {
   const ask = via => sp.act('POST', '/replicants/' + code + '/travel', { destination: goal, ...(via.length ? { via } : {}), dry_run: true }).then(r => ({ via, seconds: r.total_time_seconds }));
   const all = [await ask([])]; if (!(all[0].seconds > LONG)) return all[0];
-  for (const [star, gate] of GATES) { const r = await ask(here === star ? [gate] : [star, gate]).catch(refused); if (r) all.push(r); }
+  const last = M.starOf(goal) === goal ? [] : [M.starOf(goal)]; for (const [star, gate] of GATES) { const r = await ask([...(here === star ? [gate] : [star, gate]), ...last]).catch(refused); if (r) all.push(r); }
   return all.sort((a, b) => a.seconds - b.seconds)[0];
 }
 
@@ -59,9 +60,9 @@ export async function followTrail(planner, s, now) {
   if (n.done) { k.finished = now; sp.save(); planner.decision('The trail “' + TITLE + '” is done, your vessel is back at ' + k.home, k.logs.length + ' logs were found. Type “trail” to read them'); return; }
   if (!(n.go || n.scan) || now - (planner.movedAt[me] || 0) < 9000) return; planner.movedAt[me] = now;
   if (n.go) {
-    const w = await route(sp, me, here, n.go); if (w.seconds > DAY && !k.anyway) { k.far = Math.round(w.seconds / DAY) + ' days'; if (k.over) k.anyway = true; sp.save(); planner.note('The trail waits: ' + n.go + ' is ' + k.far + ' away'); return; }
+    const w = await route(sp, me, here, n.go); if (w.seconds > DAY && !k.anyway) { k.far = Math.round(w.seconds / DAY) + ' days'; sp.save(); planner.note('The trail waits: ' + n.go + ' is ' + k.far + ' away'); return; }
     let r; try { r = await sp.act('POST', '/replicants/' + me + '/travel', { destination: n.go, ...(w.via.length ? { via: w.via } : {}) }, k.over ? 'The trail is over, back to the base' : 'The last log of the trail names ' + n.go); } catch (e) { if (!(e.status >= 400 && e.status < 500)) { k.started ??= now; sp.save(); } throw e; } finally { sp.expire(['replicant', 'devices']); }
-    k.started ??= now; k.far = null; k.anyway = false; sp.save(); planner.note('Your vessel flies to ' + n.go + (w.via.length ? ' through the wormhole gate ' + w.via.at(-1) : '') + (k.over ? ', the trail is over' : ', to the next log of the trail')); return r;
+    k.started ??= now; k.far = null; k.anyway = false; sp.save(); planner.note('Your vessel flies to ' + n.go + (w.via.length ? ' through the wormhole gate ' + w.via.find(x => x !== M.starOf(x)) : '') + (k.over ? ', the trail is over' : ', to the next log of the trail')); return r;
   }
   // The scan shows what the beacons in this system broadcast
   try { await sp.act('POST', '/replicants/' + me + '/scan', {}, 'The next log of the trail lies in ' + here); } finally { sp.expire(['replicant', 'devices']); }
@@ -92,14 +93,14 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
   if (/^(?:stop|cancel|end|give up|leave)\s+(?:following\s+)?(?:the\s+)?(?:trail|mission|(?:the\s+)?long way home)$/i.test(t)) {
     if (!k || (k.finished && s.place === k.home)) return say('No trail is being followed.');
     if (!k.started) { k.finished = sp.now(); sp.save(); return say('The trail is called off. Type “follow the trail” to go on.'); }
-    Object.assign(k, { over: true, finished: null }); sp.save(); return say('Your vessel comes home to ' + k.home + (s.rep.travel ? ' once this flight is over' : '') + '. The logs are kept, type “trail” to read them.' + pausedNote);
+    const again = k.over && !!k.far; Object.assign(k, { over: true, finished: null, anyway: again, far: again ? k.far : null }); sp.save(); return say('Your vessel comes home to ' + k.home + (s.rep.travel ? ' once this flight is over' : '') + '. The logs are kept, type “trail” to read them.' + pausedNote);
   }
   if (/^(?:please\s+)?(?:follow|start|continue|resume|complete|finish|do|solve)\s+(?:the\s+)?(?:(?:mission|story|quest)\s+)?(?:the\s+)?(?:trail|mission|logs|long way home)$/i.test(t)) {
     if (k && !k.finished && !k.over) { if (k.missing || k.far) { Object.assign(k, { missing: false, anyway: !!k.far }); sp.save(); return say('Your vessel tries again.' + pausedNote); } return say('Your vessel follows the trail already: ' + status() + '.'); }
     const l = k ? null : firstLog(sp); if (!k && !l) return say('No log of the trail is known yet. The first one is at Sol, type “travel to Sol”.');
     const names = k ? [] : namesIn(l.text, l.star), next = k ? k.next : names.length === 1 ? names[0].star : null, what = 'Your vessel follows the trail “' + TITLE + '”' + (next ? ' to ' + next : '') + ', scans there, reads the next log and goes on. Where a log leaves a choice, you decide. It takes the wormhole gate at TWAFFY if that is faster, asks before any flight of more than a day and comes home at the end. Footholds and prints on your vessel wait meanwhile.';
     if (!ok) return { text: what, question: 'Follow it' };
-    if (k) Object.assign(k, { finished: null, over: false, missing: false }); else p.trail = { home: p.place || s.place, since: sp.now(), started: null, logs: [{ star: l.star, code: l.code, text: l.text, t: l.t }], next, choice: next ? null : names, open: [], ended: null, over: false, finished: null };
+    if (k) Object.assign(k, { finished: null, over: false, missing: false, far: null, anyway: false }); else p.trail = { home: p.place || s.place, since: sp.now(), started: null, logs: [{ star: l.star, code: l.code, text: l.text, t: l.t }], next, choice: next ? null : names, open: [], ended: null, over: false, finished: null };
     if (k && k.ended && !k.open.length && !k.choice) { k.finished = sp.now(); sp.save(); return say('The trail is done already. Type “trail” to read the logs.'); }
     sp.save(); return say(what + ' Now: ' + status() + '. Type “cancel trail” to come home.' + pausedNote);
   }
