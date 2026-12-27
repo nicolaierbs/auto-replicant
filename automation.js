@@ -5,6 +5,7 @@ import { taken } from './delivery.js';
 import * as M from './dashboard/model.js';
 import { amount, amounts, free as freeAt, incoming, missing, isTransporter, canReach, interstellar, resupply, move, largeLoad } from './transport.js';
 import { hubs, upkeepStatus } from './upkeep.js';
+import { running } from './hub-move.js';
 import { frontIndex, choose } from './printer.js';
 
 // Key in the plan, command word, description
@@ -127,7 +128,8 @@ export function bringHome(planner, s) {
 export function supply(planner, s) {
   const hubPlaces = [...s.devices, ...s.remote].filter(d => d.device_type === 'system_hub').map(d => d.location); // the hub needs what lies there
   const p = planner.p; if (!p.auto.supply) { for (const a of p.transports) if (a.remote) a.open = {}; return; } // what is loaded still gets delivered
-  const places = Object.keys(s.L.inv).filter(o => M.starOf(o) !== M.starOf(s.here) && !hubPlaces.includes(o) && !p.dropped.includes(o) && !Object.values(p.helpRequests).some(h => !h.settled && h.place === o)); if (!places.length) return;
+  const network = new Set(s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && running(d)).map(d => M.starOf(d.location))); // elsewhere, such as at Sol, nobody could steer a transporter
+  const places = Object.keys(s.L.inv).filter(o => M.starOf(o) !== M.starOf(s.here) && network.has(M.starOf(o)) && !hubPlaces.includes(o) && !p.dropped.includes(o) && !Object.values(p.helpRequests).some(h => !h.settled && h.place === o)); if (!places.length) return;
   for (const d of s.devices) {
     const c = d.device_code; if (!isTransporter(d) || !interstellar(d, s.devices) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.pinned[c] || p.freight[c] || largeLoad(p, move(d, s.devices).device_code) || taken(p, s.devices, move(d, s.devices).device_code)) continue;
     if (p.transports.some(a => a.remote ? a.codes.includes(c) : amount(a.open) && (!a.codes || a.codes.includes(c)))) continue; // orders by the user come first
@@ -162,7 +164,7 @@ export async function dropSites(planner, s, now, shortage) {
   for (const h of Object.values(p.helpRequests)) if (!h.settled) for (const [r, m] of Object.entries(missing(h, inv))) if (m > 0) will.add(r);
   for (const h of hubs(p, s)) { const per = upkeepStatus(p, s, h).per; for (const r in per) if (Object.values(inv).reduce((a, l) => a + (l[r] || 0), 0) < 4 * per[r]) will.add(r); }
   for (const d of s.devices) {
-    const c = d.device_code, atHome = d.location === s.here; if (d.device_type !== 'survey_drone' || !d.tracking_site || d.travel || !BELT.test(d.location || '') || (p.running || {}).code === c || p.repairs.includes(c) || now - (planner.movedAt[c] || 0) < 30000) continue;
+    const c = d.device_code, atHome = d.location === s.here; if (d.device_type !== 'survey_drone' || !d.tracking_site || d.kept || d.travel || !BELT.test(d.location || '') || (p.running || {}).code === c || p.repairs.includes(c) || now - (planner.movedAt[c] || 0) < 30000) continue;
     if (atHome ? !s.present || !s.placeInfo : M.starOf(d.location) === M.starOf(s.here) || !p.auto.supply) continue; // only where searching continues afterwards
     const placeInfo = atHome ? s.placeInfo : await planner.sp.get('/locations/' + d.location), x = ((placeInfo || {}).resource_sites || []).find(q => q.designation === d.tracking_site); if (!x || !x.resources_remaining_pct) continue; // give up nothing without information
     const inside = M.RES.filter(r => rest(x, r, p.totals) >= 1); if (inside.some(r => will.has(r))) continue;
@@ -201,7 +203,7 @@ export async function release(planner, s, now) {
 export async function remoteMining(planner, s, now) {
   const p = planner.p, z = planner.forGoal(s), st = r => s.stock[r] || 0, dispatched = {};
   for (const d of s.devices) {
-    const c = d.device_code, star = M.starOf(d.location); const useless = d.mining && !(z[d.mining.resource_type] > 0) && p.pinned[c] !== d.mining.resource_type; if (d.device_type !== 'mining_drone' || !(useless || (d.status === 'idle' && !d.mining)) || d.travel || !star || star === M.starOf(s.here) || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || now - (planner.movedAt[c] || 0) < 70000) continue;
+    const c = d.device_code, star = M.starOf(d.location); const useless = d.mining && !d.kept && !(z[d.mining.resource_type] > 0) && p.pinned[c] !== d.mining.resource_type; if (d.device_type !== 'mining_drone' || !(useless || (d.status === 'idle' && !d.mining)) || d.travel || !star || star === M.starOf(s.here) || d.stowed_in_device_code || d.attached_to_device_code || d.controller_device_code || now - (planner.movedAt[c] || 0) < 70000) continue;
     const stays = d.delivery || chosen(p, c); // someone comes to pick it up
     if ((p.salvage && p.salvage.codes.includes(c)) || s.devices.some(x => x.repair && x.repair.target_device_code === c && !(x.repair.progress_percent >= 100))) continue;
     const places = ((await planner.sp.get('/locations/' + d.location)) || {}).resource_sites || [];

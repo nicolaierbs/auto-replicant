@@ -280,6 +280,7 @@ function remote(storage, more = {}) {
   const g = sp.source.get; w.dismissed = 0; sp.source.get = async p => { const a = await g(p); if (p.startsWith('/devices?')) a.devices = a.devices.filter(d => { const t = d.travel, away = t && t.surge && Date.parse(t.arrives_at) - w.t < 26000; if (away) w.dismissed++; return !away; }); return a; };
   u.run = async n => { for (let i = 0; i < n; i++) { for (const x of w.dev) if (x.travel && Date.parse(x.travel.arrives_at) <= w.t + 10000) { x.location = x.travel.destination; x.travel = null; x.status = 'idle'; } await u.advance(10000); } };
   u.carrierPlate = (n = 1) => { fresh(PL, 'surge_plate', { features: ['surge', 'cruise', 'attach'], attached_devices: [{ device_code: T2 }, { device_code: D2 }].slice(0, n) }); fresh(T2, 'transport_hauler', { attached_to_device_code: PL }); };
+  fresh('FB00000B', 'ftl_relay', { location: X + '-9-L4', status: 'relaying' }); // without one nobody could steer a transporter there
   u.freighter = () => fresh(FR, 'cargo_freighter', { features: ['surge', 'cruise', 'transport'], cargo: [], cargo_used: 0, cargo_capacity: 500 });
   return u;
 }

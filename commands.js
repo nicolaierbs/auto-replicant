@@ -11,7 +11,7 @@ import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.
 import { KIT, RANGE, chosen, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
 import { seekStatus, queue, due, copied, noCopy, pilot } from './next-foothold.js';
 import { beaconless, orderBeacons, populated } from './beacons.js';
-import { nextStep as nextSolStep, slingshot, shares, away } from './sol.js';
+import { nextStep as nextSolStep, slingshot, shares, away, worn } from './sol.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { observatory, nextSearch } from './observatory.js';
 import { interruptible, parseDelivery, parseBeacons, toGoText, starName, orders, owed, footholdWaits, aboard, capacity, carriers } from './delivery.js';
@@ -33,7 +33,7 @@ export const HELP = [
   'Travel: stay (cancels a planned departure), travel to belt, travel 7FC3A741 to planet 2',
   'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), replicate into the new HEAVEN Vessel (a new replicant that can fly), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
   'Trail: follow the trail (your vessel follows the logs of “The Long Way Home” from system to system), trail (reads the last log), trail SOL (an earlier one), take the path to STAR (where a log leaves you a choice), cancel trail (your vessel comes home)',
-  'Sol: travel to Sol (teleports there, scans it and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
+  'Sol: travel to Sol (teleports there, scans it, has the slingshot there repaired if it is worn, and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
   'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), cancel observatory',
   'Plan: pause, resume, goal autofactory'
@@ -286,7 +286,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (p.sol) return { text: 'The trip to Sol is ordered already: ' + nextSolStep(p, s, sp.now()).text.replace(/^next: /, 'next it will ') + '.' };
     if (!E.isPrinting) return { text: E.rep.name + ' has to live in a vessel for that.' }; const sling = slingshot(p, s), home = p.place || s.place, star = M.starOf(home); if (!sling) return { text: 'You have no FTL Slingshot, and Sol is too far to fly there.' };
     const what = E.rep.name + ' teleports to Sol through ' + name(sling) + ', scans the system and ' + (m[1] ? 'stays there until you type “come back from Sol”' : 'comes straight back through the slingshot there') + '. If the tutorials are not finished yet, that ends the last one and releases your account into the wider game for good. It only leaves once a second replicant lives in ' + star + ' and may use the devices of ' + E.rep.name + ', the orders of your vessel are done, footholds too, and a Maintenance Drone is on patrol for the slingshot. A shot leaves it at 5%, and it needs 80% for the next one.'
-      + (p.solTrip ? ' Careful: the slingshot at Sol was used on your last trip. If nobody has repaired it, ' + E.rep.name + ' can’t come back with it.' : '');
+      + worn(p, s);
     if (!ok) return { text: what, question: 'Travel to Sol' };
     if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: home }); p.sol = { home, since: sp.now(), slingshot: sling.device_code, stay: !!m[1] }; sp.save(); return { text: what + ' Now: it ' + nextSolStep(p, s, sp.now()).text.replace(/^next: /, 'will ') + '. Type “cancel trip to Sol” to call it off.' + (p.on ? '' : pausedNote) };
   }
