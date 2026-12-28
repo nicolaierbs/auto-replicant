@@ -1,7 +1,7 @@
 import { createApi } from './api.js';
 import { createDemo } from './demo.js';
 import { layout } from './star-chart.js';
-import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns } from './model.js';
+import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns, reserveText } from './model.js';
 
 const $ = id => document.getElementById(id);
 const KEY = 'control-room.key', PIN = 'control-room.goal';
@@ -376,6 +376,7 @@ function drawJobs() {
     ${p.clone ? order('Copy your replicant into ' + (p.cloneInto || 'the System Hub'), p.clone, 'cancel replicate', 'Cancel') : ''}
     ${p.hubMove ? order('Move the System Hub to ' + p.hubMove.goal + ' and activate it', p.hubMove.text, 'cancel hub move', 'Cancel') : ''}
     ${p.observatory ? order('Galactic Observatory to ' + p.observatory.goal, html`${p.observatory.text}${p.observatory.until ? html` until ${when(p.observatory.until)}` : ''}`, 'cancel observatory', 'Cancel') : ''}
+    ${p.reserve ? order('Reserve of Propulsors', reserveText(p.reserve, p.place), 'cancel reserve', 'Cancel') : ''}
     ${(p.diverts || []).map(x => order('Divert ' + x.object + ' from ' + x.target, html`${x.text}. Impact on ${new Date(x.until).toLocaleDateString('en-GB', { weekday: 'long' })} at ${when(x.until)}`, 'cancel divert ' + x.object, 'Cancel'))}
     ${(p.requests || []).map(h => order('Request “' + h.title + '” at ' + h.place, h.text, 'cancel complete ' + h.id, 'Leave it'))}
     ${(p.helps || []).map(h => order(h.name + ' completes “' + h.title + '” at ' + h.place, h.text, h.name + ': cancel complete', 'Cancel'))}

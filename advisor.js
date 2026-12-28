@@ -10,6 +10,7 @@ import * as M from './dashboard/model.js';
 import { runCommand } from './commands.js';
 import { parseTransport, GO_COMPLETE } from './transport.js';
 import { parseDelivery, parseBeacons } from './delivery.js';
+import { parseReserve } from './divert.js';
 import { ORDER as STOP } from './study.js';
 import { AUTO } from './automation.js';
 import { sum, amounts } from './planner.js';
@@ -47,6 +48,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - move hub to SYSTEM (or PLANET, or an L4/L5 point such as CERKEUS-6-L5): brings the System Hub there and activates it. If a copy of the replicant into the hub is planned, that happens first. Between star systems the hub is folded, carried by a Surge Plate and unfolded, each 30% of its print time, and a System Ward there is switched off just before the hub is activated. The player is asked to confirm. cancel hub move: calls it off
 - move observatory to SYSTEM (or an L4/L5 point): once the Galactic Observatory is printed, it looks for new stars where it stands, a Surge Plate takes it to a system with a foothold, folded and unfolded for 30% of its print time each, and it looks again from there. look for new stars: only searches where it stands. The player is asked to confirm both. cancel observatory: calls it off
 - divert OBJECT (such as HALPLON-OBJ-1) | divert the asteroid with 6 propulsors: Propulsors get printed first, go to an incoming asteroid and push it off its course before it hits a planet. Without their blueprint a vessel in that system scans it first, which may unlock it. A Surge Plate can't push an asteroid, it only carries devices. While auto asteroids is on, every asteroid in reach of the relays gets diverted by itself, before anything else, and several at once. cancel divert OBJECT: leaves that one alone, cancel divert: calls all off
+- build N propulsors (up to 50): prints them after everything else on the list, and they wait at the base as a reserve for the next asteroid, which takes from them. cancel reserve: stops that, what is printed stays
 - NAME: travel to PLACE | NAME: scan system | NAME: status: for one certain replicant. Without a name the one that runs the plan is meant
 - activate CODE | pause | resume | goal TYPE`;
 const SCHEMA = { type: 'object', properties: { answer: { type: 'string' }, commands: { type: 'array', items: { type: 'string' }, maxItems: 5 } }, required: ['answer', 'commands'], additionalProperties: false };
@@ -85,7 +87,7 @@ ${KNOWLEDGE}`;
 
 export const lookup = () => [join(homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(existsSync) || null;
 // Long sentences go to Claude: otherwise a single keyword triggers the wrong reply. Device codes do not count.
-const isLong = text => !GO_COMPLETE.test(text) && !STOP.test(text.replace(/['’]s\b/g, '').replace(/[.!?]+$/, '')) && !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !COPY_INTO.test(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|((and )?(after (that|this)|afterwards|then),? )?((set( ?up)?|establish) )?(an? |the )?(new |next |first )?foothold|((look for|find|seek|set ?up|establish|build|start|create|make|plan) )?(yet )?((an?|the|my) )?(next|another|new) foothold with)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
+const isLong = text => !GO_COMPLETE.test(text) && !STOP.test(text.replace(/['’]s\b/g, '').replace(/[.!?]+$/, '')) && !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !parseReserve(text) && !COPY_INTO.test(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|((and )?(after (that|this)|afterwards|then),? )?((set( ?up)?|establish) )?(an? |the )?(new |next |first )?foothold|((look for|find|seek|set ?up|establish|build|start|create|make|plan) )?(yet )?((an?|the|my) )?(next|another|new) foothold with)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
 // “Nico-3: foothold DORA with …”: the name in front does not make it a question
 export const isFreeText = text => isLong(String(text).replace(/^\s*[\w-]+:\s+/, ''));
 

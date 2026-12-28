@@ -33,11 +33,33 @@ const propulsors = s => [...s.devices, ...s.remote].filter(d => d.device_type ==
 const ahead = (p, s, k, now) => pushes(p).filter(x => x !== k && active(x, now) && (x.eta < k.eta || (x.eta === k.eta && x.object < k.object))).reduce((n, x) => n + gap(p, s, x), 0);
 // Which one still waits for Propulsors, for messages of others that wait for them
 export const awaited = (p, s) => pushes(p).find(k => k.status !== 'off_target' && !k.served && gap(p, s, k) > 0) || p.divert;
-// Propulsors on the print list that no other asteroid needs
-function surplus(p, s, k, now) {
-  const need = pushes(p).filter(x => x !== k && active(x, now)).reduce((n, x) => n + gap(p, s, x), 0) - propulsors(s).filter(d => !belongs(p, d)).length - s.running.filter(x => x.type === T).length;
-  return Math.max(0, p.prints.filter(t => t === T).length - Math.max(0, need));
+// How many the asteroids still need, without the one that is just being dealt with, and how many are free or being printed right now
+const needed = (p, s, now, k = null) => pushes(p).filter(x => x !== k && active(x, now)).reduce((n, x) => n + gap(p, s, x), 0), pool = (p, s) => propulsors(s).filter(d => !belongs(p, d)).length + s.running.filter(x => x.type === T).length;
+// Propulsors on the print list that no other asteroid needs and that are not meant for the reserve
+const surplus = (p, s, k, now) => Math.max(0, p.prints.filter(t => t === T).length - Math.max(0, needed(p, s, now, k) + ((p.reserve || {}).n || 0) - pool(p, s)));
+
+// Reserve (p.reserve.n): the user has Propulsors built that wait at the base. The next asteroid takes from them, and they are not built again after that.
+export function parseReserve(text) {
+  const t = String(text).trim().toLowerCase().replace(/[.!]+$/, ''), kind = /\bpropul(?:sor|sion|ser)s?\b/; if (/^(?:cancel|drop|stop|end)\s+(?:the\s+|my\s+)?(?:propul\w+\s+)?reserve\b/.test(t)) return { off: true };
+  if (!kind.test(t) || /\b(?:divert|asteroids?|vessel|ship|next|first|now|before|deliver|transport)\b|-obj-/.test(t)) return null; const m = t.match(/^(?:please\s+)?(?:print|build|make|produce|order|add|reserve|keep|stockpile)\s+(?:me\s+|another\s+)?(\d{1,3})\s+(?:more\s+|spare\s+|additional\s+|extra\s+)*propul/); return m && Number(m[1]) ? { n: Number(m[1]) } : null;
 }
+// How many on the print list are for the reserve: an asteroid may take what is printed, but what it lacks beyond that gets printed on top
+const kept = (p, s, now) => Math.min(p.prints.filter(t => t === T).length, Math.max(0, ((p.reserve || {}).n || 0) - Math.max(0, pool(p, s) - needed(p, s, now))));
+// What the snapshot and the messages show: how many of them are there already
+export const reserveView = (p, s, now) => p.reserve ? { n: p.reserve.n, ready: Math.min(p.reserve.n, Math.max(0, propulsors(s).filter(d => !belongs(p, d) && loose(d) && d.location === (p.place || s.here)).length - needed(p, s, now))) } : null;
+export async function addReserve(planner, n) { for (let i = 0; i < n; i++) await planner.addPrint(T); const p = planner.p; p.reserve = { n: ((p.reserve || {}).n || 0) + n, low: null }; planner.sp.save(); }
+export function dropReserve(planner, s) { const p = planner.p; if (!p.reserve) return null; const n = p.reserve.n; p.reserve = null; clear(p, surplus(p, s, null, planner.sp.now())); planner.sp.save(); return n; }
+const clear = (p, extra) => { for (let i = p.prints.length - 1; i >= 0 && extra > 0; i--) if (p.prints[i] === T) { p.prints.splice(i, 1); extra--; } };
+// Order on the print list: first what the asteroids need, then everything else, and the reserve last, because it can wait
+export function arrange(planner, s, now) {
+  const p = planner.p, who = assignment(p, s.printer, now), rest = p.prints.filter((t, i) => !who[i]), there = pool(p, s) + who.filter((c, i) => c && p.prints[i] === T).length, need = needed(p, s, now), all = rest.filter(t => t === T).length;
+  if (p.reserve) { // An asteroid has taken some once they are missing for longer than it takes the server to list a new one
+    const have = there + all - need; if (have >= p.reserve.n) p.reserve.low = null; else if (now - (p.reserve.low ??= now) > 3 * MIN) { const taken = p.reserve.n - Math.max(0, have); planner.decision(piece(taken) + ' of the reserve ' + (taken === 1 ? 'is' : 'are') + ' used, ' + (have > 0 ? have : 'none') + ' left', need ? 'The asteroids come first' : 'They are no longer at the base'); p.reserve = have > 0 ? { n: have, low: null } : null; save(planner); }
+  }
+  const front = pushes(p).length ? Math.min(all, Math.max(0, need - there)) : 0, last = Math.min(all - front, Math.max(0, ((p.reserve || {}).n || 0) - Math.max(0, there - need))); if (!front && !last) return;
+  let seen = 0; const middle = rest.filter(t => t !== T || (++seen > front && seen <= all - last)), next = [...Array(front).fill(T), ...middle, ...Array(last).fill(T)]; if (next.join() === rest.join()) return; let i = 0; p.prints = p.prints.map((t, j) => who[j] ? t : next[i++]); save(planner);
+}
+const save = planner => planner.sp.save();
 
 // Asteroids on their way to a planet, the next impact first, from memory only
 export function asteroids(responses, now) {
@@ -86,20 +108,20 @@ export function nextDivert(p, s, now, k = p.divert) {
   const pushing = there.filter(on).length, state = (pushing ? piece(pushing) + ' push' + (pushing === 1 ? 'es' : '') + ', it hits ' + k.target + ' with ' + Math.round(k.likelihood ?? 100) + '%' : 'no Propulsor pushes yet'); if (late) return { text: state + (left < 0 ? ', the impact is overdue' : ', too late for more') };
   const flies = [...own, ...free.slice(first, first + lacks)].find(d => drives(d) && loose(d) && off(d) && d.location !== k.object && M.starOf(d.location) === k.star && !p.pinned[code(d)]); if (flies) return launch(flies, { command: 'travel', destination: k.object }, 'fly ' + name(flies) + ' to ' + k.object, { busy });
   // Print what is missing, but no more than the stock at the base pays for, so that the rest of the print list does not wait for material. The first one is printed in any case.
-  const listed = p.prints.filter(t => t === T).length, have = own.length + Math.max(0, free.length + listed + s.running.filter(x => x.type === T).length - first), cost = s.costs[T], paid = Math.min(...M.RES.filter(r => cost[r] > 0).map(r => Math.floor(((s.stock[r] || 0) - listed * cost[r]) / cost[r])));
+  const listed = p.prints.filter(t => t === T).length, have = own.length + Math.max(0, free.length + listed - kept(p, s, now) + s.running.filter(x => x.type === T).length - first), cost = s.costs[T], paid = Math.min(...M.RES.filter(r => cost[r] > 0).map(r => Math.floor(((s.stock[r] || 0) - listed * cost[r]) / cost[r])));
   const n = left > LAST + FLIGHT + (s.duration[T] || 0) * 1000 ? Math.max(0, Math.min(k.count - have, Math.max(paid, have ? 0 : 1))) : 0, waiting = free.filter(d => !drives(d) && loose(d) && d.location === home && !p.pinned[code(d)]).slice(first, first + lacks);
   if (n || waiting.length) return { text: 'next: ' + (n ? 'print ' + piece(n) : 'take ' + piece(waiting.length) + ' along'), order: n, waiting: waiting.map(code), busy };
-  const v = listed ? helper(p, s, k) : null, who = v ? assignment(p, s.printer, now) : [], i = p.prints.findLastIndex((t, j) => t === T && !who[j]), before = who.filter((c, j) => c && p.prints[j] === T).length + 1;
+  const v = listed && first + lacks > pool(p, s) ? helper(p, s, k) : null, who = v ? assignment(p, s.printer, now) : [], i = p.prints.findLastIndex((t, j) => t === T && !who[j]), before = who.filter((c, j) => c && p.prints[j] === T).length + 1;
   if (v && i >= 0 && !M.RES.some(r => (cost[r] || 0) * before > (s.stock[r] || 0))) return launch(v, { command: 'enqueue_print', device_type: T }, 'print a Propulsor in ' + name(v), { index: i, busy });
   const come = Math.min(have, Math.max(k.count, own.length)) - pushing; return { text: state + (come > 0 ? ', ' + piece(come) + ' to come' : ''), busy };
 }
 
 // Flights to the asteroid turn round, and what is not printed yet is not needed any more
 function recall(p, s, k, now) {
-  let extra = surplus(p, s, k, now);
+  const extra = surplus(p, s, k, now);
   for (const a of orders(p)) if (a.goal === k.object) Object.assign(a, { star: a.home, goal: a.home, open: { [T]: s.devices.filter(d => d.device_type === T && aboard(d, a.carrier)).length }, fetch: {} });
   p.deliveries = (p.deliveries || []).filter(a => a.what !== T || a.open[T] > 0 || a.carrier); if (p.delivery && p.delivery.what === T && !p.delivery.open[T] && !p.delivery.carrier && !(p.delivery.borrowed || []).length) p.delivery = null;
-  for (let i = p.prints.length - 1; i >= 0 && extra > 0; i--) if (p.prints[i] === T) { p.prints.splice(i, 1); extra--; }
+  clear(p, extra);
 }
 // Called off or over: the automation leaves that asteroid alone from then on
 export function cancelDivert(planner, s, k = planner.p.divert) { const p = planner.p; if (!k) return null; recall(p, s, k, planner.sp.now()); setPushes(p, pushes(p).filter(x => x !== k)); p.noDivert = [...new Set([...(p.noDivert || []), k.object])]; planner.sp.save(); return k; }
@@ -119,7 +141,7 @@ export function outlook(p, s, o, now, skip) {
 // An asteroid can't wait, a print can: a long one in an Autofactory is stopped if it is not half done, the server gives its materials back, and it comes right after the Propulsors
 const interrupts = (d, now) => { const l = d.printJob, from = Date.parse((l || {}).started_at), until = Date.parse((l || {}).completes_at); return !!d.factory && !!l && l.device_type !== T && until - now > HOUR && now - from < (until - from) / 2; };
 async function makeRoom(planner, s, now) {
-  const p = planner.p, k = pushes(p).find(k => active(k, now) && k.eta - now < TIGHT), who = assignment(p, s.printer, now); if (!k || !s.costs[T] || !p.prints.some((t, i) => t === T && !who[i])) return;
+  const p = planner.p, k = pushes(p).find(k => active(k, now) && k.eta - now < TIGHT), who = assignment(p, s.printer, now); if (!k || !s.costs[T] || ahead(p, s, k, now) + gap(p, s, k) <= pool(p, s) || !p.prints.some((t, i) => t === T && !who[i])) return;
   const d = s.printer.find(d => interrupts(d, now) && now - (planner.movedAt[d.code] || 0) > MIN); if (!d) return; const type = d.printJob.device_type; planner.movedAt[d.code] = now;
   await planner.sp.act('POST', '/devices/' + d.code, { command: 'deactivate' }, k.object + ' hits ' + k.target + ' in less than four hours, and Propulsors come first'); p.prints.splice(p.prints.lastIndexOf(T) + 1, 0, type); planner.sp.expire(['devices', 'supplies']);
   planner.decision(M.typeName(type) + ' makes room for the Propulsors in Autofactory ' + d.code + ' and starts again after them. Its materials are back in stock', k.object + ' hits ' + k.target + ' in less than four hours');
@@ -136,9 +158,7 @@ export async function watchAsteroids(planner, s, now) {
     if (share < WORTH) { if (!p.tooLate.includes(o.designation)) { p.tooLate.push(o.designation); planner.decision(o.designation + ' will hit ' + o.impact_target + ', it can’t be diverted in time', 'Propulsors would manage ' + Math.round(share * 100) + '% of the push it takes'); } continue; }
     p.tooLate = p.tooLate.filter(x => x !== o.designation); addDivert(p, o, 0, now, { count, auto: true, calm: o.eta - now > TIGHT }); planner.decision(o.designation + ' is on its way to ' + o.impact_target + ' and gets diverted with ' + piece(count), 'Every asteroid in reach gets diverted, before anything else' + (share < 1 ? '. Its chance is about ' + Math.round(share * 100) + '%' : '')); sp.save();
   }
-  // Nothing gets ahead of them on the print list
-  const who = assignment(p, s.printer, now), rest = p.prints.filter((t, i) => !who[i]), next = [...rest.filter(t => t === T), ...rest.filter(t => t !== T)]; if (pushes(p).length && next.join() !== rest.join()) { let i = 0; p.prints = p.prints.map((t, j) => who[j] ? t : next[i++]); sp.save(); }
-  await makeRoom(planner, s, now);
+  arrange(planner, s, now); await makeRoom(planner, s, now);
 }
 
 export async function divert(planner, s, now, k = planner.p.divert) {

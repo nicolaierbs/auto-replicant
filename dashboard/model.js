@@ -128,3 +128,4 @@ export function printRuns(prints) {
     const timed = run.filter(d => d.from); out.push({ ...run[0], count: run.length, where: [...new Set(run.map(d => d.where).filter(Boolean))].join(' and '), from: timed.length === run.length ? Math.min(...run.map(d => d.from)) : null, until: timed.length === run.length ? Math.max(...run.map(d => d.until)) : null, reason: (run.find(d => !d.from) || {}).reason });
   } return out;
 }
+export const reserveText = (x, place) => (x.ready < x.n ? x.ready + ' of ' : '') + x.n + (x.n === 1 ? ' Propulsor waits' : ' Propulsors wait') + ' at ' + place + ' for the next asteroid' + (x.ready < x.n ? ', the others are still to be printed' : '');
