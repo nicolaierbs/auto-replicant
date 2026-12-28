@@ -40,6 +40,8 @@ export function nextCopy(p, s) {
   if (!matrix) return { act: null };
   return aboard ? { act: 'fly', hub, matrix, goal: other.rep.location, other } : { act: 'stow', source, hub, matrix, other };
 }
+// Who will most likely be copied, for display and replies: while the replicant of the plan is away, another one at the base
+export const original = (p, s, want) => (isVessel(want) && shares(s) && !atBase(p, s, s.E) && s.all.find(e => e !== s.E && atBase(p, s, e))) || s.E;
 // What the order is still waiting for, for display and replies
 export function waitsFor(p, s) {
   const k = p.clone, vessel = isVessel(k.want), what = k.want === VESSEL ? 'the new vessel' : 'the ' + M.typeName(k.want || 'system_hub'), missing = [!available(p, s, empty) && 'Empty Replicant Matrix', !(vessel ? available(p, s, k.want) : s.devices.some(d => fits(p, s, d))) && M.typeName(hostType(k))].filter(Boolean), l = cloneStatus(p, s), n = nextCopy(p, s);

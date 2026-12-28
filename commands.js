@@ -5,7 +5,7 @@ import { sum, amounts, richestSite, base, unassigned } from './planner.js';
 import { AUTO } from './automation.js';
 import { active as onTrail, underway, trailCommand } from './trail.js';
 import { frontIndex, assignment } from './printer.js';
-import { waitsFor, available, into, COPY_INTO, wantedHost, hostName } from './replicate.js';
+import { waitsFor, available, into, COPY_INTO, wantedHost, hostName, original } from './replicate.js';
 import { others, mainOnly, unitOf, view, vessel, upper } from './pilots.js';
 import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.js';
 import { KIT, RANGE, chosen, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
@@ -267,9 +267,9 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const z = codes[0] && device(codes[0]); if (z && !(z.features || []).includes('cradle')) return { text: name(z) + ' can’t house a replicant. That takes a System Hub, a Matrix Container or a vessel.' };
     if (z && s.all.some(e => e.rep.hosted_device_code === z.device_code)) return { text: 'A replicant already lives in ' + name(z) + '.' };
     const open = ['empty_replicant_matrix', ...(z ? [] : [want || 'system_hub'])].filter(t => !(t === 'system_hub' ? devices.some(d => d.device_type === t) : available(p, s, t)) && !p.prints.includes(t) && !s.running.some(x => x.type === t)); if (open.length) return { text: 'That also takes ' + open.map(t => 'a new ' + M.typeName(t)).join(' and ') + '. Type “print ' + M.typeName(open[0]).toLowerCase() + '” first.' };
-    const where = z ? name(z) : hostName(want); if (!ok) return { text: 'Copy ' + E.rep.name + ' into ' + where + '? The new replicant stays for good, and the matrix is used up.', question: 'Replicate' };
+    const where = z ? name(z) : hostName(want); if (!ok) return { text: 'Copy ' + original(p, s, want || (z || {}).device_type).rep.name + ' into ' + where + '? The new replicant stays for good, and the matrix is used up.', question: 'Replicate' };
     if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.clone = { goal: z ? z.device_code : null, ...(want ? { want } : z && /_vessel$/.test(z.device_type) ? { want: z.device_type } : {}), since: sp.now() }; sp.save();
-    return { text: E.rep.name + ' will be copied into ' + where + ', ' + waitsFor(p, s) + '. Type “cancel replicate” to call it off.' + pausedNote };
+    return { text: original(p, s, p.clone.want).rep.name + ' will be copied into ' + where + ', ' + waitsFor(p, s) + '. Type “cancel replicate” to call it off.' + pausedNote };
   }
   if (/^(?:stop|cancel|end) (?:the )?(?:galactic )?observatory(?: move| trip| search)?$/.test(k)) { const u = p.observatory; if (!u || u.finished) return { text: 'No order for a Galactic Observatory is running.' }; if (u.borrowed) Object.assign(u, { finished: true, carrier: null }); else p.observatory = null; sp.save(); return { text: 'The Galactic Observatory stays where it is. Folding, a flight or a search that has started still finishes.' }; }
   const look = /^(?:prospect|(?:look|search) for (?:new |unknown |undiscovered |more )?stars)$/.test(k); // the Galactic Observatory: from where it stands, or after a flight to another system
@@ -459,7 +459,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
   if (/\b(plan|schedule|queue|jobs|when)\b/.test(k)) {
     const b = await planner.snapshot(), z = [...whereTo(b, clock), ...b.prints.map(d => M.typeName(d.type) + (d.from ? ' about ' + clock(d.from) + ' to ' + clock(d.until) : d.onsite ? ', ' + d.reason.replace(/^W/, 'w') : /way/.test(d.reason) ? ', waits for materials on the way' : /hours/.test(d.reason) ? ', more than 5 hours ahead' : ', not enough resources in the known sites') + (d.where ? ', ' + d.where : '')), ...b.transports.map(a => (a.remote ? 'Automatic supply' : a.upkeep ? 'Hub upkeep' : 'Transport') + ' from ' + a.from + ' to ' + a.to + ': ' + (a.open ? a.open + ' still to load' : 'last load on the way') + (a.delivered ? ', delivered ' + a.delivered : ''))];
     const goalList = b.goals || []; if (goalList.length > 1) for (const [i, g] of goalList.entries()) z.push((i ? 'Then: ' : 'Goal: ') + M.typeName(g.type) + (g.isPrinting ? ', being printed until ' + clock(g.isPrinting) : g.missing ? ', still missing' + (i ? ' in total ' : ' ') + g.missing : ', all materials are here'));
-    if (p.clone) z.push('Copy of ' + E.rep.name + ' into ' + into(p) + ', ' + waitsFor(p, s));
+    if (p.clone) z.push('Copy of ' + original(p, s, p.clone.want).rep.name + ' into ' + into(p) + ', ' + waitsFor(p, s));
     if (b.observatory) z.push('Galactic Observatory to ' + b.observatory.goal + ': ' + b.observatory.text + (b.observatory.until ? ' until ' + clock(b.observatory.until) : ''));
     if (b.divert) z.push('Divert ' + b.divert.object + ' from ' + b.divert.target + ': ' + b.divert.text + '. Impact ' + dated(b.divert.until));
     if (b.hubMove) z.push('Move of the System Hub to ' + b.hubMove.goal + ': ' + b.hubMove.text);
