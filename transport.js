@@ -8,7 +8,7 @@ export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]
 export const amount = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
 // A Cargo Vessel has a hold for materials too. It takes them only while no drones are aboard and nothing needs it (busy, set by the plan from keepsReady), and Cargo Freighters go first, because they are faster and take more.
 const cradle = d => (d.features || []).includes('cradle'), empty = d => !(d.stowed_devices || []).some(x => x.device_type !== 'replicant_matrix');
-export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code && (!cradle(d) || (holds(d) && !d.busy && empty(d)));
+export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code && !d.busy && (!cradle(d) || (holds(d) && empty(d)));
 export const freightersFirst = l => [...l].sort((a, b) => cradle(a) - cradle(b));
 // Whether a carrier is needed for the System Hub or the Galactic Observatory, and for which. With “later” also while it still has to pick up its own transporter again.
 export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : null;
@@ -50,7 +50,7 @@ export async function runTransports(planner, s, now, priority) {
   const fly = async (d, goal, a) => { planner.movedAt[d.device_code] = now; await act(move(d, s.devices).device_code, { command: 'travel', destination: goal }, a); };
   for (const c of Object.keys(p.freight)) { const f = p.freight[c]; if ([...s.devices, ...s.remote].some(d => d.device_code === c)) delete f.dismissed; else if (!s.present) delete f.dismissed; else if (now - (f.dismissed ??= now) > 600000) delete p.freight[c]; } // briefly not reported does not mean lost
   const release = c => { delete p.freight[c]; for (const a of p.transports) if (a.remote && a.codes.includes(c)) a.open = {}; };
-  for (const d of s.devices) if (d.busy) release(d.device_code); // a Cargo Vessel that is needed for something else by now
+  for (const d of s.devices) if (d.busy) release(d.device_code); // a Cargo Vessel that is needed for something else by now, or the freighter of the shopping at Sol
   const step = async d => {
     const c = d.device_code, z = move(d, s.devices); if (d.travel || z.travel || d.status !== 'idle' || z.status !== 'idle' || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && (p.delivery || {}).carrier === c)) return;
     const f = p.freight[c]; let a = f && p.transports.find(x => x.id === f.job);

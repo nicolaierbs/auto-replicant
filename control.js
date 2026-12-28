@@ -117,7 +117,7 @@ async function connectFeed() {
   return { get: p => sp.get(p), act: (m, p, b) => runAs({ source: 'command line' }, () => sp.act(m, p, b)), summary: () => sp.summary(), goal: async t => { sp.d.goal = t; sp.save(); } };
 }
 async function main([what, ...a]) {
-  const confirmed = a.includes('--yes'), dryRun = a.includes('--dry-run'); a = a.filter(x => !x.startsWith('--'));
+  const confirmed = a.includes('--yes'), dryRun = a.includes('--dry-run'), full = a.includes('--full'); a = a.filter(x => !x.startsWith('--'));
   if (what === 'serve') {
     const { end } = await service(withLog(new Store(createApi(apiKey()), FILE))).catch(e => { console.error(e.code === 'EADDRINUSE' ? 'Port ' + PORT + ' is in use, Control Room is probably already running.' : e.message); process.exit(1); });
     for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { end(); process.exit(0); });
@@ -129,7 +129,7 @@ async function main([what, ...a]) {
     if (!r) throw new Error('Control Room is not running. Start it with: node control.js serve');
     const x = await r.json(); return console.log((x.text || x.error) + (x.question ? '\n[' + x.question + '? Repeat with --yes]' : ''));
   }
-  const v = await connectFeed(), show = x => { const t = JSON.stringify(x, null, 1); console.log(t.length > 6000 ? t.slice(0, 6000) + '\n… truncated' : t); };
+  const v = await connectFeed(), show = x => { const t = JSON.stringify(x, null, 1); console.log(t.length > 6000 && !full ? t.slice(0, 6000) + '\n… truncated' : t); };
   if (!what) return console.log(await v.summary());
   if (what === 'get') return show(await v.get(a[0]));
   if (what === 'goal') { await v.goal(a[0]); return console.log(await v.summary()); }
