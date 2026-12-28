@@ -8,6 +8,8 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
+import { ready } from '../next-foothold.js';
+import { bringHome } from '../automation.js';
 
 const ONE = 'AAAAAAAA', TWO = 'BBBB0002', SHIP = { [ONE]: '5A000001', [TWO]: '5A000002' }, AF = 'AF000001', B = 'HOME-BELT-1', Z = 'BERTA', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const POS = { HOME: 0, BERTA: 7, DORA: 9, FAR: 900 }, COST = { ftl_relay: [800, 120], survey_drone: [300, 30], mining_drone: [600, 50], maintenance_drone: [500, 80], heaven_vessel: [28800, 300] };
@@ -145,7 +147,7 @@ test('auto help: a foothold under way is finished first, and one not left for ye
 test('auto help: what is nowhere waits, several places can share, open requests keep theirs, and devices are left to the user', async () => {
   const u = world({ dev: [FREIGHT, RELAY] }), { w, planner, tell, run } = u, p = planner.p; w.store = { structural: 100 }; ask(u); await tell('auto help on'); await run(20); assert.deepEqual(p.transports, []); assert.match((await tell('plan')).text, /at HOME-1: waits until one of your places has 350 Structural/); w.supplies['BERTA-BELT-1'] = { structural: 380 }; await run(60); assert.deepEqual(w.loads, [['BERTA-BELT-1', { structural: 350 }]]); assert.deepEqual(w.done, [EVT]);
   const v = world({ dev: [FREIGHT, RELAY] }); v.planner.p.helpRequests[EVT] = { place: 'HOME-1', title: 'Mixed', needs: { structural: 350, carbon: 40 }, devices: [], reward: '', settled: false }; v.w.store = { structural: 400 }; v.w.supplies['BERTA-BELT-1'] = { carbon: 50 }; await v.tell('auto help on'); await v.run(90); assert.deepEqual(v.w.loads.map(x => x[1]), [{ structural: 350 }, { carbon: 40 }]); assert.deepEqual(v.w.done, [EVT]);
-  const x = world({ dev: [FREIGHT, RELAY] }); ask(x); ask(x, 'BERTA-1', AWAY); x.w.supplies['BERTA-1'] = { structural: 349 }; await x.tell('auto help on'); await x.run(40); assert.deepEqual(x.w.loads, [], 'nothing is taken from another open request');
+  const x = world({ dev: [FREIGHT, RELAY] }); ask(x); ask(x, 'BERTA-1', AWAY); x.planner.p.helpRequests[AWAY].needs.carbon = 40; x.w.supplies['BERTA-1'] = { structural: 350 }; await x.tell('auto help on'); await x.run(40); assert.deepEqual(x.w.loads, [], 'nothing is taken from another open request');
   const y = world({ dev: [FREIGHT] }); ask(y); ask(y, 'BERTA-1', AWAY); y.planner.p.helpRequests[EVT].devices = [{ device_type: 'mining_drone' }]; y.w.store = { structural: 900 }; await y.tell('auto help on'); await y.run(30); assert.deepEqual(y.w.loads, []); assert.equal(y.planner.p.log.filter(q => /also asks for devices, so it is up to you/.test(q.text)).length, 1); assert.match((await y.tell('plan')).text, /at BERTA-1: waits for an FTL Relay in BERTA/);
 });
 test('auto help: cancelled requests stay cancelled, and whoever the user has sent elsewhere stays there', async () => {
@@ -162,4 +164,19 @@ test('auto help: without a second vessel the first one goes if it is free, and i
 test('a transport between stars can be ordered while all freighters are on their way', async () => {
   const u = world({ dev: [FREIGHT, RELAY] }), { w, planner, tell, run } = u; w.store = { structural: 500 }; const d = w.dev.find(x => x.device_type === 'cargo_freighter'); Object.assign(d, { location: null, status: 'travelling', travel: { destination: B, final_destination: B, arrives_at: new Date(w.t + 60000).toISOString() } }); await run(1);
   assert.match((await tell('transport 300 structural from belt to BERTA-1')).text, /will be brought from HOME-BELT-1 to BERTA-1 by Cargo Freighter/); await run(30); assert.deepEqual(w.supplies['BERTA-1'], { structural: 300 }); assert.equal(planner.p.transports.length, 0);
+});
+test('auto help: the vessel of the plan does one thing after the other', async () => {
+  const log = { home: B, since: 1, started: null, logs: [{ star: 'HOME', code: 'X', text: 'NEXT LOG ▸ DORA system', t: 1 }], next: 'DORA', choice: null, open: [], ended: null, over: false, finished: null, looks: 0 };
+  // The trail waits while it is on its way with a request, and so does a foothold
+  const u = world({ two: 'FAR-1', dev: KIT }); ask(u); u.w.supplies = { 'HOME-1': { structural: 350 } }; await u.know(Z); await u.tell('auto help on'); await u.run(2); assert.equal(u.w.unit[ONE].flight.destination, 'HOME-1'); u.planner.p.trail = structuredClone(log); await u.run(30); assert.deepEqual(u.flights('T-1').filter(x => !/completes/.test(x)).slice(0, 3), ['HOME-1', B, 'DORA'], 'the trail starts once it is back'); assert.deepEqual(u.w.done, [EVT]);
+  const v = world({ two: 'FAR-1', dev: KIT }); ask(v); v.w.supplies = { 'HOME-1': { structural: 350 } }; await v.know(Z); await v.tell('auto help on'); await v.run(1); assert.equal(v.planner.p.helps[ONE], EVT); const s = await v.planner.state(); assert.equal(ready(v.planner.p, s, s.E), false, 'nothing new is planned for it meanwhile');
+  // Far away on the trail it drops the request, and another vessel gets it
+  const x = world({ dev: KIT }); ask(x); x.w.supplies = { 'HOME-1': { structural: 350 } }; x.trail(); x.w.unit[ONE].place = 'FAR-2-L4'; x.planner.p.helps = { [ONE]: EVT }; await x.tell('auto help on'); await x.run(30); assert.deepEqual(x.flights('T-1'), []); assert.deepEqual(x.w.done, [EVT]); assert.equal(x.w.unit[TWO].place, B);
+});
+test('auto help: after a handover whose reply was lost the vessel still comes back', async () => {
+  const u = world(); ask(u); u.planner.p.helps = { [TWO]: EVT }; u.w.unit[TWO].place = 'HOME-1'; u.planner.p.helpRequests[EVT].settled = true; await u.run(10); assert.equal(u.w.unit[TWO].place, B); assert.deepEqual(u.planner.p.helps, {}); assert.deepEqual(u.w.done, []);
+});
+test('auto help: salvaged material in the base system is still brought home while a request is being supplied', () => {
+  const s = { L: { inv: { 'HOME-2': { structural: 90 } } }, here: B, devices: [{ device_code: 'T1', device_type: 'cargo_freighter', features: ['surge', 'transport'], location: B }], remote: [] }, order = help => { const p = { pinned: {}, helpRequests: {}, finds: { X: { place: 'HOME-2' } }, dropped: [], auto: {}, freight: {}, lastTransportId: 1, transports: [{ id: 1, from: B, to: 'BERTA-1', open: { structural: 5 }, ...(help ? { help: EVT } : {}) }] }; bringHome({ p, decision() {} }, s); return p.transports.length; };
+  assert.equal(order(true), 2); assert.equal(order(false), 1, 'an order by the user comes first');
 });

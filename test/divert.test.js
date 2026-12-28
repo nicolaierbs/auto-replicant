@@ -27,7 +27,7 @@ function world({ unlocks = 'empty', cruise = false, known = false, vessel = fals
   const pass = () => { // the server's side of time
     const on = w.dev.filter(x => x.device_type === T && x.location === O && x.status === 'thrusting'), h = (w.t - (w.last || w.t)) / HOUR; w.last = w.t;
     Object.assign(w.rock, { active_propulsors: on.length, current_thrust_per_hour: on.length * w.thrust }); w.rock.impact_likelihood = Math.max(w.floor || 0, w.rock.impact_likelihood - on.length * w.thrust * h / 72 * 100);
-    if (!w.rock.impact_likelihood && w.rock.status === 'active') { w.rock.status = 'off_target'; event('system.object_off_target', { object_designation: O }); }
+    if (!w.rock.impact_likelihood && w.rock.status === 'active') { w.rock.status = 'off_target'; if (w.stops) for (const x of w.dev) if (x.device_type === T && x.location === O) x.status = 'idle'; event('system.object_off_target', { object_designation: O }); }
     if (!w.gone && w.t >= Date.parse(w.rock.impact_eta) + (w.overdue || 0) * HOUR) { w.gone = true; w.lost = w.dev.filter(x => x.location === O).map(x => x.device_code); w.dev = w.dev.filter(x => x.location !== O); if (!w.silent) event(w.rock.status === 'active' && w.rock.impact_likelihood > 1 ? 'system.object_impacted' : 'system.object_diverted', { object_designation: O, impact_target: G }); }
     for (const x of [...w.dev]) {
       if (x.travel && Date.parse(x.travel.arrives_at) <= w.t) { x.location = x.travel.destination; delete x.travel; if (x.status === 'travelling') x.status = 'idle'; }
@@ -54,7 +54,7 @@ function world({ unlocks = 'empty', cruise = false, known = false, vessel = fals
     if (what === 'detach') { for (const y of x.attached_devices) dev(y.device_code).attached_to_device_code = null; x.attached_devices = []; }
     if (what === 'travel') { if (!x.features.includes('cruise')) no('No drive'); if (x.attached_to_device_code) no('Attached'); for (const y of [x, ...(x.attached_devices || []).map(q => dev(q.device_code))]) { y.travel = { destination: b.destination, arrives_at: iso(w.t + 4 * MIN) }; y.status = 'travelling'; } }
     if (what === 'activate') { if (x.device_type !== T || x.location !== O || x.attached_to_device_code) no('Nothing to push here'); if (x.status === 'thrusting') no('Already active'); x.status = 'thrusting'; }
-    if (what === 'deactivate') x.status = 'idle'; if (w.lose === what) { w.lose = null; throw new Error('timeout'); } return {};
+    if (what === 'deactivate' && w.stops && x.status === 'idle') throw Object.assign(new Error('Nothing to deactivate'), { status: 400 }); if (what === 'deactivate') x.status = 'idle'; if (w.lose === what) { w.lose = null; throw new Error('timeout'); } return {};
   };
   const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'divert-')), 'state.json'), () => w.t); sp.live = true; let planner = new Planner(sp);
   const setUp = () => { planner.p.auto = {}; planner.p.minimum = {}; }; setUp(); Object.assign(planner.p, { on: true, place: B, replicant: A, prints: [...prints] });
@@ -161,4 +161,8 @@ test('divert: a foothold waits until the scan is over and all Propulsors are pri
   const s = { now: 0, E, all: [E, two], here: B, L: { account: { replicant_cooperation: 'shared' } }, devices: [v], remote: [], costs: {} }, k = { object: O, star: 'TESTA', target: G, eta: 30 * HOUR, count: 4, tries: [], status: 'active', likelihood: 100 }, p = { place: B, divert: k, footholdQueue: [{ star: 'ANNA' }] };
   const waits = text => { assert.equal(pilot(p, s), null, text); assert.match(queueStatus(p, s)[0].text, /^waits for the Propulsors against TESTA-OBJ-1$/); assert.match(seekStatus({ ...p, footholdQueue: [], nextFoothold: {} }, s, {}), /^waits for the Propulsors/); };
   waits('a vessel is about to scan'); k.tries = [SHIP + ' with ' + A]; assert.equal(pilot(p, s), two, 'the scan brought nothing, so nothing holds it'); k.look = 1; waits('the scan is running'); k.look = null; s.costs = { [T]: { structural: 1 } }; waits('nothing printed yet'); k.likelihood = 1; assert.equal(pilot(p, s), two); k.likelihood = 100; k.status = 'off_target'; assert.equal(pilot(p, s), two); k.status = 'active'; k.eta = HOUR; assert.equal(pilot(p, s), two, 'too late to print any'); p.divert = null; assert.equal(pilot(p, s), two); assert.match(queueStatus(p, s)[0].text, /^is next/);
+});
+test('divert: a server that switches the Propulsors off itself does not keep them out there', async () => {
+  const u = world(), { w, tell, until, times } = u; w.stops = true; await tell('plan'); await tell('divert the asteroid'); await until(() => u.planner.p.divert === null, 4000); assert.equal(u.planner.p.divert, null); assert.equal(w.rock.status, 'off_target');
+  for (let i = 0; i < 400 && w.dev.filter(d => d.device_type === T && d.location === B).length < 3; i++) await u.advance(); assert.equal(w.dev.filter(d => d.device_type === T && d.location === O).length, 1, 'one stays, the others come home'); assert.equal(w.dev.filter(d => d.device_type === T && d.location === B).length, 3);
 });
