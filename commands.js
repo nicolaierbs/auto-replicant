@@ -16,7 +16,7 @@ import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { observatory, nextSearch } from './observatory.js';
 import { asteroids, reachable, nextDivert, cancelDivert, FIRST, MOST } from './divert.js';
 import { interruptible, parseDelivery, parseBeacons, toGoText, starName, orders, owed, footholdWaits, aboard, capacity, carriers } from './delivery.js';
-import { amount, isTransporter, free, parseTransport, missing, canReach, interstellar, handOver } from './transport.js';
+import { amount, isTransporter, free, parseTransport, missing, canReach, interstellar, handOver, GO_COMPLETE, canHelp, helpStatus } from './transport.js';
 
 export const HELP = [
   'Goals: goal autofactory, then heaven vessel (materials are collected for them in this order)',
@@ -27,7 +27,7 @@ export const HELP = [
   'Explore: scan system, scan 7FC3A741, rescan planets (free Survey Drones look at all known planets again), search, search with 7FC3A741',
   'Salvage: salvage planet 1 with 3 drones, stop salvage',
   'Transport: transport all from planet 1 to belt, transport 40 rares and 20 carbon from belt to planet 4, stop transport',
-  'Requests: complete planet 4 (handed over as soon as your vessel and the materials are there), cancel complete',
+  'Requests: complete planet 4 (handed over as soon as your vessel and the materials are there), NAME: complete planet 4 (another replicant flies there, hands over and comes back), cancel complete',
   'Automatic, each on or off: explore, finish sites, print searchers (new Survey Drones when all are busy), drop sites (that hold nothing you lack), auto repair, auto salvage, auto transport, auto supply (from other star systems), consolidate (brings everything else to your base too), auto upkeep (of your System Hubs), auto maintenance (a Maintenance Drone for every system, before Mining Drones), auto beacons (an FTL Beacon for every populated planet), auto mining drones (at least one in every foothold), auto footholds (one new foothold after the other), stay awake (for example “auto repair off”)',
   'Scout: scout (your vessel visits all unexplored systems and scans them), scout ARAELAR and EELDUNYR, cancel scouting, systems (compares the scanned ones)',
   'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, next foothold (finds the system itself, scouts new stars if none is free), next foothold with 3 survey drones and 2 mining drones, then foothold ARAELAR (waits until the one under way is set up), foothold ARAELAR once a second replicant lives in the System Hub, NAME: foothold ALUBIANA (that replicant’s vessel flies), cancel foothold, cancel foothold ARAELAR, footholds (lists yours), keep at least 2 mining drones (no trip takes more away from a system), deliveries (lists what is on the way), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Cargo Vessel or Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), place FTL beacons at HALPLON-4 and CERKEUS-3 (tell you when the locals ask for help), cancel delivery, cancel delivery to ALUBIANA',
@@ -72,7 +72,7 @@ export function describe(text, all) {
 }
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.scouting && [p.scouting.open, p.scouting.who], p.foothold && [p.foothold.star, p.foothold.kit, p.foothold.who], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.divert && [p.divert.object, p.divert.count], p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.helps, p.scouting && [p.scouting.open, p.scouting.who], p.foothold && [p.foothold.star, p.foothold.kit, p.foothold.who], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.divert && [p.divert.object, p.divert.count], p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
@@ -230,10 +230,23 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const trips = Math.ceil(amount(open) / w.reduce((a, d) => a + d.cargo_capacity, 0));
     return { text: amounts(open) + ' will be brought from ' + from + ' to ' + to + ' by ' + w.map(name).join(' and ') + ', in ' + trips + (trips > 1 ? ' trips' : ' trip') + (w.length > 1 ? ' each' : '') + '.' + pausedNote };
   }
-  if (/^(?:stop|cancel|end) (?:the )?(?:complet\w*|help\w*|request)$/.test(k)) { const z = p.assist; p.assist = null; sp.save(); return { text: z ? 'Nothing will be handed over.' : 'No handover is planned.' }; }
-  if ((m = text.match(/^(?:complete|fulfill?|resolve)\s+(?:the\s+)?(?:(?:request|event)\s+)?(?:(?:at|from|on)\s+)?(.+)$/i))) {
-    const goal = findPlace(m[1], s.system), [des, h] = Object.entries(p.helpRequests).find(([d, x]) => !x.settled && (d === m[1].toUpperCase() || x.place === goal)) || [];
-    if (!h) return { text: 'No open request is known there.' };
+  if (/^(?:stop|cancel|end) (?:the )?(?:complet\w*|help\w*|request)$/.test(k)) { const z = p.assist || Object.keys(p.helps || {}).length; if (who === E) { if (p.assist && p.departure === (p.helpRequests[p.assist] || {}).place) p.departure = null; p.assist = null; p.helps = {}; } else if (p.helps) delete p.helps[who.code]; sp.save(); return { text: z ? 'Nothing will be handed over.' : 'No handover is planned.' }; }
+  const there = text.match(GO_COMPLETE);
+  if ((m = there || text.match(/^(?:complete|fulfill?|resolve)\s+(?:the\s+)?(?:(?:request|event)\s+)?(?:(?:at|from|on)\s+)?(.+)$/i))) {
+    const plain = t => String(t || '').toLowerCase().replace(/[^\w ]/g, '').trim(), goal = findPlace(m[1], s.system), open = Object.entries(p.helpRequests).filter(([, x]) => !x.settled), titled = open.filter(([, x]) => plain(x.title) === plain(m[1])), [des, h] = open.find(([d, x]) => d === m[1].toUpperCase() || x.place === goal) || (titled.length === 1 ? titled[0] : []);
+    if (!h) return { text: titled.length > 1 ? 'Which one? “' + titled[0][1].title + '” is open at ' + titled.map(([, x]) => x.place).join(' and ') + '.' : 'No open request is known there.' };
+    // Another replicant does it if it is named, or if the vessel of the plan is far away
+    const gone = away(p) || underway(p), helper = who !== E ? who : gone && named.who !== E ? others(s).find(e => !(p.helps || {})[e.code]) : null;
+    if (helper) {
+      const n = helper.rep.name, f = missing(h, L.inv), what = n + ' flies to ' + h.place + ' and hands over ' + amounts(h.needs) + ' for “' + h.title + '”' + (amount(f) ? ' as soon as the materials are there. ' + amounts(f) + ' still ' + (amount(f) === 1 ? 'has' : 'have') + ' to come' : '') + '.' + (h.reward ? ' You get ' + h.reward + '.' : '');
+      if (!canHelp(helper)) return { text: n + ' lives in a device that can’t fly there.' }; if (h.devices.length) return { text: '“' + h.title + '” also asks for devices, look at the message about it.' };
+      if (!ok) return { text: what + ' You can’t take it back.', question: 'Hand over' };
+      if (p.assist === des) p.assist = null; for (const c of Object.keys(p.helps || {})) if (p.helps[c] === des) delete p.helps[c]; (p.helps ??= {})[helper.code] = des; delete (p.departures || {})[helper.code]; sp.save(); return { text: what + ' Now: ' + helpStatus(p, s, helper.code) + '. Type “cancel complete” to call it off.' + pausedNote };
+    }
+    if (there && s.place !== h.place && !h.devices.length && !gone) { // “fly to … to complete …” with the vessel of the plan
+      const f = missing(h, L.inv), what = 'Your vessel flies to ' + h.place + ' and hands over ' + amounts(h.needs) + ' for “' + h.title + '”' + (amount(f) ? ' as soon as the materials are there' : '') + '.' + (h.reward ? ' You get ' + h.reward + '.' : ''); if (!ok) return { text: what + ' You can’t take it back.', question: 'Hand over' };
+      p.assist = des; p.departure = h.place; sp.save(); return { text: what + ' Type “cancel complete” to call it off.' + pausedNote };
+    }
     const f = missing(h, L.inv), leftOver = [amount(f) ? h.place + ' still needs ' + amounts(f) + '.' : '', s.place !== h.place ? 'Your vessel has to be at ' + h.place + ' for that. Type “travel to ' + h.place + '”.' : ''].filter(Boolean).join(' ');
     if (h.devices.length && leftOver) return { text: leftOver };
     if (leftOver && !ok) return { text: leftOver + ' Hand over ' + amounts(h.needs) + ' for “' + h.title + '” as soon as both are there? You can’t take it back.' + (h.reward ? ' You get ' + h.reward + '.' : ''), question: 'Hand over then' };
@@ -443,7 +456,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (b.observatory) z.push('Galactic Observatory to ' + b.observatory.goal + ': ' + b.observatory.text + (b.observatory.until ? ' until ' + clock(b.observatory.until) : ''));
     if (b.divert) z.push('Divert ' + b.divert.object + ' from ' + b.divert.target + ': ' + b.divert.text + '. Impact ' + dated(b.divert.until));
     if (b.hubMove) z.push('Move of the System Hub to ' + b.hubMove.goal + ': ' + b.hubMove.text);
-    if (p.departure) z.push('Departure to ' + p.departure + ' once the printer is done'); for (const d of b.departures || []) z.push(d.name + ' departs to ' + d.to + ' once its printer is done');
+    if (p.departure) z.push('Departure to ' + p.departure + ' once the printer is done'); for (const h of b.helps || []) z.push(h.name + ' completes “' + h.title + '” at ' + h.place + ': ' + h.text); for (const d of b.departures || []) z.push(d.name + ' departs to ' + d.to + ' once its printer is done');
     if (b.assist) z.push('“' + b.assist.title + '” at ' + b.assist.place + ': handed over as soon as your vessel and the materials are there');
     z.push(...deliveryLines(b));
     if (b.scouting) z.push('Scouting tour: ' + b.scouting);

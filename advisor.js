@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { COPY_INTO } from './replicate.js';
 import * as M from './dashboard/model.js';
 import { runCommand } from './commands.js';
-import { parseTransport } from './transport.js';
+import { parseTransport, GO_COMPLETE } from './transport.js';
 import { parseDelivery, parseBeacons } from './delivery.js';
 import { ORDER as STOP } from './study.js';
 import { AUTO } from './automation.js';
@@ -22,7 +22,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - scan system: the vessel scans the star system. scan CODE: a Survey Drone scans the place where it is
 - salvage PLACE with 3 drones | salvage PLACE with CODE CODE: sends Mining Drones there, mines everything and brings them back. stop salvage: ends it early
 - transport all from PLACE to PLACE | transport 40 rares and 20 carbon from PLACE to PLACE | the same with CODE CODE at the end: Transport Drones and Haulers fly until everything is moved. Use belt for where the vessel is, if it is at the belt, and full names for places in other star systems. stop transport: ends it early
-- complete PLACE: hands the materials over for a request at that place, as soon as they and the vessel are there. It moves neither of them, so add transport and travel if needed. The player is asked to confirm. cancel complete
+- complete PLACE: hands the materials over for a request at that place, as soon as they and the vessel are there. It moves neither of them, so add transport and travel if needed. The player is asked to confirm. NAME: complete PLACE: another replicant with a vessel of its own flies there by itself, hands over and comes back. cancel complete
 - scout | scout STAR and STAR | scout 3: the vessel visits all unexplored stars, the named ones or the nearest 3 on the shortest route, scans each system and returns to the base. Meanwhile the other devices keep working but get no new orders, because the vessel has no link to them from a system without an FTL Relay. It starts after prints, a planned departure and a planned handover. The player is asked to confirm. cancel scouting. systems: compares the scanned systems, use it to choose a place for a new foothold
 - foothold STAR | foothold STAR with 3 survey drones and 4 mining drones | NAME: foothold STAR: the vessel of another replicant if one has its own and is free, otherwise the player's, takes an FTL Relay and these drones to a scanned system, switches the relay on, sets the drones down at the belt and returns to the base. It prints what is missing first and otherwise takes free drones, also from other systems. The player is asked to confirm. Ordered while another foothold is under way, it waits its turn, also as “then foothold STAR”. foothold STAR with … once a second replicant lives in the System Hub: waits for the copy that “replicate” orders, and holds up no other foothold until then. cancel foothold, cancel foothold STAR. footholds: lists all systems with a foothold
 - auto footholds on | auto footholds off: sets up one foothold after the other by itself, first where there is a belt, then after scouting unexplored stars, then in systems without a belt
@@ -84,7 +84,7 @@ ${KNOWLEDGE}`;
 
 export const lookup = () => [join(homedir(), '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find(existsSync) || null;
 // Long sentences go to Claude: otherwise a single keyword triggers the wrong reply. Device codes do not count.
-const isLong = text => !STOP.test(text.replace(/['’]s\b/g, '').replace(/[.!?]+$/, '')) && !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !COPY_INTO.test(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|((and )?(after (that|this)|afterwards|then),? )?((set( ?up)?|establish) )?(an? |the )?(new |next |first )?foothold|((look for|find|seek|set ?up|establish|build|start|create|make|plan) )?(yet )?((an?|the|my) )?(next|another|new) foothold with)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
+const isLong = text => !GO_COMPLETE.test(text) && !STOP.test(text.replace(/['’]s\b/g, '').replace(/[.!?]+$/, '')) && !parseTransport(text) && !parseDelivery(text) && !parseBeacons(text) && !COPY_INTO.test(text) && !/^(?:move|bring|send|fly|take|relocate) (?:the |my )?(?:galactic )?observatory\s/i.test(text) && !/^(goals?|give|hand over|scout|complete|foothold|((and )?(after (that|this)|afterwards|then),? )?((set( ?up)?|establish) )?(an? |the )?(new |next |first )?foothold|((look for|find|seek|set ?up|establish|build|start|create|make|plan) )?(yet )?((an?|the|my) )?(next|another|new) foothold with)\s/i.test(text) && String(text).replace(/\b[0-9A-F]{8}\b,?/gi, '').replace(/\s+(on|with|by|in|at) (the |my )?(vessel|ship)\s*$/i, '').trim().split(/\s+/).length > 6;
 // “Nico-3: foothold DORA with …”: the name in front does not make it a question
 export const isFreeText = text => isLong(String(text).replace(/^\s*[\w-]+:\s+/, ''));
 

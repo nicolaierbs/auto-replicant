@@ -377,6 +377,7 @@ function drawJobs() {
     ${p.hubMove ? order('Move the System Hub to ' + p.hubMove.goal + ' and activate it', p.hubMove.text, 'cancel hub move', 'Cancel') : ''}
     ${p.observatory ? order('Galactic Observatory to ' + p.observatory.goal, html`${p.observatory.text}${p.observatory.until ? html` until ${when(p.observatory.until)}` : ''}`, 'cancel observatory', 'Cancel') : ''}
     ${p.divert ? order('Divert ' + p.divert.object + ' from ' + p.divert.target, html`${p.divert.text}. Impact on ${new Date(p.divert.until).toLocaleDateString('en-GB', { weekday: 'long' })} at ${when(p.divert.until)}`, 'cancel divert', 'Cancel') : ''}
+    ${(p.helps || []).map(h => order(h.name + ' completes “' + h.title + '” at ' + h.place, h.text, h.name + ': cancel complete', 'Cancel'))}
     ${(p.departures || []).map(d => order(d.name + ' departs to ' + d.to, 'once its printer is done', d.name + ': stay', 'Stay here'))}
     ${p.departure ? order('Departure to ' + p.departure, 'once the printer is done', 'stay', 'Stay here') : ''}
     ${p.assist ? order('Complete “' + p.assist.title + '” at ' + p.assist.place, 'once your vessel and the materials are there', 'cancel complete', 'Cancel') : ''}

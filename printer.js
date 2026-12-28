@@ -3,6 +3,7 @@ import * as M from './dashboard/model.js';
 import { stillToPrint } from './foothold.js';
 import { mainOnly, view } from './pilots.js';
 import { setsOff } from './trail.js';
+import { helping } from './transport.js';
 
 const MIN = 60000, LONG = 3600; // seconds: longer prints would tie up the vessel for too long, it can neither fly nor do anything else meanwhile
 const types = l => (l || []).map(q => typeof q === 'string' ? q : q.device_type);
@@ -16,7 +17,7 @@ export function printer(devices, rep, here, present, crew = []) {
 // What a printer may start: null for anything, otherwise only these. Before leaving for a foothold a vessel prints only what goes along, and whoever is about to leave prints nothing.
 export function limits(p, s, d) {
   if (d.factory) return null;
-  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] ? [] : (p.foothold || {}).who === d.unit ? stillToPrint(p, view(s, p.foothold)) : null;
+  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] || helping(p, s, d.unit) ? [] : (p.foothold || {}).who === d.unit ? stillToPrint(p, view(s, p.foothold)) : null;
   return p.departure || mainOnly(p.scouting) || (p.sol && p.sol.ready) || setsOff(p, s) ? [] : mainOnly(p.foothold) ? stillToPrint(p, s) : null;
 }
 export const ship = rep => ({ code: rep.hosted_device_code, factory: false, printJob: rep.printing || null, waitingPrints: types(rep.print_queue) });

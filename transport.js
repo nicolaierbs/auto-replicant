@@ -1,6 +1,7 @@
 // Transports between places and requests by other species. Acts through the planner, only with devices that carry cargo.
 import * as M from './dashboard/model.js';
 import { taken } from './delivery.js';
+import { others } from './pilots.js';
 
 const LOW = 10; // less is not worth a flight
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
@@ -97,16 +98,44 @@ export async function assist(planner, s) {
   if (s.rep.travel || s.place !== h.place || amount(missing(h, s.L.inv))) return;
   await handOver(planner, s, id, h); planner.note('“' + h.title + '” at ' + h.place + ' is completed.' + (h.reward ? ' You get ' + h.reward : ''));
 }
-export function requestTips(p, s) {
-  const out = [], inv = s.L.inv;
+// gone: the vessel of the plan is far away, so another one has to go, if there is one
+export function requestTips(p, s, gone = false) {
+  const out = [], inv = s.L.inv, other = gone && others(s).find(e => !(p.helps || {})[e.code]);
   for (const [id, h] of Object.entries(p.helpRequests)) {
-    if (h.settled || id === p.assist || M.starOf(h.place) !== M.starOf(s.here)) continue;
+    if (h.settled || id === p.assist || Object.values(p.helps || {}).includes(id) || M.starOf(h.place) !== M.starOf(s.here)) continue;
     const who = '“' + h.title + '” at ' + h.place, f = missing(h, inv), reward = h.reward ? ' You get ' + h.reward + '.' : '';
     if (h.devices.length) { out.push([id, who + ' also asks for devices, look at the message about it.' + reward, null]); continue; }
+    if (!amount(f) && gone) { out.push(other ? [id + '-fly', other.rep.name + ' can fly to ' + h.place + ' to complete “' + h.title + '”, the materials are there.' + reward, other.rep.name + ': complete ' + h.place] : [id + '-fly', 'The materials for ' + who + ' are there. A vessel has to fly there to complete it, once yours is back.' + reward, null]); continue; }
     if (!amount(f)) { out.push(s.place === h.place ? [id + '-ready', 'Complete ' + who + ', everything is there.' + reward, 'complete ' + h.place] : [id + '-fly', 'Fly to ' + h.place + ' to complete “' + h.title + '”, the materials are there.' + reward, 'travel to ' + h.place]); continue; }
     if (p.transports.some(a => a.to === h.place)) continue;
     const from = Object.keys(inv).find(o => { const m = free(p, inv, o); return o !== h.place && Object.keys(f).every(r => m[r] >= f[r]); }), hasTransporter = s.devices.some(d => isTransporter(d) && canReach(d, s.devices, ...(from ? [from] : []), h.place));
     out.push([id, who + ' asks for ' + amounts(f) + (from ? ', and ' + from + ' has it.' : '. No place of yours has all of it yet.') + reward + (from && !hasTransporter ? ' You need a Transport Drone first.' : ''), from && hasTransporter ? 'transport ' + M.RES.filter(r => f[r]).map(r => f[r] + ' ' + r).join(' and ') + ' from ' + from + ' to ' + h.place : null]);
   }
   return out;
+}
+
+// The same by another replicant with a vessel of its own (p.helps: its code → the request). As soon as the materials are there it flies there, hands them over and comes back to the base. Prints and a foothold it has not left for yet wait that long.
+// “fly to HALPLON-4 to complete “Atmospheric Harvest””: names the place and the flight at once
+export const GO_COMPLETE = /^(?:please\s+)?(?:fly|travel|go|head)\s+to\s+(\S+(?:\s+\S+)?)\s+(?:to|and)\s+(?:complete|fulfill?|resolve)\b(?:\s+(.+))?$/i;
+export const canHelp = e => !!e.host && e.host.device_type === 'heaven_vessel';
+export function helping(p, s, c) {
+  const h = p.helpRequests[(p.helps || {})[c]], e = s.all.find(x => x.code === c); if (!h || h.settled || !e || amount(missing(h, s.L.inv))) return false;
+  const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [p.foothold, p.scouting].some(o => o && o.who === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first
+}
+export function helpStatus(p, s, c) {
+  const h = p.helpRequests[p.helps[c]], { rep } = s.all.find(x => x.code === c), f = missing(h, s.L.inv); if (amount(f)) return 'once ' + amounts(f) + ' more ' + (amount(f) === 1 ? 'is' : 'are') + ' there';
+  if (!helping(p, s, c)) return 'once it is back from ' + ((p.foothold || {}).who === c ? p.foothold.star : 'its tour');
+  if (rep.travel) return (rep.travel.final_destination || rep.travel.destination) === h.place ? 'on its way there' : 'once it has arrived at ' + (rep.travel.final_destination || rep.travel.destination);
+  return rep.printing ? 'once the ' + M.typeName(rep.printing.device_type) + ' on its vessel is printed' : rep.location === h.place ? 'next: hand the materials over' : 'next: fly to ' + h.place;
+}
+export async function helpOut(planner, s, now) {
+  const p = planner.p, sp = planner.sp;
+  for (const [c, id] of Object.entries(p.helps || {})) {
+    const h = p.helpRequests[id], e = s.all.find(x => x.code === c), fly = async (goal, why) => { try { await sp.act('POST', '/replicants/' + c + '/travel', { destination: goal }, why); } finally { sp.expire(['replicant', 'devices']); } };
+    if (!h || h.settled || !e) { delete p.helps[c]; sp.save(); continue; }
+    if (!helping(p, s, c) || e.rep.travel || !e.rep.location || e.rep.printing || (e.rep.print_queue || []).length || now - (planner.movedAt[c] || 0) < 9000) continue; planner.movedAt[c] = now;
+    if (e.rep.location !== h.place) { await fly(h.place, 'You want “' + h.title + '” at ' + h.place + ' completed, and the materials are there'); planner.note(e.rep.name + ' flies to ' + h.place + ' to complete “' + h.title + '”'); continue; }
+    await handOver(planner, s, id, h); delete p.helps[c]; const back = p.place && p.place !== h.place && ![p.foothold, p.scouting].some(o => o && o.who === c); if (back) (p.departures ??= {})[c] = p.place; sp.save();
+    planner.note('“' + h.title + '” at ' + h.place + ' is completed by ' + e.rep.name + '.' + (h.reward ? ' You get ' + h.reward : ''));
+  }
 }
