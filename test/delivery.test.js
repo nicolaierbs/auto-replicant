@@ -172,6 +172,22 @@ test('Cargo Vessel: fetches existing drones from another system, all at once', a
   await u.run(80); assert.deepEqual(flights(u), [Z, B]); assert.equal(u.on(B).length, 2); assert.equal(u.planner.p.delivery, null); assert.deepEqual(complaints(u), []);
 });
 
+// Propulsors against an asteroid: a plate takes one, the Cargo Vessel all of them
+const ROCK = 'ANNA-OBJ-1', thrusters = (u, n, more = {}) => { const l = Array.from({ length: n }, () => device('propulsor', B, { features: ['cruise', 'stow'], ...more })); u.w.dev.push(...l); u.planner.p.delivery = { star: ROCK, goal: ROCK, home: B, beacon: true, what: 'propulsor', open: { propulsor: n }, fetch: Object.fromEntries(l.map(d => [d.device_code, 'propulsor'])), delivered: {}, carrier: null, borrowed: [], since: u.w.t }; return l; };
+test('Cargo Vessel: takes several Propulsors to an asteroid in one flight, a single one goes on a Surge Plate', async () => {
+  const u = world({ dev: [cargo()] }); thrusters(u, 4); await u.run(70); assert.deepEqual(flights(u), [ROCK, B]); assert.equal(u.w.dev.filter(d => d.device_type === 'propulsor' && d.location === ROCK).length, 4); assert.deepEqual(plateMoves(u), []); assert.equal(u.planner.p.delivery, null); assert.deepEqual(complaints(u), []);
+  const v = world({ dev: [cargo()] }); thrusters(v, 1); await v.run(70); assert.deepEqual(flights(v), []); assert.equal(v.w.dev.filter(d => d.device_type === 'propulsor' && d.location === ROCK).length, 1); assert.equal(v.dev(HAUL).attached_to_device_code, PLATE); assert.deepEqual(complaints(v), []);
+});
+test('Cargo Vessel: takes over Propulsors while the empty plate is still flying home, but not while it carries one there', async () => {
+  const u = world(); thrusters(u, 4); await u.run(5); assert.ok(u.dev(PLATE).travel, 'the plate flies with the first one'); u.w.dev.push(cargo()); await u.run(3); assert.equal(u.planner.p.delivery.carrier, PLATE); assert.deepEqual(flights(u), []);
+  for (let i = 0; i < 60 && !(u.dev(PLATE).travel && u.dev(PLATE).travel.destination === B); i++) await u.run(1); await u.run(1); assert.equal(u.planner.p.delivery.carrier, CARGO, 'it does not wait for the plate'); assert.ok(u.dev(PLATE).travel);
+  await u.run(80); assert.deepEqual(flights(u), [ROCK, B]); assert.equal(u.w.dev.filter(d => d.device_type === 'propulsor' && d.location === ROCK).length, 4); assert.equal(u.dev(PLATE).location, B); assert.equal(u.dev(HAUL).attached_to_device_code, PLATE); assert.equal(u.planner.p.delivery, null); assert.deepEqual(complaints(u), []);
+});
+test('Cargo Vessel: with Propulsors it only waits for one that is about to be printed', async () => {
+  const s = left => ({ now: T0, printer: [{ code: 'F' }], running: [{ code: 'F', type: 'propulsor', until: T0 + left }], remote: [], devices: [cargo(B), ...[1, 2].map(() => device('propulsor', B, { delivery: ROCK }))] }), p = { pinned: {}, freight: {}, transports: [], delivery: { star: ROCK, goal: ROCK, home: B, beacon: true, what: 'propulsor', open: { propulsor: 3 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: T0 } };
+  assert.match(nextDelivery(p, s(2 * 60000)).text, /waits for the Propulsor that is being printed/); assert.match(nextDelivery(p, s(10 * 60000)).text, /^next: take Propulsor \w+ aboard Cargo Vessel/);
+});
+
 const bots = (u, o) => u.w.dev.filter(d => d.device_type === 'maintenance_drone' && star(d.location) === o), printed = u => u.w.post.filter(x => x[0] === 'print').map(x => x[1]);
 test('auto maintenance: every system gets exactly one, before the Mining Drones, on patrol away from the base', async () => {
   const u = world(), { planner, tell, run } = u; await tell('print 2 mining drones'); assert.match((await tell('auto maintenance on')).text, /^On: Every system with a foothold gets a Maintenance Drone/); await run(1);

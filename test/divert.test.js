@@ -166,3 +166,11 @@ test('divert: a server that switches the Propulsors off itself does not keep the
   const u = world(), { w, tell, until, times } = u; w.stops = true; await tell('plan'); await tell('divert the asteroid'); await until(() => u.planner.p.divert === null, 4000); assert.equal(u.planner.p.divert, null); assert.equal(w.rock.status, 'off_target');
   for (let i = 0; i < 400 && w.dev.filter(d => d.device_type === T && d.location === B).length < 3; i++) await u.advance(); assert.equal(w.dev.filter(d => d.device_type === T && d.location === O).length, 1, 'one stays, the others come home'); assert.equal(w.dev.filter(d => d.device_type === T && d.location === B).length, 3);
 });
+
+test('divert: a Cargo Vessel prints along, but not while several Propulsors wait for it to fly them to another system', async () => {
+  const E = { rep: {}, code: A }, at = n => ({ now: 0, here: 'HOME-BELT-1', costs: { [T]: { structural: 1 } }, duration: { [T]: 60 }, stock: { structural: 99 }, running: [], all: [E], E, remote: [], printer: [{ code: FA, factory: true, printJob: { device_type: T }, waitingPrints: [] }], devices: [{ device_code: 'CA', device_type: 'cargo_vessel', status: 'idle', location: 'HOME-BELT-1', features: ['print', 'cradle'] }, ...Array.from({ length: n }, (_, i) => ({ device_code: 'P' + i, device_type: T, status: 'idle', location: 'HOME-BELT-1', features: ['cruise'], delivery: O }))] });
+  const p = { place: 'HOME-BELT-1', prints: [T], printer: {}, pinned: {}, divert: { object: O, star: 'TESTA', target: G, eta: 5 * HOUR, count: 1, tries: [], status: 'active', likelihood: 100 } };
+  assert.equal(nextDivert(p, at(1), 0).act[0], 'CA'); assert.ok(!nextDivert(p, at(2), 0).act);
+  // one that stays at an asteroid already off its course does not count for this one
+  const s = at(0); s.devices.push({ device_code: 'OLD', device_type: T, status: 'idle', location: 'HOME-OBJ-1', features: ['cruise'] }); assert.equal(nextDivert({ ...p, prints: [] }, s, 0).order, 1);
+});

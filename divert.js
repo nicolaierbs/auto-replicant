@@ -9,7 +9,7 @@ import { assignment } from './printer.js';
 import { nextCopy } from './replicate.js';
 
 const T = 'propulsor', MIN = 60000, HOUR = 60 * MIN, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, f) => (d.features || []).includes(f);
-export const FIRST = 4, MOST = 10, SHARE = .6, ENOUGH = 1, OVERDUE = 48 * HOUR; // the thrust weakens on the way in, so only this share of it is counted on. From a likelihood of 1% on more thrust is wasted
+export const FIRST = 4, MOST = 20, SHARE = .6, ENOUGH = 1, OVERDUE = 48 * HOUR; // the thrust weakens on the way in, so only this share of it is counted on. From a likelihood of 1% on more thrust is wasted
 const loose = d => !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code && d.in_control_range !== false, off = d => !d.status || /^(idle|inactive|stationary|deployed|offline)/.test(d.status);
 const piece = n => n + ' Propulsor' + (n === 1 ? '' : 's');
 
@@ -31,11 +31,13 @@ export function needsVessel(p, s) {
   return k.eta - s.now > 2 * HOUR && [...s.devices, ...s.remote].filter(d => d.device_type === T).length < k.count;
 }
 // An empty vessel at the base has a printer of its own
-const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !s.all.some(e => e.rep.hosted_device_code === code(d))) : null;
+// A Cargo Vessel prints along too, but not while several Propulsors wait for it to fly them to another system
+const toFly = (s, k) => M.starOf(s.here) !== k.star && s.devices.filter(d => d.device_type === T && loose(d) && d.location === s.here).length > 1;
+const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && !(d.device_type === 'cargo_vessel' && toFly(s, k)) && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !s.all.some(e => e.rep.hosted_device_code === code(d))) : null;
 
 // What comes next: { text }, with scan, act, order or finished if something is to be done
 export function nextDivert(p, s, now) {
-  const k = p.divert, left = k.eta - now, all = [...s.devices, ...s.remote], mine = all.filter(d => d.device_type === T), there = mine.filter(d => loose(d) && d.location === k.object), home = p.place || s.here, drives = d => can(d, 'cruise') && M.starOf(home) === k.star, launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
+  const k = p.divert, left = k.eta - now, all = [...s.devices, ...s.remote], mine = all.filter(d => d.device_type === T && !(/-OBJ-\d+$/.test(d.location || '') && d.location !== k.object)), there = mine.filter(d => loose(d) && d.location === k.object), home = p.place || s.here, drives = d => can(d, 'cruise') && M.starOf(home) === k.star, launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
   const carried = orders(p).filter(a => a.goal === k.object), busy = true;
   const missed = k.status === 'off_target', on = d => !off(d) || (k.on || {})[code(d)];
   if (missed || (k.likelihood != null && k.likelihood <= ENOUGH)) {
