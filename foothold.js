@@ -30,11 +30,16 @@ export function pickDrones(p, s, t, n) {
 }
 // The minimum every system keeps (p.minimum, the user's wish): these many of a kind are never taken to another system. Whoever is busy or was there first stays, so that free and new ones can go. What is printed for a foothold or belongs to a delivery does not count.
 export const MINIMUM = { survey_drone: 2, mining_drone: 2, maintenance_drone: 1 };
-export function staying(p, devices) {
-  const out = new Set(), min = p.minimum || {}, groups = {}, printed = new Set(Object.keys(min).flatMap(t => forFoothold(p, devices, t)).map(code));
-  for (const d of devices) { const place = d.travel ? d.travel.final_destination || d.travel.destination : d.location; if (min[d.device_type] > 0 && place && !d.delivery && !printed.has(code(d)) && !d.stowed_in_device_code && !d.attached_to_device_code) (groups[d.device_type + ' ' + M.starOf(place)] ||= []).push(d); }
-  const last = d => (chosen(p, code(d)) ? 2 : 0) + (d.device_type !== 'maintenance_drone' && isIdle(d) ? 1 : 0);
-  for (const l of Object.values(groups)) for (const d of l.sort((a, b) => last(a) - last(b) || String(a.created_at || '').localeCompare(String(b.created_at || ''))).slice(0, min[l[0].device_type])) out.add(code(d));
+// Where no site has been open for three hours, a small crew is enough (p.crew, the user's wish since 2026-12-28): the others are free for footholds and deliveries and come back to the base (recall.js). A search takes little more than an hour, so a belt that still yields something never counts.
+export const CREW = { survey_drone: 1, mining_drone: 1, maintenance_drone: 1 }, QUIET = 3 * 3600000;
+export const isQuiet = (p, star, now) => !!(p.auto || {}).recall && !(p.noRecall || []).includes(star) && (p.quiet || {})[star] != null && (now - p.quiet[star] >= QUIET || (p.quietNow || []).includes(star));
+export const leaving = (p, c) => Object.values(p.recall || {}).some(x => c in x.codes); // comes back to the base with the next flight
+export function minimumAt(p, star, now) { const min = p.minimum || {}, crew = { ...CREW, ...p.crew }; return isQuiet(p, star, now) ? Object.fromEntries(Object.keys(crew).map(t => [t, Math.min(min[t] ?? Infinity, crew[t])])) : min; }
+export function staying(p, devices, now = 0) {
+  const out = new Set(), groups = {}, printed = new Set(Object.keys(MINIMUM).flatMap(t => forFoothold(p, devices, t)).map(code));
+  for (const d of devices) { const place = d.travel ? d.travel.final_destination || d.travel.destination : d.location; if (d.device_type in MINIMUM && place && !d.delivery && !printed.has(code(d)) && !d.stowed_in_device_code && !d.attached_to_device_code) ((groups[M.starOf(place)] ||= {})[d.device_type] ||= []).push(d); }
+  const last = d => (chosen(p, code(d)) || leaving(p, code(d)) ? 2 : 0) + (d.device_type !== 'maintenance_drone' && isIdle(d) ? 1 : 0);
+  for (const [star, types] of Object.entries(groups)) { const min = minimumAt(p, star, now); for (const t in types) for (const d of types[t].sort((a, b) => last(a) - last(b) || String(a.created_at || '').localeCompare(String(b.created_at || ''))).slice(0, min[t] || 0)) out.add(code(d)); }
   return out;
 }
 export const minimumText = p => Object.keys(MINIMUM).filter(t => (p.minimum || {})[t] > 0).map(t => piece(t, p.minimum[t])).join(', ').replace(/, (?!.*, )/, ' and ');
@@ -125,7 +130,7 @@ export function footholdList(p, s, now) {
   if (home) l.set(home, { network: [] }); for (const d of all) if (/^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)) { const x = M.starOf(d.location); if (!l.has(x)) l.set(x, { network: [] }); l.get(x).network.push(M.typeName(d.device_type) + ' at ' + d.location); }
   const out = [...l].map(([star, x]) => {
     const here = all.filter(d => !d.stowed_in_device_code && !d.travel && M.starOf(d.location) === star), count = { survey_drone: 0 }; for (const d of here) if (!/^(ftl_relay|mining_drone)$/.test(d.device_type) && !s.all.some(e => e.rep.hosted_device_code === d.device_code)) count[d.device_type] = (count[d.device_type] || 0) + 1;
-    return { star, base: star === home, miner: miner(star), arriving: ['survey_drone', 'maintenance_drone'].filter(t => arriving(star, t)).map(t => piece(t, arriving(star, t))).join(' and '), network: x.network, who: s.all.filter(e => M.starOf(e.rep.location) === star).map(e => e.rep.name), devices: Object.entries(count).filter(([t, n]) => n && IMPORTANT.test(t)).map(([t, n]) => piece(t, n)), more: Object.entries(count).filter(([t, n]) => n && !IMPORTANT.test(t)).map(([t, n]) => piece(t, n)), howMany: Object.entries(count).reduce((a, [t, n]) => a + (IMPORTANT.test(t) ? 0 : n), 0), contact: here.some(d => s.devices.includes(d)) };
+    return { star, base: star === home, quiet: isQuiet(p, star, now), miner: miner(star), arriving: ['survey_drone', 'maintenance_drone'].filter(t => arriving(star, t)).map(t => piece(t, arriving(star, t))).join(' and '), network: x.network, who: s.all.filter(e => M.starOf(e.rep.location) === star).map(e => e.rep.name), devices: Object.entries(count).filter(([t, n]) => n && IMPORTANT.test(t)).map(([t, n]) => piece(t, n)), more: Object.entries(count).filter(([t, n]) => n && !IMPORTANT.test(t)).map(([t, n]) => piece(t, n)), howMany: Object.entries(count).reduce((a, [t, n]) => a + (IMPORTANT.test(t) ? 0 : n), 0), contact: here.some(d => s.devices.includes(d)) };
   }).sort((a, b) => b.base - a.base || a.star.localeCompare(b.star));
   const k = p.foothold; if (k) { const x = out.find(q => q.star === k.star), text = nextStep(p, s, now).text; if (x) x.planned = text; else out.push({ star: k.star, base: false, miner: miner(k.star), network: [], who: [], devices: [], more: [], howMany: 0, contact: true, planned: text }); }
   return out;

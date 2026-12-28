@@ -13,9 +13,11 @@ export const toGoText = open => Object.entries(open).filter(([, n]) => n > 0).ma
 const SOON = 3 * 60000; // Propulsors are in a hurry: a flight waits only for one that is printed within this time
 export const holds = d => d.device_type === 'cargo_vessel', grounded = (p, d) => ((p.grounded || {})[code(d)] || 0) >= 3, onlyPrints = e => /while .*printing/i.test(e.message); // a refusal because of a print says nothing about whether it may fly
 const vacant = d => !(d.stowed_devices || []).some(x => x.device_type === 'empty_replicant_matrix'), usable = (p, d) => holds(d) && !d.own && vacant(d) && !grounded(p, d) && !(d.cargo_used > 0) && !((p.freight || {})[code(d)] && d.location !== p.place);
+// A Cargo Vessel that could carry drones once it is free, even if it carries material or prints right now
+export const mightCarry = (p, d) => holds(d) && !d.own && vacant(d) && !grounded(p, d) && !p.pinned[code(d)];
 // Drones come before materials: whether a Cargo Vessel has to stay ready, so that no transport may send it away. For a delivery under way, for Propulsors that are being printed, or for the replicant that moves in as soon as its matrix is there.
 export function keepsReady(p, d, devices, now) {
-  const c = code(d), u = p.clone, home = p.place; if (!holds(d) || d.cargo_used > 0) return false; if (d.own || !vacant(d) || grounded(p, d) || (p.delivery || {}).carrier === c) return true;
+  const c = code(d), u = p.clone, home = p.place; if (!holds(d) || d.cargo_used > 0) return false; if (d.own || !vacant(d) || grounded(p, d) || (p.delivery || {}).carrier === c || orders(p).some(a => a.recall)) return true;
   if (pushes(p).some(k => k.star !== M.starOf(home) && k.status !== 'off_target' && !(k.likelihood <= 1) && k.eta - now > 70 * 60000 && devices.filter(x => x.device_type === 'propulsor' && x.location === k.object).length < (k.count || Infinity))) return true;
   return !!u && !d.hosting_replicant && (u.goal ? u.goal === c : u.want === d.device_type) && devices.some(x => x.device_type === 'empty_replicant_matrix' && x.location === home && !x.travel && !x.stowed_in_device_code);
 }
@@ -49,9 +51,9 @@ export const boards = (p, devices, d, star) => d.device_type !== 'mining_drone' 
 
 // Survey Drones that search or keep a site open. A delivery only takes them if the user agrees, because the search or the site is lost: first the ones whose search started last, those with a site at the end.
 export const busySearcher = d => d.device_type === 'survey_drone' && (/^search/.test(d.status) || !!d.tracking_site);
-export function interruptible(p, devices, count) {
+export function interruptible(p, devices, count, min = p.minimum || {}) {
   const present = devices.filter(d => d.device_type === 'survey_drone' && d.location && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code), started = d => Date.parse((d.scan || d.search || {}).started_at) || 0;
-  return present.filter(d => busySearcher(d) && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !((p.foothold || {}).fetch || []).includes(code(d))).sort((x, y) => !!x.tracking_site - !!y.tracking_site || started(y) - started(x)).slice(0, Math.max(0, Math.min(count, present.length - ((p.minimum || {}).survey_drone || 0))));
+  return present.filter(d => busySearcher(d) && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !((p.foothold || {}).fetch || []).includes(code(d))).sort((x, y) => !!x.tracking_site - !!y.tracking_site || started(y) - started(x)).slice(0, Math.max(0, Math.min(count, present.length - (min.survey_drone || 0))));
 }
 
 // What comes next: { text, act: [device, command, message] }, or only { text } while waiting
@@ -62,7 +64,8 @@ export function nextDelivery(p, s) {
   // If there is a second, empty Surge Plate at the base, the transporter no longer waits but flies on with that one
   const parked = (a.borrowed || []).map(lookup).find(d => d && !d.attached_to_device_code && !d.travel && d.status === 'idle' && !p.pinned[code(d)]), spare = parked && s.devices.find(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && code(x) !== a.carrier && !largeLoad(p, code(x)) && !last(x).length && !x.travel && x.status === 'idle' && !x.stowed_in_device_code && !x.attached_to_device_code && !p.pinned[code(x)] && x.location === parked.location);
   if (spare) return { text: 'next: attach ' + name(parked) + ' to ' + name(spare), act: [code(spare), { command: 'attach', device: code(parked) }, name(parked) + ' flies with ' + name(spare) + ' from now on'], rehomed: code(parked) };
-  const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel).sort((x, y) => (y.device_type === 'maintenance_drone') - (x.device_type === 'maintenance_drone')), toFetch = a.fetch || {};
+  const stop = d => (a.stops || []).indexOf(M.starOf(d.location)); // a round trip keeps its order
+  const open = toGoText(a.open), ready = s.devices.filter(d => d.delivery === a.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel).sort((x, y) => (y.device_type === 'maintenance_drone') - (x.device_type === 'maintenance_drone') || (a.recall ? stop(x) - stop(y) : 0)), toFetch = a.fetch || {};
   let t = a.carrier && lookup(a.carrier); if (a.carrier && !t) return { text: 'waits until its carrier ' + a.carrier + ' is in contact again' };
   if (t && holds(t) && grounded(p, t) && !t.travel) { const [d] = last(t); if (d) return launch(d, { command: 'deploy' }, 'unload ' + name(d) + ', because ' + name(t) + ' can’t fly'); t = null; }
   // whoever is still mining, searching or keeping a site open stops first, and only now that the carrier is there
@@ -93,7 +96,9 @@ export function nextDelivery(p, s) {
     return open ? { text: 'waits until ' + (Object.keys(toFetch).length ? Object.keys(toFetch).join(', ') + ' can be picked up, ' : a.beacon ? 'it is printed, ' : 'the next drone is printed, ') + open + ' to go' } : { text: 'is done', finished: true };
   }
   // The carrier with the most slots that is empty or only carries transporters that can wait meanwhile. What the user has placed, or the System Hub needs, is left alone.
-  t ||= s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && !p.pinned[code(x)] && !largeLoad(p, code(x), true) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((x, y) => (y.attach_capacity || 1) - (x.attach_capacity || 1) || (y.location === a.home) - (x.location === a.home) || last(x).length - last(y).length)[0];
+  // Spare drones are in no hurry: they wait for the Cargo Vessel, and otherwise only take a plate that nothing hangs on
+  const later = !t && a.recall && all.find(x => mightCarry(p, x)); if (later) return { text: 'waits until ' + name(later) + ' is free, ' + open + ' to go' };
+  t ||= s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !(a.recall && (last(x).length || x.busy)) && !x.stowed_in_device_code && !p.pinned[code(x)] && !largeLoad(p, code(x), true) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((x, y) => (y.attach_capacity || 1) - (x.attach_capacity || 1) || (y.location === a.home) - (x.location === a.home) || last(x).length - last(y).length)[0];
   if (!t) return { text: 'waits for a free Surge Plate, ' + open + ' to go' }; const patch = { carrier: code(t) }, attachedNow = holds(t) ? [] : last(t);
   if (t.travel || (t.status !== 'idle' && !prints) || attachedNow.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || (p.freight[code(d)] && t.location !== a.home))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go', ...patch };
   if (largeLoad(p, code(t)) || attachedNow.some(d => !isTransporter(d))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go' }; // for the System Hub, for example
@@ -108,12 +113,12 @@ export function nextDelivery(p, s) {
 // Whose turn is it? It only changes while nothing of this order hangs on the carrier. Propulsors go first, then beacons, they are placed quickly, then Maintenance Drones, then any other order that has something ready. Carrier and waiting transporter pass on to the next one.
 export function rotate(p, s) {
   const l = p.deliveries ||= [], a = p.delivery; if (!l.length) return null;
-  const ready = (x, type) => s.devices.some(d => d.delivery === x.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel && (!type || d.device_type === type)), rank = x => !ready(x) ? 0 : x.what ? 4 : x.beacon ? 3 : ready(x, 'maintenance_drone') ? 2 : 1, t = a && a.carrier && [...s.devices, ...s.remote].find(d => code(d) === a.carrier), finished = a && !toGoText(a.open);
+  const ready = (x, type) => s.devices.some(d => d.delivery === x.star && !d.attached_to_device_code && !d.stowed_in_device_code && !d.travel && (!type || d.device_type === type)), rank = x => !ready(x) ? 0 : x.recall ? .5 : x.what ? 4 : x.beacon ? 3 : ready(x, 'maintenance_drone') ? 2 : 1, t = a && a.carrier && [...s.devices, ...s.remote].find(d => code(d) === a.carrier), finished = a && !toGoText(a.open);
   if (a && (((a.patrol || []).length) || (a.carrier && (!t || t.travel || s.devices.some(d => aboard(d, a.carrier) && d.device_type in a.open))))) return null;
   const best = [...l].sort((x, y) => rank(y) - rank(x) || (x.until || 0) - (y.until || 0))[0], n = ready(best) || !a || finished ? best : null; if (!n || (a && !finished && rank(n) <= rank(a))) return null;
   l.splice(l.indexOf(n), 1); if (a) { n.carrier = n.beacon && !n.what && t && holds(t) ? null : a.carrier; n.borrowed = a.borrowed || []; a.carrier = null; a.borrowed = []; if (!finished) l.unshift(a); } p.delivery = n; return finished ? a : null;
 }
-const logFinished = (planner, a) => planner.decision('Delivery to ' + a.star + ' finished: ' + toGoText(a.delivered), 'The order is complete');
+const logFinished = (planner, a) => toGoText(a.delivered) && planner.decision('Delivery to ' + a.star + ' finished: ' + toGoText(a.delivered), 'The order is complete');
 export async function deliver(planner, s, now) {
   // Whoever is on patrol already is done, even if “auto maintenance” was quicker: otherwise the order would keep the carrier and hold up all others
   const p = planner.p, all = [...s.devices, ...s.remote]; for (const a of orders(p)) if (a.patrol) a.patrol = a.patrol.filter(c => !((all.find(d => code(d) === c) || {}).ami_directive || {}).name);
@@ -123,7 +128,7 @@ export async function deliver(planner, s, now) {
   if (n.finished) { p.delivery = null; logFinished(planner, a); planner.sp.save(); return; }
   if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
   if (n.borrow) { a.borrowed = n.borrow; for (const q of p.transports) if (q.remote && q.codes.some(y => n.borrow.includes(y))) q.open = {}; for (const y of n.borrow) { delete p.freight[y]; planner.movedAt[y] = now; } planner.sp.save(); }
-  try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : a.what ? 'It is needed to divert the asteroid' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); if (n.vessel && p.grounded) delete p.grounded[n.vessel]; } catch (e) {
+  try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : a.what ? 'It is needed to divert the asteroid' : a.recall ? 'No site is open in its system, so it is not needed there' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); if (n.vessel && p.grounded) delete p.grounded[n.vessel]; } catch (e) {
     if (!n.vessel || planner.sp.outage() || e.status === 429 || onlyPrints(e)) throw e; const k = (p.grounded ??= {})[n.vessel] = ((p.grounded || {})[n.vessel] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
     planner.note('Cargo Vessel ' + n.vessel + ' stays where it is, the server refused three times: ' + e.message + '. Surge Plates take the drones instead.'); return;
   } finally { planner.sp.expire(['devices']); }

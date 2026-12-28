@@ -229,7 +229,7 @@ function drawHolds() {
       ${x.planned ? html`<span>${x.planned.replace(/^next: /, 'Next: ').replace(/^./, c => c.toUpperCase())}</span>` : ''}
       ${x.miner ? html`<span><b>${x.miner.count}</b> ${x.miner.count === 1 ? 'Mining Drone' : 'Mining Drones'} <small>${[x.miner.count ? (x.miner.atWork === x.miner.count ? 'all' : x.miner.atWork || 'none') + ' mining' : '', x.miner.incoming ? x.miner.incoming + ' to come' : ''].filter(Boolean).join(', ')}</small></span>` : ''}
       ${x.devices.length || x.howMany ? html`<span>${x.devices.join(', ')}${x.howMany ? html` <small title="${x.more.join(', ')}">and ${x.howMany} more</small>` : ''}</span>` : ''}${x.arriving ? html`<span><small>${x.arriving} to come</small></span>` : ''}
-      ${x.network.length || n || searching ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.devices.length ? 'no open site' : '', searching ? searching + ' searching' : ''].filter(Boolean).join(', ')}${x.network.map((q, i) => html`${i || x.devices.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
+      ${x.network.length || n || searching ? html`<span><small>${[n ? n + (n === 1 ? ' open site' : ' open sites') : x.devices.length ? 'no open site' + (x.quiet ? ', small crew' : '') : '', searching ? searching + ' searching' : ''].filter(Boolean).join(', ')}${x.network.map((q, i) => html`${i || x.devices.length ? ', ' : ''}<span class="nb">${q}</span>`)}</small></span>` : ''}</button>`; })}</div>`);
 }
 // Star chart next to them: footholds large, relay links as lines like on the system map. A click shows the system below.
 function drawChart() {

@@ -38,6 +38,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - travel to PLACE: moves the vessel, the player is asked to confirm. While it prints, it leaves after that print. stay: cancels a planned departure. travel CODE to PLACE: moves one device
   PLACE is belt, planet 1 (or another number), kuiper, oort, or a full name such as a star
 - keep at least 2 survey drones, 2 mining drones and 1 maintenance drone: the minimum every system keeps, no foothold or delivery takes more away
+- auto recall on | auto recall off: a foothold where no site has been open for three hours keeps only one Survey, one Mining and one Maintenance Drone, the others come back to the base whenever nothing else is to be delivered. bring spare drones home: the same at once. keep at least 1 mining drone in systems without open sites: changes that small crew
 - explore on|off, finish sites on|off, print searchers on|off, drop sites on|off, auto repair on|off, auto salvage on|off, auto transport on|off, auto supply on|off, consolidate on|off, auto upkeep on|off, stay awake on|off: switches one automation. The status lists what each does and whether it is on
 - goal DEVICE | goal DEVICE, then DEVICE, then DEVICE: long-term goals in order. Materials are collected and searched for, but nothing is printed until it is on the print list
 - decisions | decisions CODE | why CODE: shows the latest recorded decisions with their reasons, for one device if a code is given. Use it when the player asks why something happened

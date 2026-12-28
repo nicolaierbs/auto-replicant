@@ -1,6 +1,6 @@
 // Automations for devices without orders, each can be switched off: explore, clear sites, give up sites, repair, salvage, bring home.
 // Devices the user has placed, or that keep a useful site open, are left alone.
-import { chosen } from './foothold.js';
+import { chosen, leaving } from './foothold.js';
 import { taken } from './delivery.js';
 import * as M from './dashboard/model.js';
 import { amount, amounts, free as freeAt, incoming, missing, isTransporter, canReach, interstellar, resupply, move, largeLoad, freightersFirst } from './transport.js';
@@ -24,6 +24,7 @@ export const AUTO = [
   ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones'],
   ['beacons', 'auto beacons', 'Every populated planet in reach of your FTL Relays gets an FTL Beacon that reports when its inhabitants ask for help'],
   ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one'],
+  ['recall', 'auto recall', 'A foothold without an open site for three hours keeps one Survey Drone, one Mining Drone and one Maintenance Drone. Its other drones come back to your base, in a Cargo Vessel if you have one, whenever nothing else is to be delivered'],
   ['divert', 'auto asteroids', 'Every asteroid on its way to a planet in reach of your FTL Relays gets diverted, before anything else: Propulsors go to the front of the print list, and a Cargo Vessel or Surge Plate takes them there'],
   ['help', 'auto help', 'Every request by inhabitants is met: the materials are brought there, and a free vessel hands them over and comes back. Requests that also ask for devices are left to you'],
   ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
@@ -54,7 +55,7 @@ export async function overdue(planner, system, now) {
 }
 export async function explore(planner, s, now, shortage, pressing = false, remote = false) {
   const p = planner.p, belt = remote ? s.here : 'the belt', star = M.starOf(s.here), where = d => d.travel ? d.travel.destination : d.location;
-  const all = s.devices.filter(d => d.device_type === 'survey_drone' && !d.stowed_in_device_code && !d.attached_to_device_code && where(d) && M.starOf(where(d)) === star);
+  const all = s.devices.filter(d => d.device_type === 'survey_drone' && !d.stowed_in_device_code && !d.attached_to_device_code && where(d) && M.starOf(where(d)) === star && !leaving(p, d.device_code));
   const free = all.filter(d => d.status === 'idle' && !d.travel && !d.tracking_site && (p.running || {}).code !== d.device_code && now - (planner.movedAt[d.device_code] || 0) > 30000); if (!free.length) return;
   const newlyAssigned = new Set(), act = async (d, x, text, reason) => { free.splice(free.indexOf(d), 1); if (x.destination !== s.here) newlyAssigned.add(d.device_code); planner.movedAt[d.device_code] = now; await planner.sp.act('POST', '/devices/' + d.device_code, x, reason); planner.note(d.device_code + text); };
   const assigned = new Set(all.filter(d => !free.includes(d)).map(where)), goals = (await unknown(planner.sp, s.system)).filter(z => !assigned.has(z.code));
