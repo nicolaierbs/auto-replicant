@@ -62,7 +62,8 @@ export async function runTransports(planner, s, now, priority) {
     }
     if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; return; } // a drone is about to be attached to it
     if (largeLoad(p, z.device_code) && !(a && amount(a.open))) { delete p.freight[c]; return; } // the carrier is needed for something large
-    const promised = x => all.filter(y => y.device_code !== c && (p.freight[y.device_code] || {}).job === x.id && !(y.cargo_used > 0) && !loaded.has(y.device_code)).reduce((n, y) => n + y.cargo_capacity, 0);
+    const promised = x => [...s.devices, ...s.remote.filter(y => y.travel)].filter(y => isTransporter(y) && // those between the stars count too, although nobody can steer them there
+       y.device_code !== c && (p.freight[y.device_code] || {}).job === x.id && !(y.cargo_used > 0) && !loaded.has(y.device_code)).reduce((n, y) => n + y.cargo_capacity, 0);
     if (!a || !amount(a.open) || !canReach(d, s.devices, a.from, a.to)) a = p.transports.find(x => amount(x.open) > promised(x) && (!x.codes || x.codes.includes(c)) && canReach(d, s.devices, x.from, x.to));
     if (!a) { delete p.freight[c]; return; }
     p.freight[c] = { job: a.id, l: null };
