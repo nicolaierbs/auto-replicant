@@ -9,7 +9,7 @@ import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { beaconless } from '../beacons.js';
-import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons } from '../delivery.js';
+import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons, carriers } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const COST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], ftl_beacon: [100, { conductive: 15 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
@@ -156,9 +156,11 @@ test('Cargo Vessel: if the server does not let it fly without a replicant, it un
   u.w.unmanned = false; assert.match((await tell('deliver 1 survey drone to anna')).text, /Cargo Vessel FFFFFFFF takes/, 'the next order tries again'); await run(120); assert.equal(flights(u).length, 5);
 });
 
-test('Cargo Vessel: with a replicant or a matrix aboard it is left alone, and it carries neither beacons nor transports', async () => {
-  for (const more of [{ hosting_replicant: { name: 'T-2', replicant_code: 'X' } }, { stowed_devices: [{ device_code: 'M', device_type: 'empty_replicant_matrix' }] }]) { const u = world({ dev: [cargo(B, more)] }); assert.match((await u.tell('deliver 1 survey drone to anna')).text, /Surge Plate CCCCCCCC takes/); await u.run(120); assert.deepEqual(flights(u), []); assert.deepEqual(u.on(Z), ['survey_drone']); }
-  const u = world({ dev: [cargo()], storage: { [Z]: { conductive: 400 } } }); await u.tell('place an FTL beacon at ANNA-1'); await u.run(90); assert.ok(u.w.dev.some(d => d.device_type === 'ftl_beacon' && d.location === 'ANNA-1')); await u.tell('transport 100 conductive from ' + Z + ' to ' + B); await u.run(60); assert.deepEqual(flights(u), []);
+test('Cargo Vessel: carries drones with another replicant aboard too, but not while an empty matrix waits in it, and no beacons', async () => {
+  const lives = { hosting_replicant: { name: 'T-2', replicant_code: 'X' }, stowed_devices: [{ device_code: 'M', device_type: 'replicant_matrix' }] }, u = world({ dev: [cargo(B, lives)] }); assert.match((await u.tell('deliver 2 survey drones to anna')).text, /Cargo Vessel FFFFFFFF takes/); await u.run(200); assert.deepEqual(flights(u), [Z, B]); assert.deepEqual(u.on(Z), ['survey_drone', 'survey_drone']); assert.deepEqual(plateMoves(u), []); assert.deepEqual(complaints(u), []);
+  const v = world({ dev: [cargo(B, { stowed_devices: [{ device_code: 'M', device_type: 'empty_replicant_matrix' }] })] }); assert.match((await v.tell('deliver 1 survey drone to anna')).text, /Surge Plate CCCCCCCC takes/); await v.run(120); assert.deepEqual(flights(v), []); assert.deepEqual(v.on(Z), ['survey_drone']);
+  assert.equal(carriers({}, [cargo(B, { own: true })]).length, 0, 'the vessel of the plan is no freighter'); assert.equal(carriers({}, [cargo(B, { cargo_used: 5 })]).length, 0, 'loaded with materials'); assert.equal(carriers({ place: B, freight: { [CARGO]: {} } }, [cargo(Z)]).length, 0, 'on its way with a transport'); assert.equal(carriers({ place: B, freight: { [CARGO]: {} } }, [cargo(B)]).length, 1, 'at the base drones come first');
+  const w = world({ dev: [cargo()] }); await w.tell('place an FTL beacon at ANNA-1'); await w.run(90); assert.ok(w.w.dev.some(d => d.device_type === 'ftl_beacon' && d.location === 'ANNA-1')); assert.deepEqual(flights(w), []);
 });
 
 test('Cargo Vessel: takes over a running order as soon as it is there, and the transporter goes back on its plate', async () => {

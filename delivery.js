@@ -7,13 +7,22 @@ const code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + c
 const piece = (t, n) => n + ' ' + M.typeName(t) + (n === 1 ? '' : 's');
 export const toGoText = open => Object.entries(open).filter(([, n]) => n > 0).map(([t, n]) => piece(t, n)).join(', ').replace(/, (?!.*, )/, ' and ');
 
-// A Cargo Vessel without a replicant takes up to 50 drones in its hold: each is stowed and deployed by itself. If the server refuses three times to load or fly it, it stays out and Surge Plates take over, until the next order.
+// A Cargo Vessel takes up to 50 drones in its hold, with or without a replicant aboard: each is stowed and deployed by itself. If the server refuses three times to load or fly it, it stays out and Surge Plates take over, until the next order.
+// The one the replicant of the plan lives in is left alone, and so is one with an Empty Replicant Matrix aboard, where a replicant is about to move in.
 const SOON = 3 * 60000; // Propulsors are in a hurry: a flight waits only for one that is printed within this time
-const holds = d => d.device_type === 'cargo_vessel' && !d.hosting_replicant && !(d.stowed_devices || []).some(x => /matrix/.test(x.device_type)), grounded = (p, d) => ((p.grounded || {})[code(d)] || 0) >= 3;
+export const holds = d => d.device_type === 'cargo_vessel', grounded = (p, d) => ((p.grounded || {})[code(d)] || 0) >= 3;
+const vacant = d => !(d.stowed_devices || []).some(x => x.device_type === 'empty_replicant_matrix'), usable = (p, d) => holds(d) && !d.own && vacant(d) && !grounded(p, d) && !(d.cargo_used > 0) && !((p.freight || {})[code(d)] && d.location !== p.place);
+// Drones come before materials: whether a Cargo Vessel has to stay ready, so that no transport may send it away. For a delivery under way, for Propulsors that are being printed, or for the replicant that moves in as soon as its matrix is there.
+export function keepsReady(p, d, devices, now) {
+  const c = code(d), k = p.divert, u = p.clone, home = p.place; if (!holds(d) || d.cargo_used > 0) return false; if (d.own || !vacant(d) || grounded(p, d) || (p.delivery || {}).carrier === c) return true;
+  if (k && k.star !== M.starOf(home) && k.status !== 'off_target' && !(k.likelihood <= 1) && k.eta - now > 70 * 60000) return true;
+  return !!u && !d.hosting_replicant && (u.goal ? u.goal === c : u.want === d.device_type) && devices.some(x => x.device_type === 'empty_replicant_matrix' && x.location === home && !x.travel && !x.stowed_in_device_code);
+}
+
 export const aboard = (d, carrier) => !!carrier && (d.attached_to_device_code === carrier || d.stowed_in_device_code === carrier);
 export const capacity = d => holds(d) ? d.stow_capacity || 50 : d.attach_capacity || 1;
 // Everything that could carry something between stars. Beacons go with a Surge Plate, that is faster, and so does a single Propulsor. Several Propulsors go together in a Cargo Vessel, because a plate takes only one.
-export const carriers = (p, devices, beacon = false) => devices.filter(d => can(d, 'surge', 'attach') && (!can(d, 'cradle') || (!beacon && holds(d) && !grounded(p, d) && (d.available_commands || ['travel']).includes('travel')))).sort((x, y) => capacity(y) - capacity(x));
+export const carriers = (p, devices, beacon = false) => devices.filter(d => can(d, 'surge', 'attach') && (!can(d, 'cradle') || (!beacon && usable(p, d) && (d.available_commands || ['travel']).includes('travel')))).sort((x, y) => capacity(y) - capacity(x));
 
 // What goes along: what hangs on a carrier of the order already, what the order picked elsewhere (fetch: code and type), then what was printed at the base since the order and has nothing to do yet. Never more than ordered.
 // Several orders share one carrier: p.delivery is being worked on, p.deliveries wait. Result: device code and the place it is meant for.

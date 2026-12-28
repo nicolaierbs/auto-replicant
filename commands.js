@@ -5,7 +5,7 @@ import { sum, amounts, richestSite, base, unassigned } from './planner.js';
 import { AUTO } from './automation.js';
 import { active as onTrail, underway, trailCommand } from './trail.js';
 import { frontIndex, assignment } from './printer.js';
-import { waitsFor, available, into, COPY_INTO } from './replicate.js';
+import { waitsFor, available, into, COPY_INTO, wantedHost, hostName } from './replicate.js';
 import { others, mainOnly, unitOf, view, vessel, upper } from './pilots.js';
 import { tourStatus, route, knownSystems, MAX_STARS, MIN_PER_LY } from './scout.js';
 import { KIT, RANGE, chosen, piece, pickDrones, footholdList, minerText, minimumText } from './foothold.js';
@@ -33,7 +33,7 @@ export const HELP = [
   'Scout: scout (your vessel visits all unexplored systems and scans them), scout ARAELAR and EELDUNYR, cancel scouting, systems (compares the scanned ones)',
   'Footholds: foothold ALUBIANA (your vessel takes an FTL Relay and drones there and sets them up), foothold ALUBIANA with 2 survey drones and 5 mining drones, next foothold (finds the system itself, scouts new stars if none is free), next foothold with 3 survey drones and 2 mining drones, then foothold ARAELAR (waits until the one under way is set up), foothold ARAELAR once a second replicant lives in the System Hub, NAME: foothold ALUBIANA (that replicant’s vessel flies), cancel foothold, cancel foothold ARAELAR, footholds (lists yours), keep at least 2 mining drones (no trip takes more away from a system), deliveries (lists what is on the way), deliver 3 survey drones and 5 mining drones to ALUBIANA (printed at your base, a Cargo Vessel or Surge Plate takes them there), deliver 2 mining drones from CERKEUS to ALUBIANA (moves ones you have), deliver a maintenance drone to ALUBIANA (goes on patrol there), place FTL beacons at HALPLON-4 and CERKEUS-3 (tell you when the locals ask for help), cancel delivery, cancel delivery to ALUBIANA',
   'Travel: stay (cancels a planned departure), NAME: travel to belt (another replicant, right after its running print), travel to belt, travel 7FC3A741 to planet 2',
-  'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), replicate into the new HEAVEN Vessel (a new replicant that can fly), cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
+  'Replicants: replicants, replicate (copies yours into the System Hub once it is printed), replicate into the new HEAVEN Vessel (a new replicant that can fly), replicate into the Cargo Vessel, cancel replicate, give AD4828C7 to NAME, give all mining drones to NAME, NAME: travel to planet 2',
   'Trail: follow the trail (your vessel follows the logs of “The Long Way Home” from system to system), trail (reads the last log), trail SOL (an earlier one), take the path to STAR (where a log leaves you a choice), stop at the research centre in DELTA (your replicant studies there on the way, which unlocks blueprints), cancel the stop, cancel trail (your vessel comes home)',
   'Sol: travel to Sol (teleports there, scans it, has the slingshot there repaired if it is worn, and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
@@ -73,6 +73,7 @@ export function describe(text, all) {
 }
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
+const grounds = e => e.rep.name + (e.host && e.host.device_type === 'cargo_vessel' ? ' lives in a Cargo Vessel, and that is kept for drones and materials.' : ' lives in a device that can’t fly between stars.');
 const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.helps, p.noHelp, p.scouting && [p.scouting.open, p.scouting.who], p.foothold && [p.foothold.star, p.foothold.kit, p.foothold.who], p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], p.observatory && [p.observatory.goal, p.observatory.finished], p.divert && [p.divert.object, p.divert.count], p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
@@ -86,7 +87,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
   const codes = (text.toUpperCase().match(/\b[0-9A-F]{8}\b/g) || []), device = c => devices.find(d => d.device_code === c) || s.remote.find(d => d.device_code === c), foreign = codes.find(c => !device(c)), far = codes.find(c => s.remote.some(d => d.device_code === c));
   const res = M.RES.find(r => new RegExp('\\b' + r.replace(/s$/, '') + 's?\\b').test(k)), pausedNote = p.on ? '' : ' The plan is paused, type “resume” to continue it.';
   // Who flies a foothold or a tour: the one named, otherwise whoever is free, otherwise another replicant with a vessel of its own
-  const flier = () => { const l = others(s), e = named.who; if (e && e !== E && !l.includes(e)) return { text: e.host && e.host.device_type === 'heaven_vessel' ? e.rep.name + ' may not use the devices of ' + E.rep.name + '. Type “share devices” first.' : e.rep.name + ' lives in a device that can’t fly between stars.' }; return e || pilot(p, s) || l[0] || E; };
+  const flier = () => { const l = others(s), e = named.who; if (e && e !== E && !l.includes(e)) return { text: e.host && e.host.device_type === 'heaven_vessel' ? e.rep.name + ' may not use the devices of ' + E.rep.name + '. Type “share devices” first.' : grounds(e) }; return e || pilot(p, s) || l[0] || E; };
   const act = (code, b) => sp.act('POST', '/devices/' + code, b), name = d => M.typeName(d.device_type) + ' ' + d.device_code;
   if (foreign) return { text: 'You have no device ' + foreign + '. Type “devices” to see them all.' };
   if (far && !/^why\b|decision/.test(k)) return { text: name(device(far)) + ' is out of control range. One of your replicants has to be in its system, or connected to it through FTL relays.' };
@@ -154,7 +155,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (x && x.base && parsed.printJob) { for (const [t, n] of Object.entries(parsed.what)) for (let i = 0; i < n; i++) await planner.addPrint(t); return { text: toGoText(parsed.what) + ' added to the print list.' + (p.on ? '' : pausedNote) }; }
     if (parsed.from === parsed.star) return { text: 'They are in ' + parsed.star + ' already.' };
     if (!x || (x.base && !parsed.from) || !x.network.length) return { text: parsed.star + (x && x.base ? ' is your base, and new drones are printed there already.' : ' has no foothold of yours yet. Type “foothold ' + parsed.star + '” to set one up.') };
-    delete p.grounded; const [carrier] = carriers(p, [...devices, ...s.remote]); if (!carrier) return { text: 'That needs a Surge Plate, and you have none. Type “print surge plate”.' };
+    delete p.grounded; for (const d of devices) if (d.device_type === 'cargo_vessel') delete p.pinned[d.device_code]; const [carrier] = carriers(p, [...devices, ...s.remote]); if (!carrier) return { text: 'That needs a Surge Plate, and you have none. Type “print surge plate”.' };
     const belt = (M.stations(await sp.get('/locations/' + parsed.star).catch(() => null)).find(q => q.belt) || {}).code; if (!belt) return { text: 'I know no belt in ' + parsed.star + ', so there is nowhere to set the drones down.' };
     const before = orders(p).find(q => q.star === parsed.star), a = before || { star: parsed.star, goal: belt, home, open: {}, delivered: {}, carrier: null, borrowed: [], since: sp.now() }, printJob = [], shareNote = !before && p.delivery ? ' The delivery to ' + p.delivery.star + ' shares the Surge Plate with it.' : ''; let already = 0; const register = () => { if (!before) p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a; };
     if (parsed.from) { // Existing drones from another system: first those with nothing to do there
@@ -245,7 +246,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const gone = away(p) || underway(p), helper = who !== E ? who : gone && named.who !== E ? others(s).find(e => !(p.helps || {})[e.code]) : null;
     if (helper) {
       const n = helper.rep.name, f = missing(h, L.inv), what = n + ' flies to ' + h.place + ' and hands over ' + amounts(h.needs) + ' for “' + h.title + '”' + (amount(f) ? ' as soon as the materials are there. ' + amounts(f) + ' still ' + (amount(f) === 1 ? 'has' : 'have') + ' to come' : '') + '.' + (h.reward ? ' You get ' + h.reward + '.' : '');
-      if (!canHelp(helper)) return { text: n + ' lives in a device that can’t fly there.' }; if (h.devices.length) return { text: '“' + h.title + '” also asks for devices, look at the message about it.' };
+      if (!canHelp(helper)) return { text: grounds(helper) }; if (h.devices.length) return { text: '“' + h.title + '” also asks for devices, look at the message about it.' };
       if (!ok) return { text: what + ' You can’t take it back.', question: 'Hand over' };
       if (p.assist === des) p.assist = null; for (const c of Object.keys(p.helps || {})) if (p.helps[c] === des) delete p.helps[c]; (p.helps ??= {})[helper.code] = des; delete (p.departures || {})[helper.code]; sp.save(); return { text: what + ' Now: ' + helpStatus(p, s, helper.code) + '. Type “cancel complete” to call it off.' + pausedNote };
     }
@@ -262,12 +263,12 @@ export async function execute(raw, { sp, planner, ok = false }) {
   }
   if (/^(?:stop|cancel|end) (?:the )?(?:replicat\w*|clon\w*)$/.test(k)) { const z = p.clone; p.clone = null; sp.save(); return { text: z ? 'Your replicant will not be copied.' : 'No copy is planned.' }; }
   if (/^(replicate|clone (me|myself|my replicant|nico\S*))\b/.test(k) || COPY_INTO.test(k)) {
-    const want = !codes[0] && /\bvessel\b/.test(k) ? 'heaven_vessel' : null;
+    const want = codes[0] ? null : wantedHost(k);
     const z = codes[0] && device(codes[0]); if (z && !(z.features || []).includes('cradle')) return { text: name(z) + ' can’t house a replicant. That takes a System Hub, a Matrix Container or a vessel.' };
     if (z && s.all.some(e => e.rep.hosted_device_code === z.device_code)) return { text: 'A replicant already lives in ' + name(z) + '.' };
     const open = ['empty_replicant_matrix', ...(z ? [] : [want || 'system_hub'])].filter(t => !(t === 'system_hub' ? devices.some(d => d.device_type === t) : available(p, s, t)) && !p.prints.includes(t) && !s.running.some(x => x.type === t)); if (open.length) return { text: 'That also takes ' + open.map(t => 'a new ' + M.typeName(t)).join(' and ') + '. Type “print ' + M.typeName(open[0]).toLowerCase() + '” first.' };
-    const where = z ? name(z) : want ? 'the new HEAVEN Vessel' : 'the System Hub'; if (!ok) return { text: 'Copy ' + E.rep.name + ' into ' + where + '? The new replicant stays for good, and the matrix is used up.', question: 'Replicate' };
-    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.clone = { goal: z ? z.device_code : null, ...(want ? { want } : {}), since: sp.now() }; sp.save();
+    const where = z ? name(z) : hostName(want); if (!ok) return { text: 'Copy ' + E.rep.name + ' into ' + where + '? The new replicant stays for good, and the matrix is used up.', question: 'Replicate' };
+    if (unassigned(p) && !p.reason) Object.assign(p, { on: true, place: p.place || s.place }); p.clone = { goal: z ? z.device_code : null, ...(want ? { want } : z && /_vessel$/.test(z.device_type) ? { want: z.device_type } : {}), since: sp.now() }; sp.save();
     return { text: E.rep.name + ' will be copied into ' + where + ', ' + waitsFor(p, s) + '. Type “cancel replicate” to call it off.' + pausedNote };
   }
   if (/^(?:stop|cancel|end) (?:the )?(?:galactic )?observatory(?: move| trip| search)?$/.test(k)) { const u = p.observatory; if (!u || u.finished) return { text: 'No order for a Galactic Observatory is running.' }; if (u.borrowed) Object.assign(u, { finished: true, carrier: null }); else p.observatory = null; sp.save(); return { text: 'The Galactic Observatory stays where it is. Folding, a flight or a search that has started still finishes.' }; }
@@ -414,7 +415,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
       if (d.device_code !== E.rep.hosted_device_code) { if (pinned && !ok) return { text: 'Move ' + name(d) + '? ' + pinned, question: 'Move anyway' }; const r = await act(d.device_code, { command: 'travel', destination: goal }); planner.self(d.device_code); return { text: name(d) + ' is on its way to ' + goal + (r && r.arrives_at ? ', arriving ' + clock(Date.parse(r.arrives_at)) : '') + '.' }; }
     }
     if (!codes.length && who !== E) { // another replicant flies with the device it lives in
-      const w = who.host, n = who.rep.name, ship = !w || w.device_type === 'heaven_vessel', trip = '/replicants/' + who.code + '/travel';
+      const w = who.host, n = who.rep.name, ship = !w || /_vessel$/.test(w.device_type), trip = '/replicants/' + who.code + '/travel';
       if (ship && who.rep.printing) { // it can't leave while it prints, so it leaves right after that
         const when = ' as soon as the ' + M.typeName(who.rep.printing.device_type) + ' on its vessel is printed, at ' + clock(Date.parse(who.rep.printing.completes_at)) + '.'; if (!ok) return { text: n + ' departs to ' + goal + when, question: 'Depart' };
         planner.manual(trip, { destination: goal }); (p.departures ??= {})[who.code] = goal; sp.save(); return { text: n + ' departs to ' + goal + when + ' Type “' + n + ': stay” to call it off.' + pausedNote };

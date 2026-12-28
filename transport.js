@@ -1,17 +1,19 @@
 // Transports between places and requests by other species. Acts through the planner, only with devices that carry cargo.
 import * as M from './dashboard/model.js';
-import { taken } from './delivery.js';
+import { taken, holds, grounded } from './delivery.js';
 import { others } from './pilots.js';
 
 const LOW = 10; // less is not worth a flight
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const amount = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
-// A Cargo Vessel has a hold for materials too, but it carries drones or houses a replicant, so no transport may send it away
-export const isTransporter = d => (d.features || []).includes('transport') && !(d.features || []).includes('cradle') && !d.stowed_in_device_code;
+// A Cargo Vessel has a hold for materials too. It takes them only while no drones are aboard and nothing needs it (busy, set by the plan from keepsReady), and Cargo Freighters go first, because they are faster and take more.
+const cradle = d => (d.features || []).includes('cradle'), empty = d => !(d.stowed_devices || []).some(x => x.device_type !== 'replicant_matrix');
+export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code && (!cradle(d) || (holds(d) && !d.busy && empty(d)));
+export const freightersFirst = l => [...l].sort((a, b) => cradle(a) - cradle(b));
 // Whether a carrier is needed for the System Hub or the Galactic Observatory, and for which. With “later” also while it still has to pick up its own transporter again.
 export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : null;
 // What moves when a transporter travels: itself or the Surge Plate it hangs on. If the carrier holds anything else, it is left alone (null).
-export const move = (d, devices) => { if (!d.attached_to_device_code) return d; const t = devices.find(x => x.device_code === d.attached_to_device_code); return t && (t.attached_devices || []).length < 2 ? t : null; };
+export const move = (d, devices) => { if (!d.attached_to_device_code) return d; const t = devices.find(x => x.device_code === d.attached_to_device_code); return t && !cradle(t) && (t.attached_devices || []).length < 2 ? t : null; };
 export const interstellar = (d, devices) => ((move(d, devices) || {}).features || []).includes('surge');
 // Only what has a surge drive or hangs on one flies between stars
 export const canReach = (d, devices, ...places) => { const z = move(d, devices); return !!z && (interstellar(d, devices) || places.every(o => M.starOf(o) === M.starOf(z.travel ? z.travel.final_destination || z.travel.destination : z.location))); };
@@ -44,29 +46,40 @@ export function resupply(planner, s, from, placeInfo, storage = s.L.inv[from], o
 
 // One step for each transporter: deliver, choose an order, fly there or load and set off
 export async function runTransports(planner, s, now, priority) {
-  const p = planner.p, all = s.devices.filter(d => isTransporter(d) && move(d, s.devices)), storage = {}, loaded = new Set(), act = async (c, x, a) => { planner.movedAt[c] = now; await planner.sp.act('POST', '/devices/' + c, x, 'Transport from ' + a.from + ' to ' + a.to); };
+  const p = planner.p, all = freightersFirst(s.devices.filter(d => isTransporter(d) && move(d, s.devices))), storage = {}, loaded = new Set(), act = async (c, x, a) => { planner.movedAt[c] = now; await planner.sp.act('POST', '/devices/' + c, x, 'Transport from ' + a.from + ' to ' + a.to); };
   const fly = async (d, goal, a) => { planner.movedAt[d.device_code] = now; await act(move(d, s.devices).device_code, { command: 'travel', destination: goal }, a); };
   for (const c of Object.keys(p.freight)) { const f = p.freight[c]; if ([...s.devices, ...s.remote].some(d => d.device_code === c)) delete f.dismissed; else if (!s.present) delete f.dismissed; else if (now - (f.dismissed ??= now) > 600000) delete p.freight[c]; } // briefly not reported does not mean lost
-  for (const d of all) {
-    const c = d.device_code, z = move(d, s.devices); if (d.travel || z.travel || d.status !== 'idle' || z.status !== 'idle' || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000) continue;
+  const release = c => { delete p.freight[c]; for (const a of p.transports) if (a.remote && a.codes.includes(c)) a.open = {}; };
+  for (const d of s.devices) if (d.busy) release(d.device_code); // a Cargo Vessel that is needed for something else by now
+  const step = async d => {
+    const c = d.device_code, z = move(d, s.devices); if (d.travel || z.travel || d.status !== 'idle' || z.status !== 'idle' || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && (p.delivery || {}).carrier === c)) return;
     const f = p.freight[c]; let a = f && p.transports.find(x => x.id === f.job);
     if (d.cargo_used > 0) {
-      if (!a || !canReach(d, s.devices, a.to)) continue; // loaded or detached by hand: do not touch
-      if (d.location !== a.to) { await fly(d, a.to, a); continue; }
-      await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null;
+      if (!a || !canReach(d, s.devices, a.to)) return; // loaded or detached by hand: do not touch
+      if (holds(d) && grounded(p, d) && d.location === a.from) { await act(c, { command: 'deposit_resources' }, a); if (!a.remote) plus(a.open, f.l || {}); return release(c); } // it can’t fly, so the materials go back
+      if (d.location !== a.to) { await fly(d, a.to, a); return; }
+      await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null; if (cradle(d)) return; // whether it is needed for something else is decided anew
     }
-    if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; continue; } // a drone is about to be attached to it
-    if (largeLoad(p, z.device_code) && !(a && amount(a.open))) { delete p.freight[c]; continue; } // the carrier is needed for something large
+    if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; return; } // a drone is about to be attached to it
+    if (largeLoad(p, z.device_code) && !(a && amount(a.open))) { delete p.freight[c]; return; } // the carrier is needed for something large
     const promised = x => all.filter(y => y.device_code !== c && (p.freight[y.device_code] || {}).job === x.id && !(y.cargo_used > 0) && !loaded.has(y.device_code)).reduce((n, y) => n + y.cargo_capacity, 0);
     if (!a || !amount(a.open) || !canReach(d, s.devices, a.from, a.to)) a = p.transports.find(x => amount(x.open) > promised(x) && (!x.codes || x.codes.includes(c)) && canReach(d, s.devices, x.from, x.to));
-    if (!a) { delete p.freight[c]; continue; }
+    if (!a) { delete p.freight[c]; return; }
     p.freight[c] = { job: a.id, l: null };
-    if (d.location !== a.from) { await fly(d, a.from, a); continue; }
+    if (d.location !== a.from) { await fly(d, a.from, a); return; }
     const here = storage[a.from] ||= { ...(s.L.inv[a.from] || {}) }; if (a.remote) a.open = resupply(planner, s, a.from, d.cargo_capacity, here, a); // demand and stock have changed since departure
     const l = cargoLoad(a.open, here, d.cargo_capacity, a.to === s.here ? priority : {});
-    if (!amount(l)) { planner.decision('Transport from ' + a.from + ' to ' + a.to + ' ends early', a.remote ? 'Not enough is there yet' : 'Nothing is left there of ' + amounts(a.open)); a.open = {}; delete p.freight[c]; continue; }
+    if (!amount(l)) { planner.decision('Transport from ' + a.from + ' to ' + a.to + ' ends early', a.remote ? 'Not enough is there yet' : 'Nothing is left there of ' + amounts(a.open)); a.open = {}; delete p.freight[c]; return; }
     await act(c, { command: 'collect_resources', resources: l }, a); loaded.add(c); p.freight[c].l = l; for (const r in l) { here[r] -= l[r]; a.open[r] -= l[r]; } planner.sp.save();
     await fly(d, a.to, a);
+  };
+  for (const d of all) {
+    if (!cradle(d)) { await step(d); continue; } const c = d.device_code;
+    // It is not known yet whether the server lets a Cargo Vessel fly without a replicant. After three refusals the others go on without it.
+    try { await step(d); } catch (e) {
+      if (planner.sp.outage() || e.status === 429 || grounded(p, d)) throw e; const k = (p.grounded ??= {})[c] = ((p.grounded || {})[c] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
+      if (!Object.values((p.freight[c] || {}).l || {}).some(n => n > 0)) release(c); planner.note('Cargo Vessel ' + c + ' takes no materials, the server refused three times: ' + e.message + '.' + (d.hosting_replicant ? '' : ' It tries again once a replicant lives in it.'));
+    }
   }
   const finished = p.transports.filter(a => !amount(a.open) && !Object.values(p.freight).some(f => f.job === a.id));
   if (finished.length) { p.transports = p.transports.filter(a => !finished.includes(a)); for (const a of finished) if (!a.remote || amount(a.delivered)) planner.decision('Transport finished: ' + (amounts(a.delivered) || 'nothing') + ' brought from ' + a.from + ' to ' + a.to, a.gather ? 'All materials are gathered at your base' : a.remote ? 'The print list or your goals needed it' : 'The order is complete'); }

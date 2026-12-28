@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
+import { keepsReady } from '../delivery.js';
 import { isFreeText } from '../advisor.js';
 import { ready } from '../next-foothold.js';
 import { bringHome } from '../automation.js';
@@ -179,4 +180,29 @@ test('auto help: after a handover whose reply was lost the vessel still comes ba
 test('auto help: salvaged material in the base system is still brought home while a request is being supplied', () => {
   const s = { L: { inv: { 'HOME-2': { structural: 90 } } }, here: B, devices: [{ device_code: 'T1', device_type: 'cargo_freighter', features: ['surge', 'transport'], location: B }], remote: [] }, order = help => { const p = { pinned: {}, helpRequests: {}, finds: { X: { place: 'HOME-2' } }, dropped: [], auto: {}, freight: {}, lastTransportId: 1, transports: [{ id: 1, from: B, to: 'BERTA-1', open: { structural: 5 }, ...(help ? { help: EVT } : {}) }] }; bringHome({ p, decision() {} }, s); return p.transports.length; };
   assert.equal(order(true), 2); assert.equal(order(false), 1, 'an order by the user comes first');
+});
+
+// The Cargo Vessel carries materials as well, while nothing else needs it
+const CV = 'CA000001', cargoVessel = (place = B, more = {}) => ['cargo_vessel', place, { device_code: CV, features: ['surge', 'cruise', 'system_scan', 'mine', 'cradle', 'print', 'census', 'attach', 'transport'], stow_capacity: 50, attach_capacity: 3, cargo_capacity: 200, cargo_used: 0, available_commands: ['travel'], ...more }], LINK = ['ftl_relay', 'BERTA-2-L4', { status: 'relaying' }], FREIGHTER = ['cargo_freighter', B, { features: ['surge', 'cruise', 'transport'], cargo_capacity: 500, cargo_used: 0 }], ZB = 'BERTA-BELT-1';
+const hauls = async (dev, there, more = () => {}) => { const u = world({ dev: [LINK, ...dev] }); u.w.supplies[ZB] = { structural: there }; Object.assign(u.planner.p.auto, { supply: true, gather: true }); await u.know(Z); await more(u); return u; };
+test('Cargo Vessel: fetches materials from another system, again and again until nothing is left', async () => {
+  const u = await hauls([cargoVessel()], 350); await u.run(60); assert.deepEqual(u.w.loads, [[ZB, { structural: 200 }], [ZB, { structural: 150 }]]); assert.equal(u.w.store.structural, 350); assert.equal(u.w.dev.find(d => d.device_code === CV).location, B); assert.deepEqual([u.planner.p.transports, u.planner.p.freight], [[], {}]); calm(u);
+  const v = await hauls([cargoVessel(B, { hosting_replicant: { replicant_code: 'X' }, stowed_devices: [{ device_code: 'M', device_type: 'replicant_matrix' }] })], 100); await v.run(30); assert.equal(v.w.store.structural, 100, 'with a replicant aboard too'); calm(v);
+});
+test('Cargo Vessel: the Cargo Freighter goes first, and an order by the user takes both', async () => {
+  const u = await hauls([cargoVessel(), FREIGHTER], 400); await u.run(30); assert.deepEqual(u.w.loads, [[ZB, { structural: 400 }]]); assert.deepEqual(u.flights('cargo_vessel'), []);
+  const v = world({ dev: [LINK, cargoVessel(), FREIGHTER] }); v.w.supplies[ZB] = { structural: 700 }; assert.match((await v.tell('transport 700 structural from BERTA-BELT-1 to belt')).text, /Cargo Vessel CA000001/); await v.run(30); assert.deepEqual(v.w.loads.map(x => x[1].structural).sort(), [200, 500]); assert.equal(v.w.store.structural, 700); calm(v);
+});
+test('Cargo Vessel: stays ready for Propulsors, for its replicant and with drones aboard', async () => {
+  const still = async (change, more = {}) => { const u = await hauls([cargoVessel(B, more)], 300, change); await u.run(12); assert.deepEqual(u.flights('cargo_vessel'), []); assert.deepEqual(u.w.loads, []); return u; };
+  const rock = { object: 'BERTA-OBJ-1', star: Z, eta: Date.parse('2026-01-01T16:00:00Z'), status: 'active', likelihood: 100 }, d = { device_code: CV, device_type: 'cargo_vessel', cargo_used: 0 }, p = { place: B, divert: rock }, now = rock.eta - 3 * 3600000;
+  assert.equal(keepsReady(p, d, [], now), true); assert.equal(keepsReady(p, d, [], rock.eta - 60 * 60000), false, 'nothing flies there any more'); assert.equal(keepsReady({ ...p, divert: { ...rock, status: 'off_target' } }, d, [], now), false); assert.equal(keepsReady({ ...p, divert: { ...rock, star: 'HOME' } }, d, [], now), false, 'they fly there by themselves'); assert.equal(keepsReady(p, { ...d, cargo_used: 9 }, [], now), false, 'first it unloads');
+  const matrix = { device_type: 'empty_replicant_matrix', location: B }, copy = { place: B, clone: { goal: null, want: 'cargo_vessel' } }; assert.equal(keepsReady(copy, d, [], now), false, 'the matrix is still being printed'); assert.equal(keepsReady(copy, d, [matrix], now), true); assert.equal(keepsReady({ ...copy, clone: { goal: null, want: 'heaven_vessel' } }, d, [matrix], now), false);
+  await still(u => { u.planner.p.delivery = { star: 'X', goal: 'X-BELT-1', home: B, open: { survey_drone: 1 }, fetch: {}, delivered: {}, carrier: CV, borrowed: [], since: u.w.t }; }); await still(() => {}, { stowed_devices: [{ device_code: 'S', device_type: 'survey_drone' }] });
+});
+test('Cargo Vessel: if the server does not let it fly without a replicant, materials go back and the others carry on', async () => {
+  const no = u => { u.w.refused = (b, d) => !!d && d.device_type === 'cargo_vessel' && b.command === 'travel'; };
+  const u = await hauls([cargoVessel(ZB), FREIGHTER], 300, no); u.w.dev.find(d => d.device_type === 'cargo_freighter').travel = { destination: B, final_destination: B, arrives_at: iso(u.w.t + 40000) }; await u.run(60);
+  assert.equal(u.w.store.structural, 300); assert.equal(u.w.dev.find(d => d.device_code === CV).cargo_used, 0); assert.ok(u.planner.p.on); assert.equal(u.planner.p.grounded[CV], 3); assert.ok(u.planner.p.log.some(x => /^Cargo Vessel CA000001 takes no materials, the server refused three times: refused\. It tries again once a replicant lives in it\.$/.test(x.text)));
+  const v = await hauls([cargoVessel()], 300, no); await v.run(60); assert.equal(v.planner.p.grounded[CV], 3); assert.deepEqual(v.w.loads, []); assert.deepEqual([v.planner.p.transports, v.planner.p.freight], [[], {}]);
 });

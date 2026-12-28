@@ -3,7 +3,7 @@
 import { chosen } from './foothold.js';
 import { taken } from './delivery.js';
 import * as M from './dashboard/model.js';
-import { amount, amounts, free as freeAt, incoming, missing, isTransporter, canReach, interstellar, resupply, move, largeLoad } from './transport.js';
+import { amount, amounts, free as freeAt, incoming, missing, isTransporter, canReach, interstellar, resupply, move, largeLoad, freightersFirst } from './transport.js';
 import { hubs, upkeepStatus } from './upkeep.js';
 import { running } from './hub-move.js';
 import { frontIndex, choose } from './printer.js';
@@ -18,7 +18,7 @@ export const AUTO = [
   ['salvaging', 'auto salvage', 'Spare Mining Drones empty new salvage sites'],
   ['awake', 'stay awake', 'Your Mac stays awake while materials for the print list are being searched for, mined or fetched'],
   ['fetch', 'auto transport', 'Salvaged material is brought to your base, except what a species has asked for'],
-  ['supply', 'auto supply', 'What your print list and goals lack is fetched from your other star systems, by a Cargo Freighter or a Transport Hauler on a Surge Plate'],
+  ['supply', 'auto supply', 'What your print list and goals lack is fetched from your other star systems, by a Cargo Freighter, a Transport Hauler on a Surge Plate or a Cargo Vessel that has no drones to carry'],
   ['gather', 'consolidate', 'Everything else in your other star systems is brought to your base too, except what a species has asked for and the upkeep stock of your System Hubs. What your print list and goals lack comes first'],
   ['maintain', 'auto upkeep', 'Your System Hubs keep Structural and Carbon in stock and a Maintenance Drone on patrol in their system'],
   ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones'],
@@ -131,7 +131,7 @@ export function supply(planner, s) {
   const p = planner.p; if (!p.auto.supply) { for (const a of p.transports) if (a.remote) a.open = {}; return; } // what is loaded still gets delivered
   const network = new Set(s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && running(d)).map(d => M.starOf(d.location))); // elsewhere, such as at Sol, nobody could steer a transporter
   const places = Object.keys(s.L.inv).filter(o => M.starOf(o) !== M.starOf(s.here) && network.has(M.starOf(o)) && !hubPlaces.includes(o) && !p.dropped.includes(o) && !Object.values(p.helpRequests).some(h => !h.settled && h.place === o)); if (!places.length) return;
-  for (const d of s.devices) {
+  for (const d of freightersFirst(s.devices)) {
     const c = d.device_code; if (!isTransporter(d) || !interstellar(d, s.devices) || d.travel || d.status !== 'idle' || d.cargo_used > 0 || p.pinned[c] || p.freight[c] || largeLoad(p, move(d, s.devices).device_code) || taken(p, s.devices, move(d, s.devices).device_code)) continue;
     if (p.transports.some(a => a.remote ? a.codes.includes(c) : amount(a.open) && (!a.codes || a.codes.includes(c)))) continue; // orders by the user come first
     const first = planner.levels(s)[0] || {}, present = incoming(p, s.here), lacking = (l, m) => Object.fromEntries(M.RES.map(r => [r, Math.min(l[r] || 0, Math.max(0, Math.ceil(m[r] || 0) - (present[r] || 0)))])), all = planner.levels(s).at(-1) || {}, urgent = l => amount(lacking(l, first)), needed = l => amount(lacking(l, all));

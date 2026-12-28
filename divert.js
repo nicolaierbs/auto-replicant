@@ -33,7 +33,7 @@ export function needsVessel(p, s) {
 // An empty vessel at the base has a printer of its own
 // A Cargo Vessel prints along too, but not while several Propulsors wait for it to fly them to another system
 const toFly = (s, k) => M.starOf(s.here) !== k.star && s.devices.filter(d => d.device_type === T && loose(d) && d.location === s.here).length > 1;
-const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && !(d.device_type === 'cargo_vessel' && toFly(s, k)) && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !s.all.some(e => e.rep.hosted_device_code === code(d))) : null;
+const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && !(d.device_type === 'cargo_vessel' && toFly(s, k)) && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !d.own && (d.device_type === 'cargo_vessel' || !s.all.some(e => e.rep.hosted_device_code === code(d)))) : null;
 
 // What comes next: { text }, with scan, act, order or finished if something is to be done
 export function nextDivert(p, s, now) {
