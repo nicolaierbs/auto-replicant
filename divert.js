@@ -120,8 +120,24 @@ export function nextDivert(p, s, now, k = p.divert) {
 function recall(p, s, k, now) {
   const extra = surplus(p, s, k, now);
   for (const a of orders(p)) if (a.goal === k.object) Object.assign(a, { star: a.home, goal: a.home, open: { [T]: s.devices.filter(d => d.device_type === T && aboard(d, a.carrier)).length }, fetch: {} });
+  drop(p); clear(p, extra);
+}
+// Orders for Propulsors with nothing left to bring and no carrier under way
+function drop(p) {
   p.deliveries = (p.deliveries || []).filter(a => a.what !== T || a.open[T] > 0 || a.carrier); if (p.delivery && p.delivery.what === T && !p.delivery.open[T] && !p.delivery.carrier && !(p.delivery.borrowed || []).length) p.delivery = null;
-  clear(p, extra);
+}
+// How many Propulsors are missing on top of those that push already, null if that can't be told. A reading can be half an hour old, so what they have pushed since then counts too. Those there push until the end, new ones only from about an hour from now.
+export function lacking(o, read, eta, now) {
+  const all = o.current_thrust_per_hour, each = all / o.active_propulsors, left = (eta - now) / HOUR; if (!(each > 0) || !(left > 0)) return null;
+  const since = read ? Math.min(HOUR, Math.max(0, now - read)) / HOUR : 0, rest = o.required_strength * (o.impact_likelihood ?? 100) / 100 - all * since - all * left * SHARE;
+  return rest <= 0 ? 0 : left > 1 ? Math.ceil(rest / (each * (left - 1) * SHARE)) : null;
+}
+// Those that push already are enough: what is aboard still goes there, the rest is not printed for it and stays at the base for the next one
+function trim(planner, s, k, now, pushing) {
+  const p = planner.p, mine = orders(p).filter(a => a.goal === k.object), loaded = a => propulsors(s).filter(d => aboard(d, a.carrier)), away = propulsors(s).filter(d => d.location === k.object || (d.travel && belongs(p, d) === k.object) || mine.some(a => aboard(d, a.carrier))), count = Math.max(pushing, away.length), fewer = k.count - count; if (fewer <= 0) return;
+  k.count = count; for (const a of mine) { const l = loaded(a); Object.assign(a, { open: { [T]: l.length }, fetch: {} }, l.length ? {} : { star: a.home, goal: a.home }); }
+  for (const d of propulsors(s)) if (d.delivery === k.object && !away.includes(d)) d.delivery = null; // free for the next one at once
+  drop(p); clear(p, Math.min(fewer, surplus(p, s, null, now))); planner.decision(k.object + ' needs no more Propulsors', (pushing === 1 ? 'The one there pushes' : 'The ' + pushing + ' there push') + ' it aside in time'); planner.sp.save();
 }
 // Called off or over: the automation leaves that asteroid alone from then on
 export function cancelDivert(planner, s, k = planner.p.divert) { const p = planner.p; if (!k) return null; recall(p, s, k, planner.sp.now()); setPushes(p, pushes(p).filter(x => x !== k)); p.noDivert = [...new Set([...(p.noDivert || []), k.object])]; planner.sp.save(); return k; }
@@ -167,8 +183,9 @@ export async function divert(planner, s, now, k = planner.p.divert) {
   const end = sp.d.events.find(e => /^system\.object_(diverted|impacted)$/.test(e.event) && (e.payload || {}).object_designation === k.object); if (end) return over(/diverted/.test(end.event) ? k.object + ' has missed ' + k.target + ', it was diverted' : k.object + ' has hit ' + k.target, 'The game server reported it');
   const place = await sp.get('/locations/' + k.object).catch(e => { if (e.status === 404) return null; throw e; }), o = (place || {}).object; if (!place) return over(k.object + ' is no longer in ' + k.star, 'Its impact was due'); if (now > k.eta + OVERDUE) return over(k.object + ' is two days overdue', 'The game server has not said how it ended');
   if (o) {
-    Object.assign(k, { eta: Date.parse(o.impact_eta) || k.eta, status: o.status, likelihood: o.impact_likelihood }); const hours = (k.eta - now) / HOUR - 1, each = o.current_thrust_per_hour / o.active_propulsors;
-    if (each > 0 && hours > 0 && !k.fixed && k.status !== 'off_target') { const need = Math.min(MOST, Math.ceil(o.required_strength * (o.impact_likelihood ?? 100) / 100 / (each * hours * SHARE)), k.auto ? propulsors(s).filter(d => belongs(p, d) === k.object).length + arrivals(p, s, now, ahead(p, s, k, now)).filter(t => t < k.eta - LAST).length : MOST); if (need > k.count) { k.count = need; planner.decision(k.object + ' needs ' + piece(need), 'Each one pushes with ' + Math.round(each * 10) / 10 + ' an hour, and ' + Math.round(hours) + ' hours are left'); } }
+    Object.assign(k, { eta: Date.parse(o.impact_eta) || k.eta, status: o.status, likelihood: o.impact_likelihood }); const more = k.fixed || k.status === 'off_target' ? null : lacking(o, (sp.d.responses['/locations/' + k.object] || {}).t, k.eta, now);
+    if (more > 0) { const need = Math.min(MOST, o.active_propulsors + more, k.auto ? propulsors(s).filter(d => belongs(p, d) === k.object).length + arrivals(p, s, now, ahead(p, s, k, now)).filter(t => t < k.eta - LAST).length : MOST); if (need > k.count) { k.count = need; planner.decision(k.object + ' needs ' + piece(need), 'Each one pushes with ' + Math.round(o.current_thrust_per_hour / o.active_propulsors * 10) / 10 + ' an hour, and ' + Math.round((k.eta - now) / HOUR) + ' hours are left'); } }
+    if (more === 0) trim(planner, s, k, now, o.active_propulsors);
   }
   if (s.costs[T] && !k.known) { k.known = true; if (k.tries.length) planner.decision('Propulsors can be printed now', 'Their blueprint came after the scan of ' + k.star); sp.save(); }
   // One delivery per asteroid, with everything it still lacks: so the asteroid that hits first gets every new Propulsor until it has enough

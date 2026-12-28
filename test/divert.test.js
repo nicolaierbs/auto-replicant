@@ -8,7 +8,7 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
-import { nextDivert, pushes, outlook, arrange, parseReserve } from '../divert.js';
+import { nextDivert, pushes, outlook, arrange, parseReserve, lacking, addDivert } from '../divert.js';
 import { assignedDevices, nextDelivery, rotate, keepsReady } from '../delivery.js';
 import { setsOut } from '../shop.js';
 import { printRuns } from '../dashboard/model.js';
@@ -73,7 +73,7 @@ function world({ unlocks = 'empty', cruise = false, known = false, vessel = fals
 
 test('divert: the new vessel scans as soon as it is printed, the matrix waits for that, then Propulsors get printed first, fly on a plate and push', async () => {
   const u = world(), { w, tell } = u; await tell('plan'); assert.match((await tell('recommendations')).text, /TESTA-OBJ-1, is on its way to TESTA-2.*may unlock them.*lasting mining bonus/);
-  const r = await tell('divert testa-obj-1'); assert.match(r.text, /TESTA-OBJ-1 hits TESTA-2 on Friday at 16:00\. You can’t print Propulsors yet.*4 get printed first.*waits for a vessel to scan TESTA.*new HEAVEN Vessel does it as soon as it is printed/); assert.ok(!r.question);
+  const r = await tell('divert testa-obj-1 with 4 propulsors'); assert.match(r.text, /TESTA-OBJ-1 hits TESTA-2 on Friday at 16:00\. You can’t print Propulsors yet.*4 get printed first.*waits for a vessel to scan TESTA.*new HEAVEN Vessel does it as soon as it is printed/); assert.ok(!r.question);
   assert.match((await tell('plan')).text, /Divert TESTA-OBJ-1 from TESTA-2: waits for a vessel/); assert.ok(!/OBJ/.test((await tell('recommendations')).text), 'it is ordered already'); await u.advance(); assert.equal(w.post.length, 0);
   await u.until(() => w.known); assert.equal(w.post[0], NEW + ' system_scan'); assert.equal(w.post.length, 1, 'the Autofactory waits for the scan'); await u.until(() => u.times('enqueue_print') >= 2);
   assert.deepEqual(w.post.slice(1, 3).sort(), [FA + ' enqueue_print propulsor', NEW + ' enqueue_print propulsor'].sort()); assert.equal(u.times('empty_replicant_matrix'), 0); assert.match(u.text(), /Propulsors can be printed now/);
@@ -118,7 +118,7 @@ test('divert: restarts, lost replies and a refusing vessel do no harm', async ()
     const u = world(), { w, tell } = u; w.lose = lose; await tell('plan'); await tell('divert the asteroid'); for (let i = 0; i < 1800 && u.planner.p.divert; i++) { await u.advance(); if (!lose) u.restart(); } assert.equal(u.planner.p.divert, null, lose || 'restart'); assert.equal(w.rock.status, 'off_target', lose || 'restart'); assert.ok(u.times('enqueue_print propulsor') <= 5, lose + ' ' + u.times('enqueue_print propulsor')); assert.ok(!w.gone);
   }
   const q = world(); q.w.quiet = true; await q.tell('plan'); await q.tell('divert the asteroid'); await q.until(() => q.times('enqueue_print propulsor') >= 2, 70); assert.equal(q.times('empty_replicant_matrix'), 0, 'the list of blueprints is read again even without an event'); assert.match(q.text(), /Propulsors can be printed now/);
-  const v = world(); v.w.refused['enqueue_print ' + NEW] = true; await v.tell('plan'); await v.tell('divert the asteroid'); await v.until(() => v.planner.p.divert === null); assert.equal(v.times(NEW + ' enqueue_print'), 3); assert.equal(v.w.rock.status, 'off_target'); assert.equal(v.times(FA + ' enqueue_print propulsor'), 4);
+  const v = world(); v.w.refused['enqueue_print ' + NEW] = true; await v.tell('plan'); await v.tell('divert the asteroid with 4 propulsors'); await v.until(() => v.planner.p.divert === null); assert.equal(v.times(NEW + ' enqueue_print'), 3); assert.equal(v.w.rock.status, 'off_target'); assert.equal(v.times(FA + ' enqueue_print propulsor'), 4);
   const g = world({ known: true, vessel: true, eta: 5 }); g.w.silent = true; await g.tell('plan'); await g.tell('divert the asteroid with 1 propulsor'); await g.until(() => g.w.gone); await g.until(() => g.planner.p.divert === null, 40); assert.match(g.text(), /no longer in TESTA/);
 });
 test('divert: a vessel that shows up late, one strong Propulsor, an asteroid that is gone early, and a server that calls a running Propulsor idle', async () => {
@@ -156,14 +156,14 @@ test('divert: an asteroid that strikes hours after its time is followed until th
 test('divert: the replicant of the plan comes home while the Autofactory is busy: it scans at once, prints the Propulsors itself, and stays until they are out', async () => {
   for (const cruise of [true, false]) {
     const u = world({ unlocks: 'host', cruise }), { w, tell } = u, ship = u.dev(SHIP), iso = t => new Date(t).toISOString(), home = w.t + HOUR; ship.travel = { destination: B, arrives_at: iso(home) }; ship.print_queue = []; ship.in_control_range = true; u.dev(FA).printing.completes_at = iso(w.t + 5 * HOUR);
-    await tell('plan'); Object.assign(u.planner.p, { clone: { goal: null, want: 'heaven_vessel', since: w.t }, nextFoothold: { kit: '', since: w.t, auto: true } }); await tell('divert the asteroid'); await u.until(() => w.post.length > 0);
+    await tell('plan'); Object.assign(u.planner.p, { clone: { goal: null, want: 'heaven_vessel', since: w.t }, nextFoothold: { kit: '', since: w.t, auto: true } }); await tell('divert the asteroid with 4 propulsors'); await u.until(() => w.post.length > 0);
     assert.equal(w.post[0], SHIP + ' scan'); assert.ok(w.t - home < 5 * MIN, 'scans on arrival'); await u.until(() => u.at(O).some(x => x.status === 'thrusting')); assert.ok(w.t - home < HOUR, 'pushes within the hour, was ' + (w.t - home) / MIN); assert.equal(w.post.filter(x => x === SHIP + ' enqueue_print propulsor').length >= 1, true);
     await u.until(() => u.at(O).filter(x => x.status === 'thrusting').length === 4); assert.ok(w.t - home < 3 * HOUR, 'took ' + (w.t - home) / MIN); assert.equal(u.dev(SHIP).location, B, 'it does not leave'); assert.ok(!w.post.some(x => x.startsWith(SHIP + ' travel')));
     await u.until(() => u.planner.p.divert === null); assert.match(u.text(), /is safe/);
   }
 });
 test('divert: a foothold waits until the scan is over and all Propulsors are printed, also with another vessel, but not without a blueprint', async () => {
-  const u = world({ unlocks: 'host' }), { w, tell } = u, ship = u.dev(SHIP), iso = t => new Date(t).toISOString(), home = w.t + HOUR; ship.travel = { destination: B, arrives_at: iso(home) }; ship.print_queue = []; ship.in_control_range = true; u.dev(FA).printing.completes_at = iso(w.t + 5 * HOUR); await tell('plan'); await tell('divert the asteroid');
+  const u = world({ unlocks: 'host' }), { w, tell } = u, ship = u.dev(SHIP), iso = t => new Date(t).toISOString(), home = w.t + HOUR; ship.travel = { destination: B, arrives_at: iso(home) }; ship.print_queue = []; ship.in_control_range = true; u.dev(FA).printing.completes_at = iso(w.t + 5 * HOUR); await tell('plan'); await tell('divert the asteroid with 4 propulsors');
   const free = async () => { const s = await u.planner.state(); return s.place === B && !!pilot(u.planner.p, s); }, made = () => w.dev.filter(x => x.device_type === T).length; let checked = 0; while (made() < 4) { await u.advance(); if (made() < 4) assert.equal(await free(), false, made() + ' printed'); if (w.t > home) checked++; assert.ok(checked < 300); } await u.advance(); assert.equal(await free(), true);
   const E = { code: A, rep: { name: 'T-1', location: B, hosted_device_code: SHIP } }, two = { code: TWO, rep: { name: 'T-2', location: B, hosted_device_code: NEW }, host: { device_code: NEW, device_type: 'heaven_vessel' } }, v = { device_code: SHIP, device_type: 'heaven_vessel', features: ['system_scan'], location: B, status: 'idle', hosting_replicant: { replicant_code: A } };
   const s = { now: 0, E, all: [E, two], here: B, L: { account: { replicant_cooperation: 'shared' } }, devices: [v], remote: [], costs: {} }, k = { object: O, star: 'TESTA', target: G, eta: 30 * HOUR, count: 4, tries: [], status: 'active', likelihood: 100 }, p = { place: B, divert: k, footholdQueue: [{ star: 'ANNA' }] };
@@ -231,7 +231,7 @@ test('auto asteroids: in other systems the one that hits first gets every new Pr
   const X = 'OTHER-OBJ-1', Y = 'THIRD-OBJ-1', u = world({ known: true, vessel: true, strength: 1, thrust: 1, eta: 1, more: [[X, 9, 24], [Y, 20, 24]], prints: [T, T, T, 'empty_replicant_matrix'] }), { w } = u;
   for (const [i, star] of ['OTHER', 'THIRD'].entries()) w.dev.push({ ...u.dev('FE1A0001'), device_code: 'FE1A001' + i, location: star + '-1-L4' }); await u.tell('plan'); for (const star of ['OTHER', 'THIRD']) await u.sp.get('/locations/' + star); await auto(u);
   const l = pushes(u.planner.p); assert.deepEqual(l.map(k => k.object), [X, Y]); const d = () => [u.planner.p.delivery, ...u.planner.p.deliveries].filter(Boolean).map(a => [a.goal, a.open[T]]); assert.deepEqual(d(), [[X, l[0].count], [Y, l[1].count]], 'each delivery knows all it still has to bring');
-  const need = l[0].count; await u.until(() => w.dev.some(x => x.device_type === T && x.location === Y), 900); assert.ok(u.at(X).length >= need, 'served first: ' + u.at(X).length + ' of ' + need); assert.equal(pushes(u.planner.p)[0].served, true);
+  const most = l[0].count; await u.until(() => w.dev.some(x => x.device_type === T && x.location === Y), 900); const need = pushes(u.planner.p)[0].count; assert.ok(need <= most); assert.ok(u.at(X).length >= need, 'served first: ' + u.at(X).length + ' of ' + need); assert.equal(pushes(u.planner.p)[0].served, true);
   await u.until(() => !pushes(u.planner.p).length); for (const r of w.more) assert.equal(r.status, 'off_target', r.designation); assert.equal(u.times(SHIP + ' '), 0);
 });
 test('auto asteroids: who gets which Propulsor, which flight comes first, and who waits for it', async () => {
@@ -281,4 +281,41 @@ test('reserve: what the asteroids need stays in front, the rest at the end, and 
 test('reserve: with an asteroid close by, a long print goes on if only the reserve is still to be printed', async () => {
   const go = async reserve => { const u = world({ known: true, vessel: true, cruise: true, strength: 1, thrust: 1, eta: 3.8, prints: [] }), f = u.dev(FA); u.w.rock.required_strength = 24; f.printing = { device_type: 'empty_replicant_matrix', started_at: new Date(u.w.t - .5 * HOUR).toISOString(), completes_at: new Date(u.w.t + 3.5 * HOUR).toISOString() }; f.status = 'printing (empty_replicant_matrix)'; for (let i = 0; i < 20; i++) u.w.dev.push({ ...u.dev('FE1A0001'), device_code: 'BB1000' + (10 + i), device_type: T, status: 'idle', features: ['stow', 'thrust', 'cruise'], location: B }); await u.tell('plan'); if (reserve) await u.tell('build ' + reserve + ' propulsors'); await auto(u); for (let i = 0; i < 6; i++) await u.advance(); return u; };
   const u = await go(30); assert.ok(u.planner.p.prints.includes(T)); assert.equal(u.times(FA + ' deactivate'), 0); assert.equal(u.times(NEW + ' enqueue_print ' + T), 0, 'the empty vessel stays free');
+});
+
+test('how many Propulsors are missing: counted from now, however old the reading is, and those that push already push until the end', () => {
+  const at = h => Date.parse('2026-12-28T00:00:00Z') + h * HOUR, eta = at(24 + 8 / 60), o = { required_strength: 24, impact_likelihood: 62.2, current_thrust_per_hour: 11, active_propulsors: 11 }, read = at(20 + 55 / 60);
+  for (const h of [20.95, 21.35, 21.9, 23.5]) assert.equal(lacking(o, read, eta, at(h)), 0, 'GALCRESURN on 2026-12-28, the plan went up to 15 here: ' + h);
+  const slow = { ...o, impact_likelihood: 100, current_thrust_per_hour: 3, active_propulsors: 3 }, n = lacking(slow, at(20), eta, at(20)); assert.ok(n > 5 && n < 15, String(n)); assert.equal(lacking(slow, at(21), eta, at(21)) > n, true, 'less time left, more missing');
+  assert.equal(lacking({ ...slow, required_strength: 12 }, at(21.13), eta, at(21.13)), 6, 'new ones push an hour less');
+  assert.ok(lacking(slow, at(20.5), eta, at(21)) < lacking(slow, at(21), eta, at(21)), 'what they pushed since the reading counts'); assert.equal(lacking(slow, 0, eta, at(21)), lacking(slow, at(21), eta, at(21)), 'a reading marked as out of date says nothing about its age');
+  assert.equal(lacking(slow, at(10), eta, at(21)), lacking(slow, at(20), eta, at(21)), 'no more than an hour is assumed'); assert.equal(lacking(slow, at(22), eta, at(21)), lacking(slow, at(21), eta, at(21)));
+  assert.equal(lacking(slow, at(23.5), eta, at(23.5)), null, 'nothing new helps in the last hour'); assert.equal(lacking(slow, at(25), eta, at(25)), null); assert.equal(lacking({ ...o, current_thrust_per_hour: 0, active_propulsors: 0 }, read, eta, at(21)), null);
+});
+// Every place is read again after half an hour, as in the game
+const settle = async (u, n) => { for (let i = 0; i < n; i++) await u.advance(); };
+test('divert: as soon as those that push are enough, no more get printed or sent, what is aboard still goes there, and the others keep theirs', async () => {
+  const u = world({ known: true, vessel: true, cruise: true, strength: 1, thrust: 4, eta: 20, prints: ['empty_replicant_matrix'] }), { w } = u; w.rock.required_strength = 72; await u.tell('plan'); await u.tell('divert the asteroid'); await u.until(() => /needs no more Propulsors/.test(u.text()), 600);
+  const k = u.planner.p.divert, there = u.at(O).length; assert.equal(k.count, there); assert.ok(there < 4); assert.match(u.text(), /TESTA-OBJ-1 needs no more Propulsors/); assert.ok(!u.planner.p.prints.includes(T), 'nothing is printed for it any more');
+  const n = u.times('enqueue_print propulsor'); await u.until(() => u.planner.p.divert === null); assert.equal(w.rock.status, 'off_target'); assert.equal(u.times('enqueue_print propulsor'), n); assert.equal(u.text().match(/needs no more/g).length, 1); assert.ok(!/needs \d+ Propulsor/.test(u.text()));
+  const f = world({ known: true, vessel: true, cruise: true, thrust: 4, eta: 20 }); await f.tell('plan'); await f.tell('divert the asteroid with 5 propulsors'); await f.until(() => f.planner.p.divert === null); assert.equal(f.times('enqueue_print propulsor'), 5, 'a number the user gave stays'); assert.ok(!/needs no more/.test(f.text()));
+});
+test('divert: when no more are needed, the reserve and what other asteroids need stay on the print list, and a loaded flight goes on', async () => {
+  const F = 'BB800000', way = t => ({ star: O, goal: O, home: B, beacon: true, what: T, open: { [T]: 6 }, fetch: { [F]: T }, delivered: {}, carrier: null, borrowed: [], since: t });
+  for (const [count, rest] of [[8, 6], [3, 8]]) {
+  const u = world({ known: true, vessel: true, strength: 1, thrust: 6, eta: 20, more: [[O2, 40, 24]], prints: [] }), { w } = u; w.dev.push(...[1, 2].map(i => ({ ...u.dev(PL), device_code: 'F1A6000' + i, attached_devices: [], location: O }))); for (let i = 0; i < 2; i++) w.dev.push({ ...u.dev('FE1A0001'), device_code: 'BB90000' + i, device_type: T, location: O, status: 'thrusting', features: ['stow', 'thrust'] });
+  w.dev.push({ ...u.dev('FE1A0001'), device_code: F, device_type: T, location: B, status: 'idle', features: ['stow', 'thrust'] }); await u.tell('plan'); u.planner.p.reserve = { n: 3, low: null }; u.planner.p.prints = Array(9).fill(T);
+  u.planner.p.delivery = way(w.t);
+  addDivert(u.planner.p, { designation: O, impact_target: G, star: 'TESTA', eta: Date.parse(w.rock.impact_eta) }, 0, w.t, { auto: true, count }); addDivert(u.planner.p, { designation: O2, impact_target: 'TESTA-1', star: 'TESTA', eta: Date.parse(w.more[0].impact_eta) }, 0, w.t, { auto: true, count: 4 });
+  await u.advance(); const k = pushes(u.planner.p)[0]; assert.equal(k.object, O); assert.equal(k.count, 2, u.text()); assert.ok(![u.planner.p.delivery, ...u.planner.p.deliveries].some(a => a && a.goal === O), 'nothing sets off any more'); assert.ok(![u.planner.p.delivery, ...u.planner.p.deliveries].some(a => a && a.goal === B), 'and nothing is left over from it');
+  assert.equal(u.planner.p.prints.length, rest, '3 for the reserve and 4 for the other asteroid stay, less the one that is free at the base now. With one fewer needed, only one of 9 is crossed out');
+  }
+  const v = world({ known: true, vessel: true, strength: 1, thrust: 6, eta: 20, prints: [] }), a = v.w; for (let i = 0; i < 2; i++) a.dev.push({ ...v.dev('FE1A0001'), device_code: 'BB90000' + i, device_type: T, location: O, status: 'thrusting', features: ['stow', 'thrust'] });
+  a.dev.push({ ...v.dev('FE1A0001'), device_code: F, device_type: T, location: B, status: 'idle', features: ['stow', 'thrust'], attached_to_device_code: PL }); v.dev(PL).attached_devices = [{ device_code: F, device_type: T }]; v.dev(HA).attached_to_device_code = null; await v.tell('plan'); v.planner.p.delivery = { ...way(a.t), open: { [T]: 6 }, fetch: { [F]: T }, carrier: PL, borrowed: [HA] };
+  addDivert(v.planner.p, { designation: O, impact_target: G, star: 'TESTA', eta: Date.parse(a.rock.impact_eta) }, 0, a.t, { auto: true, count: 8 }); await v.until(() => /needs no more/.test(v.text()), 60); assert.equal(v.planner.p.divert.count, 3); await v.until(() => v.at(O).length === 3, 60); assert.equal(v.times('enqueue_print propulsor'), 0);
+});
+test('divert: with readings half an hour old the number does not creep up while the time runs down', async () => {
+  const u = world({ known: true, vessel: true, strength: 1, thrust: 3, eta: 3.4, prints: [] }), { w } = u; // 72 strength and 3 an hour are the 24 and 1 of a small one
+  for (let i = 0; i < 11; i++) w.dev.push({ ...u.dev('FE1A0001'), device_code: 'BB9000' + (10 + i), device_type: T, location: O, status: 'thrusting', features: ['stow', 'thrust'] });
+  w.rock.impact_likelihood = 72; await u.tell('plan'); addDivert(u.planner.p, { designation: O, impact_target: G, star: 'TESTA', eta: Date.parse(w.rock.impact_eta) }, 0, w.t, { auto: true, count: 11 }); await settle(u, 150); assert.ok(!/needs \d+ Propulsors/.test(u.text()), u.text()); assert.equal(u.times('enqueue_print propulsor'), 0);
 });
