@@ -12,6 +12,12 @@ Our own dashboard and local memory for one account at replicant.space (API docs:
 `node control.js scan UNIT`, `travel UNIT PLACE [STAR GATE] [--dry-run]`, `device CODE COMMAND ['{"json":1}']`, `print UNIT TYPE`, `goal TYPE`. The new status report appears after every move.
 Commands that cannot be undone or are visible to others need `--yes` and the user's consent beforehand.
 
+## Home Assistant
+- The Control Room can also run as an app (add-on) in Home Assistant OS (`home-assistant.js`, `config.yaml`, `Dockerfile`, `DOCS.md`, the user's wish). The repository itself is the app: Home Assistant finds `config.yaml` at its root and builds the image on the user's machine. **Raise `version` in `config.yaml` with every change that should arrive there**, otherwise it offers no update.
+- Only one service may run the plan. The memory notes where it lives (`home` in `state/state.json`, `settle` in `control.js`): after a move the plan is paused until `resume`. If the service on this Mac is off because the Control Room has moved, do not start it again, and do not use `node control.js` here: without a service it asks the game server itself and works with the old memory.
+- Settings come as environment variables from the `Dockerfile`: `CONTROL_ROOM_DATA` (folder of the memory), `CONTROL_ROOM_IMPORT` (from there `state.json` and the decisions move in once), `CONTROL_ROOM_INGRESS` (the only address that gets in, the login of Home Assistant), `CONTROL_ROOM_HOME`, `CONTROL_ROOM_SAVE_SECONDS` (60 there, because the memory of about 2 MB is otherwise written every few seconds). The dashboard must only use addresses relative to the page (`ROOT` in `dashboard/app.js`). Free text needs Claude Code and does not work there.
+- Not seen in a real Home Assistant yet, only behind an imitation of its login; the rules are from its developer docs and source.
+
 ## Plan and prompt box
 - The service carries out the plan itself (print list, repairs, distribution of the Mining Drones), without a chat too. Do not run scripts of your own next to it.
 - Change it with the same commands as in the prompt box: `node control.js say "print survey drone next"`, `"repair AD4828C7"`, `"pause"`, `"plan"`, `"recommendations"`, `"help"`. Needs the running service; confirm questions back with `--yes` only after the user's consent.
@@ -64,4 +70,4 @@ Commands that cannot be undone or are visible to others need `--yes` and the use
 ## Git
 Every finished change to the code is committed and pushed at once (the user's wish), after green tests and with a message that says what changes for the user. Work happens on `main`, and `git push` sends it to the public copy https://github.com/nicolaierbs/auto-replicant. `.env` and `state/` stay out, and because anyone can read the copy, so do keys and private data.
 
-The key is only in `.env`. Never print it, never write it into other files.
+The key is only in `.env`, and in Home Assistant in the configuration of the app, where the user enters it. Never print it, never write it into other files.

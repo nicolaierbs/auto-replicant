@@ -15,8 +15,9 @@ import { Planner } from './planner.js';
 import { runCommand } from './commands.js';
 import { Advisor, isFreeText } from './advisor.js';
 import { DecisionLog, runAs } from './decisions.js';
+import { importMemory, isIngress, isLoopback, isSameSite, keyFromOptions } from './home-assistant.js';
 
-const HERE = dirname(fileURLToPath(import.meta.url)), FILE = join(HERE, 'state', 'state.json');
+const HERE = dirname(fileURLToPath(import.meta.url)), FOLDER = process.env.CONTROL_ROOM_DATA || join(HERE, 'state'), FILE = join(FOLDER, 'state.json');
 export const PORT = Number(process.env.CONTROL_ROOM_PORT) || 4173;
 const KINDS = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 const PAGES = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'model.js', 'star-chart.js', 'demo.js']);
@@ -24,6 +25,7 @@ const PAGES = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'model.js'
 function apiKey() {
   let k = null;
   try { k = (readFileSync(join(HERE, '.env'), 'utf8').match(/^REPLICANT_API_KEY=(\S+)/m) || [])[1]; } catch { /* missing */ }
+  if (!k && process.env.CONTROL_ROOM_DATA) { k = keyFromOptions(FOLDER); if (!k) { console.error('No API key. Enter it in the configuration of this app and start it again.'); process.exit(1); } }
   if (!k) { console.error('No API key in .env. Please run ./set-key.sh.'); process.exit(1); }
   return k;
 }
@@ -43,11 +45,18 @@ export function own(h, port) {
   return places.includes(h.host) && (!h.origin || places.some(o => h.origin === 'http://' + o));
 }
 
+// Who gets in: this computer, and with an ingress address whoever Home Assistant has signed in
+export const admits = (address, h, port, ingress = null) => ingress && isIngress(address, ingress) ? isSameSite(h) : isLoopback(address) && own(h, port);
+// Only one Control Room may run the plan. After the memory has moved to another computer the plan waits until the user says that the old one is off.
+export function settle(sp, planner, home) {
+  if ((sp.d.home || 'computer') !== home) planner.halt('the memory came from another computer. Stop the Control Room there first, two at once would get in each other’s way'); sp.d.home = home;
+}
+
 // If far more time than planned passed between two ticks, the computer was asleep
 export const slept = (before, now, tick = 10000) => now - before > tick * 6;
 
-export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = process.env.CONTROL_ROOM_AWAKE === '1') {
-  const listeners = new Set(), planner = new Planner(sp);
+export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = process.env.CONTROL_ROOM_AWAKE === '1', { ingress = null, home = 'computer' } = {}) {
+  const listeners = new Set(), planner = new Planner(sp), atOnce = () => { if (sp.every > 1000) sp.writeOut(); }; settle(sp, planner, home); // what the user orders is never lost, even if the file is written rarely
   const calls = e => { for (const r of listeners) r.write((e.id ? 'id: ' + e.id + '\n' : '') + 'data: ' + JSON.stringify(e) + '\n\n'); };
   let refreshTimer = null;
   const refresh = (ms = 2500) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => sp.summary().catch(e => console.error('Status: ' + e.message)), ms); };
@@ -59,7 +68,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
     if (keepAwake && planner.hasWork && !guard) { guard = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }); guard.on('error', () => { guard = null; }); guard.on('exit', () => { guard = null; }); }
     else if (!planner.hasWork && guard) guard.kill();
   };
-  const logTimer = setInterval(() => { if (sp.decisionLog) sp.decisionLog.drain(); }, 15000);
+  const logTimer = setInterval(() => { if (sp.decisionLog) sp.decisionLog.drain(); }, Math.max(15000, (sp.every || 0) * 5));
   const plan = setInterval(async () => {
     const now = Date.now(); if (slept(lastTick, now)) { stop(); sp.expire(); stop = openFeed(); } lastTick = now; // the old connection is dead after waking up
     await planner.tick(); alarm();
@@ -68,7 +77,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
   const srv = http.createServer(async (q, r) => {
     const json = (c, x) => { r.writeHead(c, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); r.end(JSON.stringify(x)); };
     try {
-      if (!own(q.headers, port)) return json(403, { error: 'Only from this computer' });
+      if (!admits(q.socket.remoteAddress, q.headers, port, ingress)) return json(403, { error: ingress ? 'Only through Home Assistant' : 'Only from this computer' });
       const url = q.url;
       if (url.startsWith('/v1/') || url.startsWith('/state/')) {
         if (q.headers['x-control-room'] !== '1') return json(403, { error: 'Header missing' });
@@ -79,21 +88,21 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
         const source = q.headers['x-control-room-from'] === 'cli' ? 'command line' : 'you'; let body = '';
         for await (const c of q) { body += c; if (body.length > 1e5) return json(413, { error: 'Too large' }); }
         const content = body ? JSON.parse(body) : {};
-        if (url === '/state/goal' && q.method === 'POST') { planner.setGoals(content.device_type ? [String(content.device_type)] : []); if (sp.decisionLog) runAs({ source }, () => sp.decisionLog.record({ kind: 'order', command: 'goal', target: sp.d.goal })); refresh(0); return json(200, { goal: sp.d.goal }); }
+        if (url === '/state/goal' && q.method === 'POST') { planner.setGoals(content.device_type ? [String(content.device_type)] : []); if (sp.decisionLog) runAs({ source }, () => sp.decisionLog.record({ kind: 'order', command: 'goal', target: sp.d.goal })); refresh(0); atOnce(); return json(200, { goal: sp.d.goal }); }
         if (url === '/state/prompt' && q.method === 'POST') {
           const text = String(content.text || '').trim().slice(0, 1000), ok = content.ok === true, k = { sp, planner };
           let a = !ok && advisor.path && isFreeText(text) ? { unknown: true } : await runAs({ source }, () => runCommand(text, { ...k, ok })).catch(e => ({ text: 'That did not work: ' + e.message, failed: true }));
           if (!a.silent && !ok) planner.note(text, 'you');
           if (a.unknown && advisor.path) a = await runAs({ source: 'Claude', trigger: text }, () => advisor.question(text, k));
           if (!a.silent) planner.note(a.text, 'room');
-          planner.tick(); refresh(); return json(200, a);
+          planner.tick(); refresh(); atOnce(); return json(200, a);
         }
         const path = url.slice(3);
         if (!url.startsWith('/v1/') || !permitted(q.method, path)) return json(403, { error: 'Control Room does not forward this: ' + q.method + ' ' + path.split('?')[0] });
         if (q.method === 'GET') {
           const a = await sp.get(path), c = (path.match(/^\/devices\?limit=100&replicant_code=(\w+)$/) || [])[1]; return json(200, c && a.devices && !a.next_cursor ? { ...a, devices: sp.fleet(c, await sp.get('/replicants/' + c), a.devices) } : a); // including devices out of range
         }
-        const reply = await runAs({ source }, () => sp.act(q.method, path, content, source === 'you' ? 'Button in the Control Room' : null)); if (!content.dry_run) { planner.manual(path, content); refresh(); } return json(200, reply);
+        const reply = await runAs({ source }, () => sp.act(q.method, path, content, source === 'you' ? 'Button in the Control Room' : null)); if (!content.dry_run) { planner.manual(path, content); refresh(); atOnce(); } return json(200, reply);
       }
       const name = url.split('?')[0].slice(1) || 'index.html';
       if (q.method !== 'GET' || !PAGES.has(name)) return json(404, { error: 'Not found' });
@@ -103,7 +112,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
   });
   refresh(0);
   const end = () => { stop(); clearInterval(plan); clearInterval(logTimer); clearInterval(tick); clearInterval(pulse); clearTimeout(refreshTimer); if (guard) guard.kill(); for (const r of listeners) r.end(); srv.close(); sp.writeOut(); };
-  return new Promise((ok, no) => { srv.on('error', no); srv.listen(port, '127.0.0.1', () => ok({ srv, end })); });
+  return new Promise((ok, no) => { srv.on('error', no); srv.listen(port, ingress && !isLoopback(ingress) ? '0.0.0.0' : '127.0.0.1', () => ok({ srv, end })); });
 }
 
 // --- Command line ---
@@ -119,9 +128,11 @@ async function connectFeed() {
 async function main([what, ...a]) {
   const confirmed = a.includes('--yes'), dryRun = a.includes('--dry-run'), full = a.includes('--full'); a = a.filter(x => !x.startsWith('--'));
   if (what === 'serve') {
-    const { end } = await service(withLog(new Store(createApi(apiKey()), FILE))).catch(e => { console.error(e.code === 'EADDRINUSE' ? 'Port ' + PORT + ' is in use, Control Room is probably already running.' : e.message); process.exit(1); });
+    const key = apiKey(), { CONTROL_ROOM_INGRESS: ingress, CONTROL_ROOM_HOME: home, CONTROL_ROOM_IMPORT: from, CONTROL_ROOM_SAVE_SECONDS: seconds } = process.env, mark = from ? importMemory(from, FOLDER) : null;
+    const sp = withLog(new Store(createApi(key), FILE, Date.now, Number(seconds) * 1000 || undefined)); if (mark) { sp.d.imported = mark; console.log('The memory from the shared folder is in place. The plan waits until you type “resume”.'); }
+    const { end } = await service(sp, PORT, undefined, undefined, { ingress: ingress || null, home: home || 'computer' }).catch(e => { console.error(e.code === 'EADDRINUSE' ? 'Port ' + PORT + ' is in use, Control Room is probably already running.' : e.message); process.exit(1); });
     for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { end(); process.exit(0); });
-    console.log('Control Room is running: http://localhost:' + PORT); return;
+    console.log('Control Room is running: ' + (ingress ? 'open it from the sidebar of Home Assistant' : 'http://localhost:' + PORT)); return;
   }
   if (what === 'sql') { if (!a.length) throw new Error('For example: node control.js sql "SELECT * FROM decisions ORDER BY decided_at DESC LIMIT 20"'); return console.log(await new DecisionLog({ folder: dirname(FILE) }).sql(a.join(' '))); }
   if (what === 'say') {

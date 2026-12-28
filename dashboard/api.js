@@ -9,6 +9,7 @@ export class ApiError extends Error {
 }
 
 export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
+  const credentials = token ? 'omit' : 'same-origin'; // only our own service: Home Assistant recognises who is signed in by its cookie
   const auth = { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers };
   let pauseUntil = 0, streak = 0, probing = false;
   const open = new Map(); // merge identical GET requests
@@ -28,7 +29,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
       method,
       headers: { ...auth, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-      cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
+      cache: 'no-store', credentials, referrerPolicy: 'no-referrer',
       signal: AbortSignal.timeout(30000) // a hanging connection must not block anything
     }).catch(e => { isDown(); throw e; });
     if (DOWN.includes(res.status)) isDown(res); else present();
@@ -63,7 +64,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
           try {
             const res = await fetch(base + '/v1/events/stream' + (last ? '?cursor=' + encodeURIComponent(last) : ''), {
               headers: { ...auth, Accept: 'text/event-stream' },
-              signal: ctl.signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer'
+              signal: ctl.signal, cache: 'no-store', credentials, referrerPolicy: 'no-referrer'
             });
             if (DOWN.includes(res.status)) isDown(res);
             if (!res.ok) throw new ApiError(res.status, 'Event stream: error ' + res.status);

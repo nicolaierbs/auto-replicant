@@ -1,0 +1,3 @@
+# Makes this repository one that Home Assistant can install apps from
+name: Control Room for replicant.space
+url: https://github.com/nicolaierbs/auto-replicant

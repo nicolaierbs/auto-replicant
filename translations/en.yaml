@@ -1,0 +1,4 @@
+configuration:
+  api_key:
+    name: API key
+    description: Your key for replicant.space. It is only sent to api.replicant.space.

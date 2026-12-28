@@ -442,17 +442,18 @@ $('raw').addEventListener('submit', async e => {
   catch (x) { out.textContent = x instanceof SyntaxError ? 'The body is not valid JSON.' : x.message; }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S) want('rep', 'devs', 'inv', 'msgs'); });
-// Local service: no key in the browser, memory shared with the command line
+// Local service: no key in the browser, memory shared with the command line. In Home Assistant the page lies below a longer address, so the service is found relative to the page.
+const ROOT = new URL('.', location.href).href.replace(/\/$/, '');
 async function home() {
   const headers = { 'X-Control-Room': '1' };
   let st = null;
-  try { const r = await fetch('/state/status', { headers }); if (r.ok) st = await r.json(); } catch { /* opened without the service */ }
+  try { const r = await fetch(ROOT + '/state/status', { headers }); if (r.ok) st = await r.json(); } catch { /* opened without the service */ }
   if (!st || st.service !== 'control-room') { local = false; return false; }
   local = true; store.set(localStorage, KEY, null); store.set(sessionStorage, KEY, null);
-  const a = createApi(null, { base: location.origin, headers });
-  const goal = v => fetch('/state/goal', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
+  const a = createApi(null, { base: ROOT, headers });
+  const goal = v => fetch(ROOT + '/state/goal', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
   const json = async r => { const x = await r.json(); if (!r.ok) throw new Error(x.error || 'Error ' + r.status); return x; };
-  const plan = () => fetch('/state/plan', { headers }).then(json), ask = (text, ok) => fetch('/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
+  const plan = () => fetch(ROOT + '/state/plan', { headers }).then(json), ask = (text, ok) => fetch(ROOT + '/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
   try { await enter({ ...a, local: true, pin: st.goal, goal, plan, ask }); }
   catch (e) { quit(); $('app').hidden = true; $('login').hidden = false; $('loginerr').textContent = 'The game server does not answer: ' + e.message; }
   return true;

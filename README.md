@@ -19,7 +19,7 @@ This is a private hobby project and not affiliated with replicant.space.
 
 - [Node.js](https://nodejs.org/), developed with version 26. There are no packages to install.
 - An account at replicant.space and its API key, see [how to register](https://replicant.space/docs/authentication/).
-- macOS for the background service (`service.sh`) and for keeping the computer awake. The rest is plain Node.js, but has only been used on a Mac.
+- macOS for the background service (`service.sh`) and for keeping the computer awake. The rest is plain Node.js. There are also files for running it as an app in Home Assistant OS, not yet tried on a real one.
 
 Optional:
 
@@ -36,6 +36,8 @@ node control.js serve
 ```
 
 `set-key.sh` asks for your API key with hidden input, checks it with the game server and saves it in `.env`. Then open <http://localhost:4173>.
+
+To run it in Home Assistant instead, see [DOCS.md](DOCS.md).
 
 To keep the Control Room running in the background on a Mac, also after a restart, use this instead of `node control.js serve`:
 

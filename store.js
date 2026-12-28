@@ -18,8 +18,8 @@ const REST_MS = { supplies: 15000, account: 2 * MIN, tutorial: 5 * MIN, messages
 const placesOf = p => [...new Set(['location', 'scan_target', 'search_target', 'site', 'old_site', 'new_site', 'designation'].map(k => (p || {})[k]).concat(((p || {}).report || {}).site).filter(x => typeof x === 'string').map(x => x.replace(/-(SITE|SAL)-\d+$/, '')).flatMap(x => [x, x.replace(/(-\d+)-\d+$/, '$1')]))];
 
 export class Store {
-  constructor(source, file, now = Date.now) {
-    this.source = source; this.file = file; this.now = now; this.live = false; this.decisionLog = null; this.open = new Map(); this.timer = null;
+  constructor(source, file, now = Date.now, every = 300) { // every: milliseconds in which changes are gathered before the file is written
+    this.source = source; this.file = file; this.now = now; this.every = every; this.live = false; this.decisionLog = null; this.open = new Map(); this.timer = null;
     this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], requestTimes: [], stamp: {} }; // stamp: when an event made a part or a place out of date, kept because the event itself is not sent again after a restart
     try { const old = JSON.parse(readFileSync(file, 'utf8')); if (old.version === 1) this.d = { ...this.d, ...old }; } catch { /* first start */ }
     for (const a of Object.values(this.d.responses)) if (DYNAMIC.includes(a.kind)) a.t = 0; // check again after a restart
@@ -154,7 +154,7 @@ export class Store {
     return { account, plans: plan.blueprints || [], inv, history: v, tutorial: steps, units, goal: this.d.goal };
   }
 
-  save() { if (!this.timer) this.timer = setTimeout(() => this.writeOut(), 300); }
+  save() { if (!this.timer) this.timer = setTimeout(() => this.writeOut(), this.every); }
   writeOut() {
     clearTimeout(this.timer); this.timer = null; this.d.updated = new Date(this.now()).toISOString();
     writeAtomic(this.file, JSON.stringify(this.d, null, 1));
