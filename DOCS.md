@@ -22,7 +22,7 @@ The memory holds the plan, the print list, all known systems and the log of deci
    ./service.sh off
    ```
 
-2. Copy `state.json` and `decisions.duckdb` from the folder `state` into a new folder `control-room` in the `share` folder of Home Assistant, for example over the network with the app **Samba share**. If there is a `decisions.jsonl`, copy it too.
+2. Copy `state.json` and `decisions.duckdb` from the folder `state` into a new folder `control-room` in the `share` folder of Home Assistant, for example over the network with the app **Samba share**. Any other way to get the files into that folder works too. If there is a `decisions.jsonl`, copy it too.
 3. Start the app. It takes the files over once and leaves them where they are. A memory that was in the app before is kept with the ending `.before`.
 4. Open **Control Room** in the sidebar and check that everything is there. The plan is paused until you type `resume`.
 
