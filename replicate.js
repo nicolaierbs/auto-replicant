@@ -44,7 +44,7 @@ export function nextCopy(p, s) {
 export const original = (p, s, want) => (isVessel(want) && shares(s) && !atBase(p, s, s.E) && s.all.find(e => e !== s.E && atBase(p, s, e))) || s.E;
 // What the order is still waiting for, for display and replies
 export function waitsFor(p, s) {
-  const k = p.clone, vessel = isVessel(k.want), what = k.want === VESSEL ? 'the new vessel' : 'the ' + M.typeName(k.want || 'system_hub'), missing = [!available(p, s, empty) && 'Empty Replicant Matrix', !(vessel ? available(p, s, k.want) : s.devices.some(d => fits(p, s, d))) && M.typeName(hostType(k))].filter(Boolean), l = cloneStatus(p, s), n = nextCopy(p, s);
+  const k = p.clone, vessel = isVessel(k.want), what = k.want === VESSEL ? 'the new vessel' : 'the ' + M.typeName(k.want || 'system_hub'), missing = [!available(p, s, empty) && 'Empty Replicant Matrix', !(vessel ? available(p, s, k.want) || s.remote.some(d => fits(p, s, d) && !taken(s, d) && !inhabited(d)) : s.devices.some(d => fits(p, s, d))) && M.typeName(hostType(k))].filter(Boolean), l = cloneStatus(p, s), n = nextCopy(p, s);
   return missing.length ? 'once the ' + missing.join(' and the ') + (missing.length > 1 ? ' are' : ' is') + ' printed' : l.hub && l.matrix ? 'now' : n.act === 'fly' ? 'once ' + what + ' has flown to ' + n.goal : n.act ? 'now, ' + n.other.rep.name + ' is the original' : vessel && k.want !== VESSEL && !s.devices.some(d => type(d, k.want) && d.location === (p.place || s.here)) ? 'once ' + what + ' is back at the base' : vessel ? 'once ' + s.E.rep.name + ' is at the base with ' + what + ' and the matrix' : 'once your vessel, the matrix and the unfolded hub are in the same place';
 }
 export const readyToClone = (p, s) => !!p.clone && !!nextCopy(p, s).act;

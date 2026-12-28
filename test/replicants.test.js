@@ -10,6 +10,7 @@ import { runCommand, describe } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { needsConsent } from '../control.js';
 import * as M from '../dashboard/model.js';
+import { waitsFor } from '../replicate.js';
 
 const S = 'TESTA', B = S + '-BELT-1', L5 = S + '-2-L5', A = 'AAAA0001', K = 'BBBB0002', SHIP = '5A1B0001', HUB = '5B0B0001', D1 = 'D0000001', D2 = 'D0000002', D3 = 'D0000003', BOT = 'F0000001';
 function world({ clone = true } = {}) {
@@ -182,5 +183,7 @@ test('Replicating into the Cargo Vessel: it comes home for it, a replicant at th
   const a = await tell('Equip the cargo vessel with a replicant and let it do transports'); assert.equal(a.question, 'Replicate'); assert.match(a.text, /^Copy T-2 into the Cargo Vessel\?/, 'T-1 is far away'); w.away = false; assert.match((await tell('replicate into the cargo vessel')).text, /^Copy T-1 /); w.away = true; assert.match((await tell('replicate into the cargo vessel', true)).text, /into the Cargo Vessel, once the Cargo Vessel has flown to TESTA-BELT-1/);
   await advance(6); assert.deepEqual(w.post, ['cargo_vessel travel ' + B, 'empty_replicant_matrix stow ' + NEW, 'cargo_vessel travel ' + L5, 'replicant_matrix replicate ' + LM]); assert.equal(planner.p.clone, null); assert.equal(planner.p.grounded[NEW], undefined, 'now it may try again'); assert.match(planner.p.log.map(l => l.text).join('\n'), /T-3 \(CCCC0003\) now lives in Cargo Vessel/);
   assert.match((await tell('T-3: foothold BERTA')).text, /T-3 lives in a Cargo Vessel, and that is kept for drones and materials/); planner.manual('/replicants/CCCC0003/travel', { destination: B }); assert.equal(planner.p.pinned[NEW], 'manual');
+  const x = hubWorld(); Object.assign(x.dev(x.NEW), { device_type: 'cargo_vessel', cargo_used: 0 }); await x.tell('replicate into the cargo vessel', true); const s = await x.planner.state(), ship = s.devices.find(d => d.device_code === x.NEW), out = { ...s, devices: s.devices.filter(d => d !== ship && d.device_type !== 'empty_replicant_matrix'), remote: [{ ...ship, location: null, travel: { destination: 'BERTA' } }] };
+  assert.equal(waitsFor(x.planner.p, out), 'once the Empty Replicant Matrix is printed', 'it is flying, not missing'); assert.match(waitsFor(x.planner.p, { ...out, remote: [] }), /Matrix and the Cargo Vessel are printed/);
   const v = hubWorld(); assert.match((await v.tell('replicate into the cargo vessel')).text, /takes a new Cargo Vessel/); Object.assign(v.dev(v.NEW), { device_type: 'cargo_vessel', cargo_used: 40 }); await v.tell('replicate into the cargo vessel', true); await v.advance(3); assert.deepEqual(v.w.post, [], 'first it delivers');
 });
