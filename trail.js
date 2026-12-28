@@ -48,6 +48,9 @@ export function nextStep(p, s) {
   return here === k.next ? { text: count + 'next: scan ' + here + ' and read the log', scan: true } : { text: count + 'next: fly to ' + k.next, go: k.next };
 }
 
+// About to leave, at the latest after the running print, or already at work on the trail: then the vessel takes no new print
+export const setsOff = (p, s) => { if (!active(p)) return false; const n = nextStep(p, { ...s, rep: { ...s.rep, printing: null, print_queue: [] } }); return !!(n.go || n.scan || n.find || n.study); };
+
 const refused = e => { if (e.status >= 400 && e.status < 500 && e.status !== 429) return null; throw e; }; // an outage is no answer
 // The fastest way: straight, or through the wormhole if that takes long. Behind the gate the server accepts a place only with its star in between (seen 2026-12-27).
 export async function route(sp, code, here, goal) {

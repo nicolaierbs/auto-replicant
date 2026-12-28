@@ -15,7 +15,7 @@ import { AUTO } from './automation.js';
 import { sum, amounts } from './planner.js';
 
 const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the print list, the plan prints it once a printer is free and the materials are there. It picks the printer itself
-- print TYPE on the vessel | print 2 TYPE on the vessel: prints on the player's vessel where it is now, from the stock there. Needed when the vessel is away from the base, because the print list only runs at the base
+- print TYPE on the vessel | print 2 TYPE on the vessel: prints on the player's vessel where it is now, from the stock there. Needed when the vessel is away from the base, because the print list only runs at the base. There the Autofactory and all vessels work on it, also those of other replicants, vessels only on prints up to one hour
 - remove TYPE: take the last one off the print list. remove CODE: cancel a planned repair
 - mine RESOURCE with CODE [CODE ...]: structural, conductive, silicates, carbon, volatiles or rares. The drone stays on it until: auto CODE
 - repair CODE [CODE ...] | repair all: needs a Maintenance Drone at the same place

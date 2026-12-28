@@ -1,16 +1,23 @@
-// Printers: the vessel and every Autofactory at the base. Splits the print list between them and remembers what was ordered where.
+// Printers: every Autofactory and vessel at the base, also those of other replicants. Splits the print list between them and remembers what was ordered where.
 import * as M from './dashboard/model.js';
 import { stillToPrint } from './foothold.js';
-import { mainOnly } from './pilots.js';
+import { mainOnly, view } from './pilots.js';
+import { setsOff } from './trail.js';
 
 const MIN = 60000, LONG = 3600; // seconds: longer prints would tie up the vessel for too long, it can neither fly nor do anything else meanwhile
 const types = l => (l || []).map(q => typeof q === 'string' ? q : q.device_type);
 const time = d => d && (d.started_at || d.completes_at);
 
-// What can be used now. The vessel only counts at the base; a compacted Autofactory does not print.
-export function printer(devices, rep, here, present) {
+// What can be used now. The vessel only counts at the base; a compacted Autofactory does not print. crew: other replicants whose vessels are at the base too.
+export function printer(devices, rep, here, present, crew = []) {
   const f = devices.filter(d => d.device_type === 'autofactory' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && d.in_control_range !== false && !/compact|unfurl|offline/.test(d.status || '')).map(d => ({ code: d.device_code, factory: true, printJob: d.printing || null, waitingPrints: types(d.print_queue) }));
-  return present ? [...f, ship(rep)] : f;
+  return [...f, ...(present ? [ship(rep)] : []), ...crew.map(e => ({ ...ship(e.rep), unit: e.code, name: e.rep.name + '’s vessel' }))];
+}
+// What a printer may start: null for anything, otherwise only these. Before leaving for a foothold a vessel prints only what goes along, and whoever is about to leave prints nothing.
+export function limits(p, s, d) {
+  if (d.factory) return null;
+  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] ? [] : (p.foothold || {}).who === d.unit ? stillToPrint(p, view(s, p.foothold)) : null;
+  return p.departure || mainOnly(p.scouting) || (p.sol && p.sol.ready) || setsOff(p, s) ? [] : mainOnly(p.foothold) ? stillToPrint(p, s) : null;
 }
 export const ship = rep => ({ code: rep.hosted_device_code, factory: false, printJob: rep.printing || null, waitingPrints: types(rep.print_queue) });
 // Everything being printed right now, wherever. It is paid for since the start.
@@ -39,7 +46,7 @@ export function frontIndex(p, all, duration, now) { const w = assignment(p, all,
 
 // One step: take started prints off the list, then serve free printers in order
 export async function runPrinters(planner, s, now) {
-  const p = planner.p, all = s.printer, withNew = s.soon ? [...all, { factory: true }] : all, own = d => d.factory ? ' with Autofactory ' + d.code : '';
+  const p = planner.p, all = s.printer, withNew = s.soon ? [...all, { factory: true }] : all, own = d => d.factory ? ' with Autofactory ' + d.code : d.unit ? ' on ' + d.name : '';
   for (const d of all) {
     const m = memo(p, d.code), key = time(d.printJob); if (!key || key === m.stamp) continue;
     m.stamp = key; const type = d.printJob.device_type, who = assignment(p, all, now), open = p.prints.map((_, i) => i).filter(i => !who[i] || who[i] === d.code);
@@ -52,19 +59,18 @@ export async function runPrinters(planner, s, now) {
     const present = { ...s.stock }, others = all.filter(x => x !== d && !x.printJob && !x.waitingPrints.length), type = p.prints.slice(0, i).find((t, j) => { const k = s.costs[t] || {}, enough = !M.RES.some(r => (k[r] || 0) > (present[r] || 0)); for (const r of M.RES) present[r] = (present[r] || 0) - (k[r] || 0); return enough && !lying[j] && !choose(all, others, s.duration[t] || 0); }); if (!type) continue;
     await planner.attempt('Autofactory ' + d.code, 2 * MIN, async () => { await planner.sp.act('POST', '/devices/' + d.code, { command: 'dequeue_print', index: 0 }, M.typeName(type) + ' is further up the print list and has all its materials'); Object.assign(memo(p, d.code), { order: null, sent: 0 }); planner.note(M.typeName(p.prints[i]) + ' makes room for ' + M.typeName(type) + ' in Autofactory ' + d.code); }); return;
   }
-  const who = assignment(p, all, now), supplies = { ...s.stock }, lock = d => 'Autofactory ' + d.code;
-  const only = mainOnly(p.foothold) ? stillToPrint(p, s) : null; // before leaving for a foothold the vessel prints only what goes along
-  const free = s.hold ? [] : all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (d.factory ? now >= (planner.lock[lock(d)] || 0) : !p.departure && !mainOnly(p.scouting) && !(p.sol && p.sol.ready) && (!only || only.length)));
+  const who = assignment(p, all, now), supplies = { ...s.stock }, lock = d => d.unit ? 'Printing on ' + d.name : 'Autofactory ' + d.code, only = new Map(all.map(d => [d, limits(p, s, d)]));
+  const free = s.hold ? [] : all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (!(d.factory || d.unit) || now >= (planner.lock[lock(d)] || 0)) && (!only.get(d) || only.get(d).length));
   // The order is the priority: what is further up keeps its material. Only the first one that has to wait is ordered ahead.
   let waiting = false;
   for (const [i, type] of [...p.prints].entries()) {
-    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => x.factory || !only || only.includes(type)), s.duration[type] || 0) : null;
+    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => !only.get(x) || only.get(x).includes(type)), s.duration[type] || 0) : null;
     for (const r of M.RES) supplies[r] = (supplies[r] || 0) - (k[r] || 0);
     if (!d || missing) waiting = true; if (!d) continue;
     free.splice(free.indexOf(d), 1); const m = memo(p, d.code); m.sent = now; m.order = type;
-    if (!d.factory) { await planner.sp.act('POST', '/replicants/' + s.E.code + '/print', { device_type: type }, 'Next on the print list, and the printer is free'); continue; }
-    // If the Autofactory refuses, only that rests briefly, the rest of the plan goes on
-    await planner.attempt(lock(d), 2 * MIN, () => planner.sp.act('POST', '/devices/' + d.code, { command: 'enqueue_print', device_type: type }, 'Next on the print list, and the Autofactory is free'));
+    if (!d.factory && !d.unit) { await planner.sp.act('POST', '/replicants/' + s.E.code + '/print', { device_type: type }, 'Next on the print list, and the printer is free'); continue; }
+    // If the Autofactory or the vessel of another replicant refuses, only that rests briefly, the rest of the plan goes on
+    await planner.attempt(lock(d), 2 * MIN, () => d.unit ? planner.sp.act('POST', '/replicants/' + d.unit + '/print', { device_type: type }, 'Next on the print list, and ' + d.name + ' is free at the base') : planner.sp.act('POST', '/devices/' + d.code, { command: 'enqueue_print', device_type: type }, 'Next on the print list, and the Autofactory is free'));
     if ((planner.lock[lock(d)] || 0) > now) m.order = null;
   }
 }
