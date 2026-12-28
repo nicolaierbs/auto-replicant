@@ -8,11 +8,11 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
-import { namesIn, logsIn } from '../trail.js';
+import { namesIn, logsIn, parseSolo, leadsHome } from '../trail.js';
 
 const ME = 'AAAAAAAA', TWO = 'EEEEEEEE', SHIP = 'BBBBBBBB', HUB = 'CCCCCCCC', B = 'HOME-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 // Light years from home. Everything beyond 20,000 lies on the other side of the wormhole.
-const POS = { HOME: 0, ANNA: 5, TWAFFY: 250, SOL: 280, DELTA: 28000, FERN: 28030, GABEL: 28050, HANNE: 28060, IVAR: 28070 };
+const POS = { HOME: 0, ANNA: 5, TWAFFY: 250, SOL: 280, DELTA: 28000, FERN: 28030, GABEL: 28050, HANNE: 28060, IVAR: 28070, JUNO: 28080, KILO: 28090, REMOTE: 60000, BEYOND: 70000 };
 const START = 'THE LONG WAY HOME · START HERE\n\nHe had found a ring at TWAFFY.\n• The bottom line of every log names the system where the next one waits.\n\nNEXT LOG ▸ FERN system';
 function world(logs = {}) {
   const w = { t: Date.parse('2026-01-01T10:00:00Z'), post: [], dry: [], place: B, flight: null, print: null, refused: null, logs: { SOL: START, ...logs }, scanned: new Set(['HOME', 'ANNA', 'SOL']) };
@@ -57,7 +57,7 @@ const IN = 'via TWAFFY TWAFFY-OBJ-1', OUT = 'via DELTA DELTA-OBJ-2 HOME';
 
 test('reads the names behind the arrows and leaves everything else alone', () => {
   assert.deepEqual(namesIn(START, 'SOL').map(x => x.star), ['FERN']); assert.deepEqual(namesIn('TURN BACK ▸ GABEL system\nGO ON ▸ HANNE system'), [{ star: 'GABEL', label: 'TURN BACK ▸ GABEL system' }, { star: 'HANNE', label: 'GO ON ▸ HANNE system' }]);
-  assert.deepEqual(namesIn('Next one waits in the IVAR system.').map(x => x.star), ['IVAR']); assert.deepEqual(namesIn('The trail ends here.'), []); assert.deepEqual(namesIn('NEXT LOG ▸ FERN system', 'FERN'), []);
+  assert.deepEqual(namesIn('Next one waits in the IVAR system.').map(x => x.star), ['IVAR']); assert.deepEqual(namesIn('The trail ends here.'), []); assert.deepEqual([...namesIn('NEXT LOG ▸ SOL system'), ...namesIn('Back to the SOL system.')].map(x => x.star), ['SOL', 'SOL']); assert.deepEqual(namesIn('NEXT LOG ▸ FERN system', 'FERN'), []);
   assert.deepEqual(logsIn({ info: [{ device_code: 'A', message: 'Welcome, trade here ▸ ANNA' }, { device_code: 'B', message: 'NEXT LOG ▸ FERN system' }] }).map(x => x.code), ['B']); assert.deepEqual(logsIn(null), []);
 });
 test('follows the logs through the wormhole, one flight each, and comes home the same way', async () => {
@@ -139,4 +139,40 @@ test('going on with the trail waits for a foothold or tour that began meanwhile'
     const u = world({ FERN: LOG2, HANNE: 'the end, Tully' }), { w, planner, tell, run, begin } = u; await begin(); await run(4); await tell('cancel trail'); await run(10); assert.equal(w.place, B); const n = w.post.length; await tell('stop at the research centre'); planner.p.departure = 'HOME-1'; w.refused = b => b.destination === 'HOME-1' ? Object.assign(new Error('not yet'), { status: 400 }) : null;
     const r = await tell(say, true); if (/HANNE/.test(say)) assert.match(r.text, /It comes after the trip to HOME-1/); await run(5); assert.ok(!w.post.slice(n).some(x => /^DELTA/.test(x)), say); assert.match((await planner.snapshot()).trail.text, /comes after the trip to HOME-1/); planner.p.departure = null; await run(2); assert.equal(w.post.at(-1), TO_DELTA); assert.ok(planner.p.trail.started);
   }
+});
+const DEAD = 'Tully.\n\nTHE TRAIL ENDS HERE ▸ This was Mostly Instructions. Go back to an earlier choice: there is another way home.', FOUND = 'Tully. I can’t go back, and I need not.\n\nTHE TRAIL ENDS HERE ▸ He is home.';
+test('try all paths: understood in several wordings, a dead end is told from the way home', () => {
+  for (const x of ['Iterate through the options for the way home on your own', 'try all paths', 'Try the remaining paths one after another.', 'choose the path yourself', 'explore every branch', 'find the way home on your own', 'try all options', 'follow the trail without asking']) { assert.equal(parseSolo(x), 'on', x); assert.equal(isFreeText(x), false, x); }
+  for (const x of ['let me choose the path', 'I choose the paths', 'I’ll decide the path', 'stop trying paths']) assert.equal(parseSolo(x), 'off', x);
+  for (const x of ['follow the trail', 'take the path to GABEL', 'trail', 'cancel trail', 'try to find all options for more conductive', 'find a way to get all drones home', 'complete the mission', 'explore on']) assert.equal(parseSolo(x), null, x);
+  assert.equal(leadsHome(DEAD), false); assert.equal(leadsHome(FOUND), true); assert.equal(leadsHome('Tully. Home.'), false);
+});
+test('try all paths: goes on by itself after a choice and a dead end, skips known systems, and comes home once a log is the way home', async () => {
+  const u = world({ FERN: 'Tully.\nA ▸ GABEL system\nB ▸ HANNE system\nC ▸ KILO system', GABEL: DEAD, HANNE: 'Tully.\nD ▸ GABEL system\nE ▸ IVAR system\nF ▸ JUNO system', IVAR: 'Tully. NEXT LOG ▸ FERN system', JUNO: FOUND, KILO: DEAD }), { w, planner, tell, run, begin } = u; assert.match((await tell('try all paths')).text, /No trail/); await begin(); await run(12);
+  assert.deepEqual(w.post, ['FERN ' + IN, 'scan'], 'without the order it waits for you'); const a = await tell('Iterate through the options for the way home on your own'); assert.match(a.text, /tries the paths by itself: GABEL, HANNE, KILO and what new logs name, until one leads home.*comes back to HOME-BELT-1/); assert.equal(a.question, undefined);
+  await run(1); assert.equal(w.post.at(-1), 'GABEL'); assert.match((await planner.snapshot()).trail.text, /2 logs found, 2 more paths to try, on the way to GABEL/); assert.ok(planner.hasWork || w.flight); await run(60);
+  assert.deepEqual(w.post, ['FERN ' + IN, 'scan', 'GABEL', 'scan', 'HANNE', 'scan', 'IVAR', 'scan', 'JUNO', 'scan', B + ' ' + OUT], 'each system once, KILO is not needed any more'); assert.equal(w.place, B); assert.ok(planner.p.trail.finished); assert.equal(planner.p.trail.found, 'JUNO');
+  const said = planner.p.log.map(l => l.text).join('\n'); assert.match(said, /takes the path to HANNE, 1 more left to try/); assert.match(said, /Log 5 of the trail found at IVAR, it leads on to FERN, where you have been already/); assert.match(said, /found at JUNO, this is the way home/);
+});
+test('try all paths: an open path to a system visited since is not flown again, and after a last path without a log it stays at home', async () => {
+  const u = world({ FERN: 'Tully.\nA ▸ GABEL system\nB ▸ HANNE system\nC ▸ IVAR system\nD ▸ JUNO system', GABEL: 'Tully. NEXT LOG ▸ HANNE system', HANNE: DEAD, IVAR: DEAD }), { w, planner, tell, run, begin } = u; await begin(); await tell('try all paths'); await run(90); const all = ['FERN ' + IN, 'scan', 'GABEL', 'scan', 'HANNE', 'scan', 'IVAR', 'scan', 'JUNO', 'scan', 'scan', 'scan', B + ' ' + OUT];
+  assert.deepEqual(w.post, all); assert.match(planner.p.log.map(l => l.text).join('\n'), /All paths of the trail are tried, your vessel comes home/); await tell('follow the trail', true); await run(10); assert.deepEqual(w.post, all); assert.ok(planner.p.trail.finished);
+});
+test('try all paths: when none leads home it comes back in the end, and a new order does not fly anywhere', async () => {
+  const u = world({ FERN: 'Tully.\nA ▸ GABEL system\nB ▸ HANNE system', GABEL: DEAD, HANNE: DEAD }), { w, planner, tell, run, begin } = u; await begin(); await tell('try all paths'); await run(60); assert.deepEqual(w.post, ['FERN ' + IN, 'scan', 'GABEL', 'scan', 'HANNE', 'scan', B + ' ' + OUT]); assert.equal(w.place, B); assert.equal(planner.p.trail.found, undefined);
+  assert.match((await tell('follow the trail', true)).text, /done already/); assert.match((await tell('try all paths')).text, /All paths of the trail are tried already/); await run(5); assert.equal(w.post.length, 7);
+});
+test('try all paths: a system without a log, a refused flight and one of many days are left out, only the last one is asked about', async () => {
+  const no = Object.assign(new Error('Closed'), { status: 403 }), u = world({ FERN: 'Tully.\nA ▸ REMOTE system\nB ▸ BEYOND system\nC ▸ GABEL system\nD ▸ HANNE system\nE ▸ IVAR system', IVAR: DEAD }), { w, planner, tell, run, begin } = u; w.refused = b => b.destination === 'HANNE' ? no : null; await begin(); await tell('try all paths'); await run(150);
+  assert.deepEqual(w.post, ['FERN ' + IN, 'scan', 'GABEL', 'scan', 'scan', 'scan', 'IVAR', 'scan']); const said = planner.p.log.map(l => l.text).join('\n'); assert.match(said, /path to HANNE is left out/); const x = (await planner.snapshot()).trail; assert.match(x.text, /(REMOTE|BEYOND) is \d+ days away.*“follow the trail” to fly there anyway/); assert.equal(planner.hasWork, false); const n = w.dry.length; await run(20); assert.equal(w.dry.length, n, 'asks once, not back and forth');
+  await tell('follow the trail', true); await run(1); assert.match(w.post.at(-1), /^(REMOTE|BEYOND)/);
+});
+test('try all paths: a refusal that passes does not cost a path, and an outage counts for nothing', async () => {
+  const no = Object.assign(new Error('Busy'), { status: 409 }), down = Object.assign(new Error('Down'), { status: 500 }), u = world({ FERN: 'Tully.\nA ▸ GABEL system\nB ▸ HANNE system', GABEL: FOUND }), { w, planner, tell, run, begin } = u; let n = 0; w.refused = b => b.destination === 'GABEL' && n++ < 7 ? (n > 5 ? no : down) : null; await begin(); await tell('try all paths'); await run(150); assert.ok(!w.post.includes('HANNE'), w.post.join()); assert.equal(planner.p.trail.found, 'GABEL'); assert.equal(w.place, B);
+  const v = world({ FERN: 'Tully.\nA ▸ GABEL system\nB ▸ HANNE system', GABEL: 'Tully. NEXT LOG ▸ IVAR system', IVAR: FOUND }), c = {}; v.w.refused = b => ['GABEL', 'IVAR'].includes(b.destination) && (c[b.destination] = (c[b.destination] || 0) + 1) < 3 ? no : null; await v.begin(); await v.tell('try all paths'); await v.run(150); assert.deepEqual(v.w.post.slice(2), ['GABEL', 'scan', 'IVAR', 'scan', B + ' ' + OUT], 'two refusals each, not four in a row');
+});
+test('try all paths: the way back to the first log is the way home too, and you can take the choice back', async () => {
+  const u = world({ FERN: 'Tully.\nA ▸ SOL system\nB ▸ GABEL system' }), { w, planner, tell, run, begin } = u; await begin(); await tell('try all paths'); await run(90); assert.deepEqual(w.post.slice(2).map(x => x.split(' ')[0]), ['SOL', 'scan', 'scan', 'scan', B]); assert.equal(planner.p.trail.found, 'SOL');
+  const v = world({ FERN: 'Tully.\nA ▸ GABEL system\nB ▸ HANNE system', GABEL: DEAD }); await v.begin(); await v.tell('try all paths'); for (let i = 0; i < 20 && v.w.post.at(-1) !== 'GABEL'; i++) await v.run(1); assert.equal(v.w.post.at(-1), 'GABEL'); assert.match((await v.tell('let me choose the path')).text, /you choose the paths/); await v.run(30); assert.deepEqual(v.w.post.slice(2), ['GABEL', 'scan']); assert.match((await v.planner.snapshot()).trail.text, /ends at GABEL\. Go back to an earlier choice with “take the path to HANNE”/);
+  assert.match((await v.tell('take the path to FERN')).text, /have the log from FERN already.*Paths left to take: HANNE/); assert.match((await v.tell('cancel trail')).text, /comes home/); assert.match((await v.tell('try all paths')).text, /When your vessel follows the trail again, it tries the paths by itself: HANNE/);
 });
