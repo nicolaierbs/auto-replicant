@@ -11,7 +11,7 @@ const cradle = d => (d.features || []).includes('cradle'), empty = d => !(d.stow
 export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code && !d.busy && (!cradle(d) || (holds(d) && empty(d)));
 export const freightersFirst = l => [...l].sort((a, b) => cradle(a) - cradle(b));
 // Whether a carrier is needed for the System Hub or the Galactic Observatory, and for which. With “later” also while it still has to pick up its own transporter again.
-export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : null;
+export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : p.shop && p.shop.lift === c ? 'purchases from Sol' : null;
 // What moves when a transporter travels: itself or the Surge Plate it hangs on. If the carrier holds anything else, it is left alone (null).
 export const move = (d, devices) => { if (!d.attached_to_device_code) return d; const t = devices.find(x => x.device_code === d.attached_to_device_code); return t && !cradle(t) && (t.attached_devices || []).length < 2 ? t : null; };
 export const interstellar = (d, devices) => ((move(d, devices) || {}).features || []).includes('surge');

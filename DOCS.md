@@ -34,4 +34,4 @@ To move the memory again later, replace the files in `share/control-room` and re
 - **Your API key** is stored by Home Assistant with the settings of the app, and is part of its backups like the memory is.
 - **Free questions** in the prompt box need Claude Code and do not work here. All fixed commands do, type `help`.
 - **Saving:** the memory is written once a minute and after each of your commands, to spare an SD card.
-- **Updates** show up in Home Assistant once `version` in `config.yaml` has been raised.
+- **Updates:** Home Assistant looks at the repository on GitHub by itself from time to time and offers an update once `version` in `config.yaml` is higher than the installed one. You confirm it, or switch on **Auto update** on the page of the app. It then builds the new version on your machine and restarts the app; memory, plan and API key stay. To look right away, open the App store, then the three dots → **Check for updates**.

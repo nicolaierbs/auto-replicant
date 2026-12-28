@@ -170,8 +170,8 @@ export class Planner {
     if (p.auto.beacons && p.place) await this.attempt('Providing FTL Beacons', 5 * MIN, () => provideBeacons(this, s, now), 'auto beacons');
     if (p.auto.divert && p.place) await this.attempt('Watching for asteroids', MIN, () => watchAsteroids(this, s, now), 'auto asteroids'); else if (p.reserve) arrange(this, s, now);
     for (const k of pushes(p)) await this.attempt('Diverting ' + k.object, MIN, () => divert(this, s, now, k), k.auto ? 'auto asteroids' : null);
+    if (p.shop) await this.attempt('The shopping at Sol', MIN, () => goShopping(this, s, now)); // before deliveries and transports, so that it gets a new carrier and a freighter that has just been unloaded
     if (orders(p).length) await this.attempt('The delivery', MIN, () => deliver(this, s, now));
-    if (p.shop) await this.attempt('The shopping at Sol', MIN, () => goShopping(this, s, now)); // before the transports, so that it gets a freighter that has just been unloaded
     if (p.transports.length) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));
     let missingList; const gaps = async () => missingList ??= await findGaps(this, s);
     if (p.auto.dropSites && p.auto.explore) await this.attempt('Giving up a site', 10 * MIN, async () => dropSites(this, s, now, await gaps()), 'drop sites');
@@ -295,7 +295,7 @@ export class Planner {
   manual(path, b) {
     const who = (path.match(/^\/replicants\/(\w+)\/(travel|teleport)$/) || [])[1], flown = o => who && o && (o.who ? o.who === who : !this.p.replicant || who === this.p.replicant); if (flown(this.p.scouting)) { this.p.scouting = null; this.note('The scouting tour ends, because you steer its vessel yourself'); } if (who && (this.p.helps || {})[who]) { delete this.p.helps[who]; this.note('The request will not be completed by itself, because you steer that vessel yourself'); }
     if (flown(this.p.foothold)) { this.note('The foothold at ' + this.p.foothold.star + ' is called off, because you steer its vessel yourself'); this.p.foothold = null; }
-    if (who && this.p.shop && this.p.shop.who === who) { this.note('The shopping at Sol is called off, because you steer that vessel yourself' + (this.p.shop.paid ? '. Cargo Freighter ' + this.p.shop.freight + ' is at Sol and needs a replicant there to come home' : '')); this.p.shop = null; }
+    if (who && this.p.shop && this.p.shop.who === who) { this.note('The shopping at Sol is called off, because you steer that vessel yourself' + (this.p.shop.paid ? '. Cargo Freighter ' + this.p.shop.freight + (this.p.shop.lifted && this.p.shop.lift ? ' and Surge Platform ' + this.p.shop.lift + ' are at Sol and need' : ' is at Sol and needs') + ' a replicant there to come home' : '')); this.p.shop = null; }
     if (who && this.p.sol && !this.p.sol.sent && (!this.p.replicant || who === this.p.replicant)) { this.p.sol = null; this.note('The trip to Sol is called off, because you steer your vessel yourself'); }
     if (who && onTrail(this.p) && (!this.p.replicant || who === this.p.replicant)) { this.p.trail.finished = this.sp.now(); this.note('The trail rests, because you steer your vessel yourself. Type “follow the trail” to go on, or “cancel trail” to bring it home'); }
     const host = who && who !== this.p.replicant && ((this.sp.d.responses['/replicants/' + who] || {}).data || {}).hosted_device_code, code = (path.match(/^\/devices\/(\w+)$/) || [])[1] || host || undefined; // whoever steers a replicant steers the vessel it lives in
