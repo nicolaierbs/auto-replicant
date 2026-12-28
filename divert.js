@@ -1,7 +1,7 @@
 // Order “divert HALPLON-OBJ-1”: Propulsors push an incoming asteroid off its course before it hits a planet. Then the order ends.
 // Without the blueprint a vessel in the system scans it first, because that counts as discovering the asteroid and blueprints come with achievements. No source says that this one brings the Propulsor.
 // Propulsors print at the base, in a free vessel there too. Those with a drive fly to the asteroid, the others go with a Surge Plate (delivery.js). There they are switched on, and the measured thrust shows whether more are needed.
-// Everything left at the asteroid is lost in the end, so nothing sets off for it in the last hour. Once it is off its course, all Propulsors but one come home.
+// Everything left at the asteroid is lost in the end, so nothing sets off for it in the last 40 minutes. Once it is off its course, all Propulsors but one come home.
 // From another player's notes (Sk3yNet/Replicant.Space-frontend on GitHub), not seen here yet: the likelihood never drops to 0, 1% is enough, and an asteroid can strike many hours after its time.
 import * as M from './dashboard/model.js';
 import { orders, aboard } from './delivery.js';
@@ -11,7 +11,7 @@ import { nextCopy } from './replicate.js';
 
 const T = 'propulsor', MIN = 60000, HOUR = 60 * MIN, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, f) => (d.features || []).includes(f);
 export const FIRST = 4, MOST = 20, SHARE = .6, ENOUGH = 1, OVERDUE = 48 * HOUR; // the thrust weakens on the way in, so only this share of it is counted on. From a likelihood of 1% on more thrust is wasted
-const LAST = 70 * MIN, FLIGHT = 15 * MIN, TIGHT = 4 * HOUR, WATCH = 3 * HOUR, FULL = .85, WORTH = .5; // nothing flies there after LAST; TIGHT: every printer helps; WATCH: how old a star map may get; FULL: the share of thrust seen near a planet
+const LAST = 40 * MIN, FLIGHT = 15 * MIN, TIGHT = 4 * HOUR, WATCH = 3 * HOUR, FULL = .85, WORTH = .5; // nothing flies there after LAST: a Cargo Vessel takes about nine minutes, so whatever leaves before still pushes for half an hour; TIGHT: every printer helps; WATCH: how old a star map may get; FULL: the share of thrust seen near a planet
 const loose = d => !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code && d.in_control_range !== false, off = d => !d.status || /^(idle|inactive|stationary|deployed|offline)/.test(d.status);
 const piece = n => n + ' Propulsor' + (n === 1 ? '' : 's');
 
