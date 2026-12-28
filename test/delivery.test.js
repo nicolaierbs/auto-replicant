@@ -9,7 +9,7 @@ import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { beaconless } from '../beacons.js';
-import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons, carriers } from '../delivery.js';
+import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons, carriers, onlyPrints } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const COST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], ftl_beacon: [100, { conductive: 15 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
@@ -174,6 +174,11 @@ test('Cargo Vessel: fetches existing drones from another system, all at once', a
   await u.run(80); assert.deepEqual(flights(u), [Z, B]); assert.equal(u.on(B).length, 2); assert.equal(u.planner.p.delivery, null); assert.deepEqual(complaints(u), []);
 });
 
+test('Cargo Vessel: waits for a print of its own instead of trying to fly, and loads meanwhile', async () => {
+  const u = world({ dev: [cargo(B, { status: 'printing (propulsor)', printing: { device_type: 'propulsor' } })] }), l = thrusters(u, 3); u.planner.p.delivery.carrier = CARGO; u.planner.p.grounded = { [CARGO]: 2 }; await u.run(20);
+  assert.deepEqual(flights(u), []); assert.ok(l.every(d => d.stowed_in_device_code === CARGO)); assert.match((await u.planner.snapshot()).delivery.text, /^Cargo Vessel FFFFFFFF leaves as soon as the Propulsor in it is printed/); assert.deepEqual(u.planner.p.grounded, {}, 'refusals because of a print do not count'); assert.ok(onlyPrints(new Error('Cannot cruise while autofactory is printing')) && !onlyPrints(new Error('No replicant aboard'))); assert.deepEqual(complaints(u), []);
+  Object.assign(u.dev(CARGO), { status: 'idle', printing: null }); await u.run(80); assert.deepEqual(flights(u), [ROCK, B]); assert.equal(u.planner.p.delivery, null);
+});
 // Propulsors against an asteroid: a plate takes one, the Cargo Vessel all of them
 const ROCK = 'ANNA-OBJ-1', thrusters = (u, n, more = {}) => { const l = Array.from({ length: n }, () => device('propulsor', B, { features: ['cruise', 'stow'], ...more })); u.w.dev.push(...l); u.planner.p.delivery = { star: ROCK, goal: ROCK, home: B, beacon: true, what: 'propulsor', open: { propulsor: n }, fetch: Object.fromEntries(l.map(d => [d.device_code, 'propulsor'])), delivered: {}, carrier: null, borrowed: [], since: u.w.t }; return l; };
 test('Cargo Vessel: takes several Propulsors to an asteroid in one flight, a single one goes on a Surge Plate', async () => {

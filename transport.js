@@ -1,6 +1,6 @@
 // Transports between places and requests by other species. Acts through the planner, only with devices that carry cargo.
 import * as M from './dashboard/model.js';
-import { taken, holds, grounded } from './delivery.js';
+import { taken, holds, grounded, onlyPrints } from './delivery.js';
 import { others } from './pilots.js';
 
 const LOW = 10; // less is not worth a flight
@@ -78,7 +78,7 @@ export async function runTransports(planner, s, now, priority) {
     if (!cradle(d)) { await step(d); continue; } const c = d.device_code;
     // It is not known yet whether the server lets a Cargo Vessel fly without a replicant. After three refusals the others go on without it.
     try { await step(d); } catch (e) {
-      if (planner.sp.outage() || e.status === 429 || grounded(p, d)) throw e; const k = (p.grounded ??= {})[c] = ((p.grounded || {})[c] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
+      if (planner.sp.outage() || e.status === 429 || grounded(p, d) || onlyPrints(e)) throw e; const k = (p.grounded ??= {})[c] = ((p.grounded || {})[c] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
       if (!Object.values((p.freight[c] || {}).l || {}).some(n => n > 0)) release(c); planner.note('Cargo Vessel ' + c + ' takes no materials, the server refused three times: ' + e.message + '.' + (d.hosting_replicant ? '' : ' It tries again once a replicant lives in it.'));
     }
   }
