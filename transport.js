@@ -82,7 +82,7 @@ export function amountsFrom(text) {
 export function parseTransport(text) { const m = String(text).trim().replace(/[.!?]+$/, '').match(FORM), what = m && amountsFrom(m[1]); return what && [m[2], m[3]].every(o => o.split(/\s+/).length < 4) ? { what, from: m[2], to: m[3] } : null; }
 
 // --- Requests by other species ---
-export function learnRequest(p, g) { const k = [g.criteria || {}].flat()[0] || {}, w = g.rewards || {}; if (g.designation && !p.helpRequests[g.designation]) p.helpRequests[g.designation] = { place: g.location, title: g.title, needs: k.resources || {}, devices: k.devices || [], reward: [amounts(w.resources || {}), w.xp ? w.xp + ' XP' : ''].filter(Boolean).join(' and '), settled: false }; }
+export function learnRequest(p, g) { const l = [g.criteria || {}].flat(), k = l.find(x => !(x.devices || []).length) || l[0] || {}, w = g.rewards || {}; if (g.designation && !p.helpRequests[g.designation]) p.helpRequests[g.designation] = { place: g.location, title: g.title, needs: k.resources || {}, devices: k.devices || [], reward: [amounts(w.resources || {}), w.xp ? w.xp + ' XP' : ''].filter(Boolean).join(' and '), settled: false }; }
 export function learnRequests(p, events) {
   for (const e of events.slice().reverse()) {
     const b = e.payload || {}, g = e.event === 'event.discovered' ? b : (b.report || {}).location_event;
@@ -92,17 +92,17 @@ export function learnRequests(p, events) {
 }
 export const missing = (h, inv) => { const m = {}; for (const r in h.needs) { const n = h.needs[r] - Math.floor((inv[h.place] || {})[r] || 0); if (n > 0) m[r] = n; } return m; };
 // Promised handover: once vessel and material are there, exactly once
-export const handOver = async (planner, s, id, h) => { const p = planner.p; await planner.sp.act('POST', '/locations/' + h.place + '/events/' + id, {}, 'You agreed to complete “' + h.title + '”'); h.settled = true; if (p.assist === id) p.assist = null; p.dropped = p.dropped.filter(o => o !== h.place); planner.sp.save(); }; // the reward lies at that place and may be collected
+export const handOver = async (planner, s, id, h) => { const p = planner.p; await planner.sp.act('POST', '/locations/' + h.place + '/events/' + id, {}, h.auto ? '“' + h.title + '”: every request is met, as you wish' : 'You agreed to complete “' + h.title + '”'); h.settled = true; if (p.assist === id) p.assist = null; p.dropped = p.dropped.filter(o => o !== h.place); planner.sp.save(); }; // the reward lies at that place and may be collected
 export async function assist(planner, s) {
   const p = planner.p, id = p.assist, h = p.helpRequests[id]; if (!h || h.settled) { p.assist = null; planner.sp.save(); return; }
   if (s.rep.travel || s.place !== h.place || amount(missing(h, s.L.inv))) return;
   await handOver(planner, s, id, h); planner.note('“' + h.title + '” at ' + h.place + ' is completed.' + (h.reward ? ' You get ' + h.reward : ''));
 }
 // gone: the vessel of the plan is far away, so another one has to go, if there is one
-export function requestTips(p, s, gone = false) {
+export function requestTips(p, s, gone = false, handled = () => false) {
   const out = [], inv = s.L.inv, other = gone && others(s).find(e => !(p.helps || {})[e.code]);
   for (const [id, h] of Object.entries(p.helpRequests)) {
-    if (h.settled || id === p.assist || Object.values(p.helps || {}).includes(id) || M.starOf(h.place) !== M.starOf(s.here)) continue;
+    if (h.settled || id === p.assist || Object.values(p.helps || {}).includes(id) || handled(p, id) || M.starOf(h.place) !== M.starOf(s.here)) continue;
     const who = '“' + h.title + '” at ' + h.place, f = missing(h, inv), reward = h.reward ? ' You get ' + h.reward + '.' : '';
     if (h.devices.length) { out.push([id, who + ' also asks for devices, look at the message about it.' + reward, null]); continue; }
     if (!amount(f) && gone) { out.push(other ? [id + '-fly', other.rep.name + ' can fly to ' + h.place + ' to complete “' + h.title + '”, the materials are there.' + reward, other.rep.name + ': complete ' + h.place] : [id + '-fly', 'The materials for ' + who + ' are there. A vessel has to fly there to complete it, once yours is back.' + reward, null]); continue; }
@@ -120,22 +120,23 @@ export const GO_COMPLETE = /^(?:please\s+)?(?:fly|travel|go|head)\s+to\s+(\S+(?:
 export const canHelp = e => !!e.host && e.host.device_type === 'heaven_vessel';
 export function helping(p, s, c) {
   const h = p.helpRequests[(p.helps || {})[c]], e = s.all.find(x => x.code === c); if (!h || h.settled || !e || amount(missing(h, s.L.inv))) return false;
-  const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [p.foothold, p.scouting].some(o => o && o.who === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first
+  const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [p.foothold, p.scouting].some(o => o && (o.who || s.E.code) === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first
 }
 export function helpStatus(p, s, c) {
   const h = p.helpRequests[p.helps[c]], { rep } = s.all.find(x => x.code === c), f = missing(h, s.L.inv); if (amount(f)) return 'once ' + amounts(f) + ' more ' + (amount(f) === 1 ? 'is' : 'are') + ' there';
-  if (!helping(p, s, c)) return 'once it is back from ' + ((p.foothold || {}).who === c ? p.foothold.star : 'its tour');
+  if (!helping(p, s, c)) return 'once it is back from ' + (p.foothold && (p.foothold.who || s.E.code) === c ? p.foothold.star : 'its tour');
   if (rep.travel) return (rep.travel.final_destination || rep.travel.destination) === h.place ? 'on its way there' : 'once it has arrived at ' + (rep.travel.final_destination || rep.travel.destination);
   return rep.printing ? 'once the ' + M.typeName(rep.printing.device_type) + ' on its vessel is printed' : rep.location === h.place ? 'next: hand the materials over' : 'next: fly to ' + h.place;
 }
-export async function helpOut(planner, s, now) {
-  const p = planner.p, sp = planner.sp;
+export async function helpOut(planner, s, now, gone = false) {
+  const p = planner.p, sp = planner.sp, home = (c, h) => { if (p.place && p.place !== h.place && ![p.foothold, p.scouting].some(o => o && (o.who || s.E.code) === c)) (p.departures ??= {})[c] = p.place; };
   for (const [c, id] of Object.entries(p.helps || {})) {
     const h = p.helpRequests[id], e = s.all.find(x => x.code === c), fly = async (goal, why) => { try { await sp.act('POST', '/replicants/' + c + '/travel', { destination: goal }, why); } finally { sp.expire(['replicant', 'devices']); } };
-    if (!h || h.settled || !e) { delete p.helps[c]; sp.save(); continue; }
+    if (h && h.settled && e && e.rep.location === h.place) home(c, h); // completed, only the reply was lost
+    if (!h || h.settled || !e || (e === s.E && (gone || p.departure))) { delete p.helps[c]; sp.save(); continue; } // the vessel of the plan has other orders by now
     if (!helping(p, s, c) || e.rep.travel || !e.rep.location || e.rep.printing || (e.rep.print_queue || []).length || now - (planner.movedAt[c] || 0) < 9000) continue; planner.movedAt[c] = now;
-    if (e.rep.location !== h.place) { await fly(h.place, 'You want “' + h.title + '” at ' + h.place + ' completed, and the materials are there'); planner.note(e.rep.name + ' flies to ' + h.place + ' to complete “' + h.title + '”'); continue; }
-    await handOver(planner, s, id, h); delete p.helps[c]; const back = p.place && p.place !== h.place && ![p.foothold, p.scouting].some(o => o && o.who === c); if (back) (p.departures ??= {})[c] = p.place; sp.save();
+    if (e.rep.location !== h.place) { await fly(h.place, (h.auto ? 'Every request is met, and the materials for “' + h.title + '” are at ' + h.place : 'You want “' + h.title + '” at ' + h.place + ' completed, and the materials are there')); planner.note(e.rep.name + ' flies to ' + h.place + ' to complete “' + h.title + '”'); continue; }
+    await handOver(planner, s, id, h); delete p.helps[c]; home(c, h); sp.save();
     planner.note('“' + h.title + '” at ' + h.place + ' is completed by ' + e.rep.name + '.' + (h.reward ? ' You get ' + h.reward : ''));
   }
 }

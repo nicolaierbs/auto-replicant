@@ -24,6 +24,7 @@ export const AUTO = [
   ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones'],
   ['beacons', 'auto beacons', 'Every populated planet in reach of your FTL Relays gets an FTL Beacon that reports when its inhabitants ask for help'],
   ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one'],
+  ['help', 'auto help', 'Every request by inhabitants is met: the materials are brought there, and a free vessel hands them over and comes back. Requests that also ask for devices are left to you'],
   ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
 ];
 const BELT = /-BELT-\d+$/, WEAR_LIMIT = 90, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
@@ -115,7 +116,7 @@ export function salvage(planner, s, leftover) {
 }
 // Brings salvaged goods and rewards to the base. What an open request still needs stays where it is, and so does everything the user has taken somewhere.
 export function bringHome(planner, s) {
-  const p = planner.p, inv = s.L.inv, w = s.devices.filter(d => isTransporter(d) && !p.pinned[d.device_code] && canReach(d, s.devices, s.here)), near = w.filter(d => !interstellar(d, s.devices)); if (p.transports.some(a => !a.remote) || !w.length) return;
+  const p = planner.p, inv = s.L.inv, w = s.devices.filter(d => isTransporter(d) && !p.pinned[d.device_code] && canReach(d, s.devices, s.here)), near = w.filter(d => !interstellar(d, s.devices)); if (p.transports.some(a => !a.remote && !a.help) || !w.length) return;
   const openRequests = Object.values(p.helpRequests), open = openRequests.filter(h => !h.settled), hold = {};
   for (const h of open) { const present = incoming(p, h.place), f = missing(h, inv); for (const r in f) hold[r] = (hold[r] || 0) + Math.max(0, f[r] - (present[r] || 0)); }
   const places = [...new Set([...Object.values(p.finds).map(f => f.place).filter(o => !p.dropped.includes(o)), ...(p.auto.gather ? Object.keys(inv).filter(o => !p.dropped.includes(o) && ![...s.devices, ...s.remote].some(d => d.device_type === 'system_hub' && d.location === o)) : []), ...openRequests.filter(h => h.settled).map(h => h.place)])].filter(o => o !== s.here && M.starOf(o) === M.starOf(s.here) && !open.some(h => h.place === o) && !(p.salvage && p.salvage.place === o));
