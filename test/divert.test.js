@@ -175,3 +175,9 @@ test('divert: a Cargo Vessel prints along, but not while several Propulsors wait
   // one that stays at an asteroid already off its course does not count for this one
   const s = at(0); s.devices.push({ device_code: 'OLD', device_type: T, status: 'idle', location: 'HOME-OBJ-1', features: ['cruise'] }); assert.equal(nextDivert({ ...p, prints: [] }, s, 0).order, 1);
 });
+test('switching on a Propulsor only makes the asteroid out of date, not every known place', async () => {
+  const u = world({ known: true, vessel: true, cruise: true, prints: [] }), r = u.sp.d.responses, far = Array.from({ length: 20 }, (_, i) => '/locations/FARA-' + (i + 1)), act = u.sp.act.bind(u.sp), seen = [];
+  u.sp.act = async (method, path, body, reason) => { if ((body || {}).command === 'activate') for (const p of far) r[p] = { kind: 'place', t: 7, data: {} }; return act(method, path, body, reason); };
+  const tick = u.planner.tick.bind(u.planner); u.planner.tick = async () => { const n = u.times('activate'); await tick(); if (u.times('activate') > n) seen.push([far.filter(p => r[p].t !== 7).length, r['/locations/' + O].t]); };
+  await u.tell('plan'); await u.tell('divert the asteroid with 2 propulsors'); await u.until(() => u.times('activate') === 2); assert.ok(seen.length); assert.deepEqual(seen.filter(x => x[0]), [], 'the others stay as fresh as they were'); assert.ok(seen.every(x => x[1] === 0), 'the asteroid is looked at again');
+});
