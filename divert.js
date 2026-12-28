@@ -5,13 +5,39 @@
 // From another player's notes (Sk3yNet/Replicant.Space-frontend on GitHub), not seen here yet: the likelihood never drops to 0, 1% is enough, and an asteroid can strike many hours after its time.
 import * as M from './dashboard/model.js';
 import { orders, aboard } from './delivery.js';
-import { assignment } from './printer.js';
+import { assignment, limits } from './printer.js';
+import { starsOf } from './requests.js';
 import { nextCopy } from './replicate.js';
 
 const T = 'propulsor', MIN = 60000, HOUR = 60 * MIN, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, f) => (d.features || []).includes(f);
 export const FIRST = 4, MOST = 20, SHARE = .6, ENOUGH = 1, OVERDUE = 48 * HOUR; // the thrust weakens on the way in, so only this share of it is counted on. From a likelihood of 1% on more thrust is wasted
+const LAST = 70 * MIN, FLIGHT = 15 * MIN, TIGHT = 4 * HOUR, WATCH = 3 * HOUR, FULL = .85, WORTH = .5; // nothing flies there after LAST; TIGHT: every printer helps; WATCH: how old a star map may get; FULL: the share of thrust seen near a planet
 const loose = d => !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code && d.in_control_range !== false, off = d => !d.status || /^(idle|inactive|stationary|deployed|offline)/.test(d.status);
 const piece = n => n + ' Propulsor' + (n === 1 ? '' : 's');
+
+// Several asteroids at once: p.divert hits first, p.diverts later. They share the Propulsors, and whoever hits first gets the next ones.
+export const pushes = p => [p.divert, ...(p.diverts || [])].filter(Boolean);
+const setPushes = (p, l) => { l.sort((a, b) => a.eta - b.eta); p.divert = l[0] || null; p.diverts = l.slice(1); };
+export function addDivert(p, o, count, now, more = {}) {
+  const old = pushes(p).find(k => k.object === o.designation), k = { tries: [], look: null, unlocked: false, since: now, ...(old || {}), object: o.designation, target: o.impact_target, star: o.star, eta: o.eta, count: count || FIRST, fixed: !!count, ...more };
+  p.noDivert = (p.noDivert || []).filter(x => x !== o.designation); setPushes(p, [...pushes(p).filter(x => x !== old), k]); return k;
+}
+const active = (k, now) => k.status !== 'off_target' && !(k.likelihood != null && k.likelihood <= ENOUGH) && k.eta - now >= LAST;
+// Which asteroid a Propulsor belongs to: where it is or flies to, what carries it there, or which order has picked it. null: free for the next one
+function belongs(p, d) {
+  const to = d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || ''; if (/-OBJ-\d+$/.test(to)) return to;
+  const a = orders(p).find(a => (a.fetch || {})[code(d)] || aboard(d, a.carrier)); return a ? a.goal : d.delivery || null;
+}
+const propulsors = s => [...s.devices, ...s.remote].filter(d => d.device_type === T), gap = (p, s, k) => Math.max(0, k.count - propulsors(s).filter(d => belongs(p, d) === k.object).length);
+// What the asteroids that hit earlier still need
+const ahead = (p, s, k, now) => pushes(p).filter(x => x !== k && active(x, now) && (x.eta < k.eta || (x.eta === k.eta && x.object < k.object))).reduce((n, x) => n + gap(p, s, x), 0);
+// Which one still waits for Propulsors, for messages of others that wait for them
+export const awaited = (p, s) => pushes(p).find(k => k.status !== 'off_target' && !k.served && gap(p, s, k) > 0) || p.divert;
+// Propulsors on the print list that no other asteroid needs
+function surplus(p, s, k, now) {
+  const need = pushes(p).filter(x => x !== k && active(x, now)).reduce((n, x) => n + gap(p, s, x), 0) - propulsors(s).filter(d => !belongs(p, d)).length - s.running.filter(x => x.type === T).length;
+  return Math.max(0, p.prints.filter(t => t === T).length - Math.max(0, need));
+}
 
 // Asteroids on their way to a planet, the next impact first, from memory only
 export function asteroids(responses, now) {
@@ -27,8 +53,8 @@ const scanner = (s, k) => [...s.devices, ...s.remote].find(d => can(d, 'system_s
 export const holds = (p, s, events, now) => !!p.divert && !s.costs[T] && !!(p.divert.look || p.divert.unlocked || scanner(s, p.divert) || events.some(e => e.event === 'print.completed' && (e.payload || {}).device_type === 'heaven_vessel' && now - Date.parse(e.created_at) < 3 * MIN));
 // A foothold can wait, an asteroid can’t: vessels stay at the base while one is about to scan and until all Propulsors are printed
 export function needsVessel(p, s) {
-  const k = p.divert; if (!k || k.status === 'off_target' || (k.likelihood != null && k.likelihood <= ENOUGH)) return false; if (!s.costs[T]) return !!(k.look || k.unlocked || scanner(s, k));
-  return k.eta - s.now > 2 * HOUR && [...s.devices, ...s.remote].filter(d => d.device_type === T).length < k.count;
+  const l = pushes(p).filter(k => k.status !== 'off_target' && !(k.likelihood != null && k.likelihood <= ENOUGH)); if (!l.length) return false; if (!s.costs[T]) return l.some(k => k.look || k.unlocked || scanner(s, k));
+  return l.filter(k => k.eta - s.now > 2 * HOUR).reduce((n, k) => n + gap(p, s, k), 0) > propulsors(s).filter(d => !belongs(p, d)).length;
 }
 // An empty vessel at the base has a printer of its own
 // A Cargo Vessel prints along too, but not while several Propulsors wait for it to fly them to another system or are aboard already, because it can’t fly while it prints
@@ -36,12 +62,12 @@ const toFly = (p, s, k, d) => (p.delivery || {}).carrier === code(d) || [...s.de
 const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && !(d.device_type === 'cargo_vessel' && toFly(p, s, k, d)) && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !d.own && (d.device_type === 'cargo_vessel' || !s.all.some(e => e.rep.hosted_device_code === code(d)))) : null;
 
 // What comes next: { text }, with scan, act, order or finished if something is to be done
-export function nextDivert(p, s, now) {
-  const k = p.divert, left = k.eta - now, all = [...s.devices, ...s.remote], mine = all.filter(d => d.device_type === T && !(/-OBJ-\d+$/.test(d.location || '') && d.location !== k.object)), there = mine.filter(d => loose(d) && d.location === k.object), home = p.place || s.here, drives = d => can(d, 'cruise') && M.starOf(home) === k.star, launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
+export function nextDivert(p, s, now, k = p.divert) {
+  const left = k.eta - now, own = propulsors(s).filter(d => belongs(p, d) === k.object), free = propulsors(s).filter(d => !belongs(p, d)), first = ahead(p, s, k, now), lacks = gap(p, s, k), there = own.filter(d => loose(d) && d.location === k.object), home = p.place || s.here, drives = d => can(d, 'cruise') && M.starOf(home) === k.star, launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
   const carried = orders(p).filter(a => a.goal === k.object), busy = true;
   const missed = k.status === 'off_target', on = d => !off(d) || (k.on || {})[code(d)];
   if (missed || (k.likelihood != null && k.likelihood <= ENOUGH)) {
-    if (carried.length || p.prints.includes(T)) return { text: 'calls back what is on its way', recall: true };
+    if (carried.length || surplus(p, s, k, now)) return { text: 'calls back what is on its way', recall: true };
     const stays = there.find(on) || there[0], spare = left > 2 * HOUR ? there.filter(d => d !== stays) : [], runs = spare.find(on); if (runs) return launch(runs, { command: 'deactivate' }, 'switch off ' + name(runs) + ', it comes home');
     const flies = spare.find(drives); if (flies) return launch(flies, { command: 'travel', destination: home }, 'bring ' + name(flies) + ' home');
     const fetch = spare.filter(d => !orders(p).some(a => (a.fetch || {})[code(d)])); if (fetch.length) return { text: 'next: have a Surge Plate bring ' + piece(fetch.length) + ' home', fetch: fetch.map(code) };
@@ -55,40 +81,85 @@ export function nextDivert(p, s, now) {
     const v = scanner(s, k); if (v) return { text: 'next: scan ' + k.star + ' with ' + name(v), scan: v, busy };
     const next = s.running.find(x => x.type === 'heaven_vessel'); return { text: (k.tries.length ? 'the scan unlocked no Propulsors, ' + (p.clone ? 'a replicant in the new vessel tries again' : 'another vessel there would try again') : 'waits for a vessel to scan ' + k.star + ', that may unlock Propulsors') + (next && next.until && !k.tries.length ? '. The new HEAVEN Vessel does it as soon as it is printed' : '') };
   }
-  const late = left < HOUR + 10 * MIN; if (late && (carried.length || p.prints.includes(T))) return { text: 'calls back what would arrive too late', recall: true };
+  const late = left < LAST; if (late && (carried.length || surplus(p, s, k, now))) return { text: 'calls back what would arrive too late', recall: true };
   const idle = there.find(d => off(d) && now - ((k.on || {})[code(d)] || 0) > 10 * MIN); if (idle) return launch(idle, { command: 'activate' }, 'switch on ' + name(idle), { on: true, busy });
   const pushing = there.filter(on).length, state = (pushing ? piece(pushing) + ' push' + (pushing === 1 ? 'es' : '') + ', it hits ' + k.target + ' with ' + Math.round(k.likelihood ?? 100) + '%' : 'no Propulsor pushes yet'); if (late) return { text: state + (left < 0 ? ', the impact is overdue' : ', too late for more') };
-  const flies = mine.find(d => drives(d) && loose(d) && off(d) && d.location !== k.object && M.starOf(d.location) === k.star && !p.pinned[code(d)]); if (flies) return launch(flies, { command: 'travel', destination: k.object }, 'fly ' + name(flies) + ' to ' + k.object, { busy });
+  const flies = [...own, ...free.slice(first, first + lacks)].find(d => drives(d) && loose(d) && off(d) && d.location !== k.object && M.starOf(d.location) === k.star && !p.pinned[code(d)]); if (flies) return launch(flies, { command: 'travel', destination: k.object }, 'fly ' + name(flies) + ' to ' + k.object, { busy });
   // Print what is missing, but no more than the stock at the base pays for, so that the rest of the print list does not wait for material. The first one is printed in any case.
-  const listed = p.prints.filter(t => t === T).length, have = mine.length + listed + s.running.filter(x => x.type === T).length, cost = s.costs[T], paid = Math.min(...M.RES.filter(r => cost[r] > 0).map(r => Math.floor(((s.stock[r] || 0) - listed * cost[r]) / cost[r])));
-  const n = left > 2 * HOUR + (s.duration[T] || 0) * 1000 ? Math.max(0, Math.min(k.count - have, Math.max(paid, have ? 0 : 1))) : 0, waiting = mine.filter(d => !drives(d) && loose(d) && d.location === home && !d.delivery && !p.pinned[code(d)]);
+  const listed = p.prints.filter(t => t === T).length, have = own.length + Math.max(0, free.length + listed + s.running.filter(x => x.type === T).length - first), cost = s.costs[T], paid = Math.min(...M.RES.filter(r => cost[r] > 0).map(r => Math.floor(((s.stock[r] || 0) - listed * cost[r]) / cost[r])));
+  const n = left > LAST + FLIGHT + (s.duration[T] || 0) * 1000 ? Math.max(0, Math.min(k.count - have, Math.max(paid, have ? 0 : 1))) : 0, waiting = free.filter(d => !drives(d) && loose(d) && d.location === home && !p.pinned[code(d)]).slice(first, first + lacks);
   if (n || waiting.length) return { text: 'next: ' + (n ? 'print ' + piece(n) : 'take ' + piece(waiting.length) + ' along'), order: n, waiting: waiting.map(code), busy };
   const v = listed ? helper(p, s, k) : null, who = v ? assignment(p, s.printer, now) : [], i = p.prints.findLastIndex((t, j) => t === T && !who[j]), before = who.filter((c, j) => c && p.prints[j] === T).length + 1;
   if (v && i >= 0 && !M.RES.some(r => (cost[r] || 0) * before > (s.stock[r] || 0))) return launch(v, { command: 'enqueue_print', device_type: T }, 'print a Propulsor in ' + name(v), { index: i, busy });
-  return { text: state + (have > pushing ? ', ' + piece(have - pushing) + ' to come' : ''), busy };
+  const come = Math.min(have, Math.max(k.count, own.length)) - pushing; return { text: state + (come > 0 ? ', ' + piece(come) + ' to come' : ''), busy };
 }
 
 // Flights to the asteroid turn round, and what is not printed yet is not needed any more
-function recall(p, s, k) {
+function recall(p, s, k, now) {
+  let extra = surplus(p, s, k, now);
   for (const a of orders(p)) if (a.goal === k.object) Object.assign(a, { star: a.home, goal: a.home, open: { [T]: s.devices.filter(d => d.device_type === T && aboard(d, a.carrier)).length }, fetch: {} });
   p.deliveries = (p.deliveries || []).filter(a => a.what !== T || a.open[T] > 0 || a.carrier); if (p.delivery && p.delivery.what === T && !p.delivery.open[T] && !p.delivery.carrier && !(p.delivery.borrowed || []).length) p.delivery = null;
-  p.prints = p.prints.filter(t => t !== T);
+  for (let i = p.prints.length - 1; i >= 0 && extra > 0; i--) if (p.prints[i] === T) { p.prints.splice(i, 1); extra--; }
 }
-export function cancelDivert(planner, s) { const p = planner.p, k = p.divert; if (!k) return null; recall(p, s, k); p.divert = null; planner.sp.save(); return k; }
+// Called off or over: the automation leaves that asteroid alone from then on
+export function cancelDivert(planner, s, k = planner.p.divert) { const p = planner.p; if (!k) return null; recall(p, s, k, planner.sp.now()); setPushes(p, pushes(p).filter(x => x !== k)); p.noDivert = [...new Set([...(p.noDivert || []), k.object])]; planner.sp.save(); return k; }
 
-export async function divert(planner, s, now) {
-  const p = planner.p, k = p.divert, sp = planner.sp; if (!k) return; const over = (text, reason) => { cancelDivert(planner, s); planner.decision(text, reason); };
+// When the next Propulsors could be at an asteroid, the earliest first: what lies free at the base, then one print after the other on every printer there. A long print in an Autofactory makes room if time is short (makeRoom).
+function arrivals(p, s, now, skip) {
+  const time = (s.duration[T] || 0) * 1000, out = propulsors(s).filter(d => !belongs(p, d) && loose(d)).map(() => now + FLIGHT); for (const x of s.running) if (x.type === T) out.push(Math.max(now, x.until || now) + FLIGHT);
+  const at = s.printer.filter(d => (limits(p, s, d) || [T]).includes(T)).map(d => { const l = d.printJob, end = l ? Math.max(now, Date.parse(l.completes_at) || now) : now; return l && l.device_type !== T && interrupts(d, now) ? now : end; });
+  for (let i = 0; i < MOST + skip && at.length; i++) { const j = at.indexOf(Math.min(...at)); at[j] += time; out.push(at[j] + FLIGHT); } return out.sort((a, b) => a - b).slice(skip);
+}
+// How many Propulsors it takes, and how much of the necessary push they manage in time (share)
+export function outlook(p, s, o, now, skip) {
+  const each = (s.L.plans.find(b => b.device_type === T) || {}).strength, need = o.required_strength * (o.impact_likelihood ?? 100) / 100; if (!(each > 0) || !(need > 0)) return { count: FIRST, share: 1 };
+  const l = arrivals(p, s, now, skip).filter(t => t < o.eta - LAST).slice(0, MOST), push = n => l.slice(0, n).reduce((sum, t) => sum + each * (o.eta - t) / HOUR, 0); let count = l.findIndex((_, i) => push(i + 1) * SHARE >= need) + 1; if (!count) count = l.length;
+  return { count, share: Math.min(1, push(count) * FULL / need) };
+}
+// An asteroid can't wait, a print can: a long one in an Autofactory is stopped if it is not half done, the server gives its materials back, and it comes right after the Propulsors
+const interrupts = (d, now) => { const l = d.printJob, from = Date.parse((l || {}).started_at), until = Date.parse((l || {}).completes_at); return !!d.factory && !!l && l.device_type !== T && until - now > HOUR && now - from < (until - from) / 2; };
+async function makeRoom(planner, s, now) {
+  const p = planner.p, k = pushes(p).find(k => active(k, now) && k.eta - now < TIGHT), who = assignment(p, s.printer, now); if (!k || !s.costs[T] || !p.prints.some((t, i) => t === T && !who[i])) return;
+  const d = s.printer.find(d => interrupts(d, now) && now - (planner.movedAt[d.code] || 0) > MIN); if (!d) return; const type = d.printJob.device_type; planner.movedAt[d.code] = now;
+  await planner.sp.act('POST', '/devices/' + d.code, { command: 'deactivate' }, k.object + ' hits ' + k.target + ' in less than four hours, and Propulsors come first'); p.prints.splice(p.prints.lastIndexOf(T) + 1, 0, type); planner.sp.expire(['devices', 'supplies']);
+  planner.decision(M.typeName(type) + ' makes room for the Propulsors in Autofactory ' + d.code + ' and starts again after them. Its materials are back in stock', k.object + ' hits ' + k.target + ' in less than four hours');
+}
+
+// Automation “auto asteroids”: every asteroid on its way to a planet or moon where a relay or hub of yours runs gets diverted. The server reports new ones only where a hub or beacon sees them, so the star maps are looked at again every three hours.
+export async function watchAsteroids(planner, s, now) {
+  const p = planner.p, sp = planner.sp, reach = starsOf(s), map = star => sp.d.responses['/locations/' + star]; if (!s.costs[T]) return;
+  const old = [...reach].filter(x => map(x) && now - map(x).t >= WATCH).slice(0, 2); for (const star of old) { map(star).t = 0; await sp.get('/locations/' + star).catch(() => null); }
+  const l = asteroids(sp.d.responses, now); p.noDivert = (p.noDivert || []).filter(x => l.some(o => o.designation === x)); p.tooLate = (p.tooLate || []).filter(x => l.some(o => o.designation === x));
+  for (const o of l) {
+    if (!reach.has(o.star) || p.noDivert.includes(o.designation) || (o.impact_likelihood ?? 100) <= ENOUGH || pushes(p).some(k => k.object === o.designation)) continue;
+    const skip = pushes(p).filter(k => active(k, now) && k.eta <= o.eta).reduce((n, k) => n + gap(p, s, k), 0), { count, share } = outlook(p, s, o, now, skip);
+    if (share < WORTH) { if (!p.tooLate.includes(o.designation)) { p.tooLate.push(o.designation); planner.decision(o.designation + ' will hit ' + o.impact_target + ', it can’t be diverted in time', 'Propulsors would manage ' + Math.round(share * 100) + '% of the push it takes'); } continue; }
+    p.tooLate = p.tooLate.filter(x => x !== o.designation); addDivert(p, o, 0, now, { count, auto: true, calm: o.eta - now > TIGHT }); planner.decision(o.designation + ' is on its way to ' + o.impact_target + ' and gets diverted with ' + piece(count), 'Every asteroid in reach gets diverted, before anything else' + (share < 1 ? '. Its chance is about ' + Math.round(share * 100) + '%' : '')); sp.save();
+  }
+  // Nothing gets ahead of them on the print list
+  const who = assignment(p, s.printer, now), rest = p.prints.filter((t, i) => !who[i]), next = [...rest.filter(t => t === T), ...rest.filter(t => t !== T)]; if (pushes(p).length && next.join() !== rest.join()) { let i = 0; p.prints = p.prints.map((t, j) => who[j] ? t : next[i++]); sp.save(); }
+  await makeRoom(planner, s, now);
+}
+
+export async function divert(planner, s, now, k = planner.p.divert) {
+  const p = planner.p, sp = planner.sp; if (!k) return; const over = (text, reason) => { cancelDivert(planner, s, k); planner.decision(text, reason); }, wish = k.auto ? 'Every asteroid in reach gets diverted' : 'You want ' + k.object + ' diverted'; k.calm = k.eta - now > TIGHT;
   // How it ended is in the events. Until then the server says how likely the impact is; it is asked every half hour, and at once after an event.
   const end = sp.d.events.find(e => /^system\.object_(diverted|impacted)$/.test(e.event) && (e.payload || {}).object_designation === k.object); if (end) return over(/diverted/.test(end.event) ? k.object + ' has missed ' + k.target + ', it was diverted' : k.object + ' has hit ' + k.target, 'The game server reported it');
   const place = await sp.get('/locations/' + k.object).catch(e => { if (e.status === 404) return null; throw e; }), o = (place || {}).object; if (!place) return over(k.object + ' is no longer in ' + k.star, 'Its impact was due'); if (now > k.eta + OVERDUE) return over(k.object + ' is two days overdue', 'The game server has not said how it ended');
   if (o) {
     Object.assign(k, { eta: Date.parse(o.impact_eta) || k.eta, status: o.status, likelihood: o.impact_likelihood }); const hours = (k.eta - now) / HOUR - 1, each = o.current_thrust_per_hour / o.active_propulsors;
-    if (each > 0 && hours > 0 && !k.fixed && k.status !== 'off_target') { const need = Math.min(MOST, Math.ceil(o.required_strength * (o.impact_likelihood ?? 100) / 100 / (each * hours * SHARE))); if (need > k.count) { k.count = need; planner.decision(k.object + ' needs ' + piece(need), 'Each one pushes with ' + Math.round(each * 10) / 10 + ' an hour, and ' + Math.round(hours) + ' hours are left'); } }
+    if (each > 0 && hours > 0 && !k.fixed && k.status !== 'off_target') { const need = Math.min(MOST, Math.ceil(o.required_strength * (o.impact_likelihood ?? 100) / 100 / (each * hours * SHARE)), k.auto ? propulsors(s).filter(d => belongs(p, d) === k.object).length + arrivals(p, s, now, ahead(p, s, k, now)).filter(t => t < k.eta - LAST).length : MOST); if (need > k.count) { k.count = need; planner.decision(k.object + ' needs ' + piece(need), 'Each one pushes with ' + Math.round(each * 10) / 10 + ' an hour, and ' + Math.round(hours) + ' hours are left'); } }
   }
   if (s.costs[T] && !k.known) { k.known = true; if (k.tries.length) planner.decision('Propulsors can be printed now', 'Their blueprint came after the scan of ' + k.star); sp.save(); }
-  const n = nextDivert(p, s, now);
+  // One delivery per asteroid, with everything it still lacks: so the asteroid that hits first gets every new Propulsor until it has enough
+  k.served = !active(k, now) || !gap(p, s, k); const flying = M.starOf(p.place) === k.star && (((s.L.plans.find(b => b.device_type === T) || {}).features) || []).includes('cruise'); let a = orders(p).find(x => x.what === T && x.goal === k.object);
+  if (s.costs[T] && active(k, now) && !flying) {
+    if (!a && !k.served) { a = { star: k.object, goal: k.object, home: p.place, beacon: true, what: T, open: { [T]: 0 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: now }; p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a; }
+    if (a) { a.open[T] = Math.max(propulsors(s).filter(d => aboard(d, a.carrier)).length, k.count - propulsors(s).filter(d => d.location === k.object).length); Object.assign(a, { until: k.eta, calm: k.calm }); }
+  }
+  const n = nextDivert(p, s, now, k);
   if (n.finished) return over(k.status === 'off_target' ? k.object + ' is off its course, ' + k.target + ' is safe. One Propulsor stays there until the end. More may come: “place FTL beacon at ' + k.target + '”' : k.object + ' can’t be diverted: ' + n.text, k.status === 'off_target' ? 'The Propulsors pushed it aside' : 'It hits ' + k.target + ' in less than three hours');
-  if (n.recall) { recall(p, s, k); return sp.save(); }
+  if (n.recall) { recall(p, s, k, now); return sp.save(); }
   if (n.check) {
     if (k.unlocked) return sp.expire(['blueprints']); sp.expire(['blueprints']); const l = ((await sp.get('/blueprints')) || {}).blueprints || []; k.look = null; if (l.some(b => b.device_type === T)) k.unlocked = true; else planner.decision('The scan of ' + k.star + ' unlocked no Propulsors', p.clone ? 'It tries again once a replicant lives in the new vessel' : 'It tries again with another vessel'); return sp.save();
   }
@@ -100,12 +171,11 @@ export async function divert(planner, s, now) {
   }
   if (n.fetch) { const a = { star: p.place, goal: p.place, home: p.place, beacon: true, what: T, open: { [T]: n.fetch.length }, fetch: Object.fromEntries(n.fetch.map(c => [c, T])), delivered: {}, carrier: null, borrowed: [], since: now }; p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a; return sp.save(); }
   if ('order' in n) {
-    const drive = M.starOf(p.place) === k.star && (((s.L.plans.find(b => b.device_type === T) || {}).features) || []).includes('cruise');
-    if (!drive) { let a = orders(p).find(x => x.goal === k.object); if (!a) { a = { star: k.object, goal: k.object, home: p.place, beacon: true, what: T, open: { [T]: 0 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: now }; p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a; } a.open[T] += n.order + n.waiting.length; for (const c of n.waiting) a.fetch[c] = T; }
-    for (let i = 0; i < n.order; i++) await planner.addPrint(T, true); if (n.order) planner.decision(piece(n.order) + (n.order === 1 ? ' goes' : ' go') + ' to the front of the print list', 'You want ' + k.object + ' diverted'); return sp.save();
+    if (a) for (const c of n.waiting) a.fetch[c] = T;
+    for (let i = 0; i < n.order; i++) await planner.addPrint(T, true); if (n.order) planner.decision(piece(n.order) + (n.order === 1 ? ' goes' : ' go') + ' to the front of the print list', wish); return sp.save();
   }
   if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
-  try { await sp.act('POST', '/devices/' + c, x, 'You want ' + k.object + ' diverted'); }
+  try { await sp.act('POST', '/devices/' + c, x, wish); }
   catch (e) { if (!(n.on && /already/i.test(e.message)) && !(x.command === 'deactivate' && /nothing to deactivate/i.test(e.message))) { // the server switches them off itself once the asteroid is off its course (seen 2026-12-28)
       if ('index' in n && e.status >= 400 && e.status < 500 && e.status !== 429) { k.refused = (k.refused || 0) + 1; sp.save(); } throw e; } } finally { sp.expire(['devices']); }
   if (n.on) { (k.on ||= {})[c] = now; const a = sp.d.responses['/locations/' + k.object]; if (a) a.t = 0; } if (x.command === 'deactivate' && k.on) delete k.on[c]; if ('index' in n) p.prints.splice(n.index, 1); planner.note(k.object + ': ' + text); sp.save();

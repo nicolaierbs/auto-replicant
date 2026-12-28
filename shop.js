@@ -2,6 +2,7 @@
 // The freighter belongs to the pilot from then on and leaves first: nothing reaches Sol from home, so it can only be steered there once the replicant is on site.
 // At home an Autofactory takes each new device apart and learns its blueprint (guide: trading, decommission). That destroys the device, so the order asks first. Every step follows what the server reports, so it survives restarts and lost replies.
 import * as M from './dashboard/model.js';
+import { pushes, awaited } from './divert.js';
 import { amount, amounts } from './transport.js';
 
 export const PLACE = 'SOL-3-1', LOAD = { structural: 100, volatiles: 100, silicates: 300 }; // what a Belt Surveyor costs, and three times what the other devices did on 2026-12-27
@@ -10,7 +11,7 @@ const goal = d => (d.travel || {}).final_destination || (d.travel || {}).destina
 // Its freighter takes no other transports meanwhile
 export const hired = (p, d) => !!p.shop && p.shop.freight === code(d);
 // Propulsors against an asteroid are urgent, so the pilot's vessel helps to print them first. After that it starts no print any more.
-const pushFirst = p => !!p.divert && p.prints.includes('propulsor');
+const pushFirst = p => pushes(p).some(k => !k.calm && !k.served) && p.prints.includes('propulsor'); // calm: hours are left, then the Autofactory is enough. served: it has all it needs
 export const setsOut = (p, c) => !!p.shop && p.shop.who === c && !!p.shop.paid && !p.shop.back && !pushFirst(p);
 
 // What comes next: { text } with act: [path, body, message] or take, buy, finished. stuck: worth a message, because it does not go on by itself.
@@ -30,7 +31,7 @@ export function nextStep(p, s, now) {
     }
     if (flight) return { text: 'waits until ' + who + ' has arrived at ' + goal(e.rep) };
     if ((p.helps || {})[u.who] || (p.departures || {})[u.who] || [p.foothold, p.scouting].some(o => o && o.who === u.who)) return { text: 'comes after the other order of ' + who };
-    if (pushFirst(p)) return { text: who + ' leaves once the Propulsors for ' + p.divert.object + ' are printed, the payment is on its way' };
+    if (pushFirst(p)) return { text: who + ' leaves once the Propulsors for ' + awaited(p, s).object + ' are printed, the payment is on its way' };
     if (e.rep.printing || (e.rep.print_queue || []).length) return { text: who + ' leaves once its vessel has finished printing, the payment is on its way' };
     return fly(PLACE);
   }

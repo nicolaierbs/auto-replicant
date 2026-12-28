@@ -24,6 +24,7 @@ export const AUTO = [
   ['guard', 'auto maintenance', 'Every system with a foothold gets a Maintenance Drone on patrol, printed and delivered before any Mining Drones'],
   ['beacons', 'auto beacons', 'Every populated planet in reach of your FTL Relays gets an FTL Beacon that reports when its inhabitants ask for help'],
   ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one'],
+  ['divert', 'auto asteroids', 'Every asteroid on its way to a planet in reach of your FTL Relays gets diverted, before anything else: Propulsors go to the front of the print list, and a Cargo Vessel or Surge Plate takes them there'],
   ['help', 'auto help', 'Every request by inhabitants is met: the materials are brought there, and a free vessel hands them over and comes back. Requests that also ask for devices are left to you'],
   ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
 ];

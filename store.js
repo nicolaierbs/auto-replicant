@@ -104,6 +104,7 @@ export class Store {
     if (e.id && this.d.events.some(x => x.id === e.id)) return false;
     this.d.events.unshift(withoutMail(e)); this.d.events.length = Math.min(this.d.events.length, 80); if (e.id) this.d.cursor = e.id;
     const area = String(e.category || e.event || '').split('.')[0], kinds = ALL.includes(area) ? [] : this.affected(e, area), now = this.now(), places = placesOf(e.payload);
+    const rock = area === 'system' && (e.payload || {}).object_designation; if (rock) { kinds.splice(0, kinds.length, ...(/diverted|impacted/.test(e.event) ? ['devices'] : [])); for (const o of [rock, M.starOf(rock)]) this.d.stamp['/locations/' + o] = now; } // an asteroid only changes its own system, not every star map
     if (ALL.includes(area)) this.expire([...DYNAMIC, 'place', 'stars']);
     if (/depleted/.test(e.event)) kinds.push('place');
     for (const kind of new Set(kinds)) if (kind !== 'place' || !places.length) this.d.stamp[kind] = now; else for (const o of places) this.d.stamp['/locations/' + o] = now;

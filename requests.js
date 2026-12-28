@@ -6,7 +6,8 @@ import { amount, amounts, free, incoming, missing, canHelp, isTransporter, inter
 import { others, atBase, unitOf } from './pilots.js';
 import { ready } from './next-foothold.js';
 
-const MIN = 60000, starsOf = s => new Set([...(s.present ? [M.starOf(s.here)] : []), ...s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)).map(d => M.starOf(d.location))]);
+const MIN = 60000;
+export const starsOf = s => new Set([...(s.present ? [M.starOf(s.here)] : []), ...s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)).map(d => M.starOf(d.location))]);
 export const left = (p, id) => (p.noHelp || []).includes(id);
 export const handled = (p, id) => !!p.auto.help && !left(p, id) && !p.helpRequests[id].devices.length;
 export const openRequests = p => Object.entries(p.helpRequests).filter(([, h]) => !h.settled);

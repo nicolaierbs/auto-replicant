@@ -121,3 +121,10 @@ function allCommands(d) {
   if (d.available_commands && d.available_commands.length) return d.available_commands;
   return [...new Set([...(d.features || []).flatMap(f => FEATURE[f] || []), 'deactivate'])];
 }
+// Four or more prints of the same kind in a row become one line with a count
+export function printRuns(prints) {
+  const out = []; for (let i = 0; i < prints.length;) {
+    let j = i; while (j < prints.length && prints[j].type === prints[i].type && !prints[j].onsite === !prints[i].onsite) j++; const run = prints.slice(i, j); i = j; if (run.length < 4) { out.push(...run); continue; }
+    const timed = run.filter(d => d.from); out.push({ ...run[0], count: run.length, where: [...new Set(run.map(d => d.where).filter(Boolean))].join(' and '), from: timed.length === run.length ? Math.min(...run.map(d => d.from)) : null, until: timed.length === run.length ? Math.max(...run.map(d => d.until)) : null, reason: (run.find(d => !d.from) || {}).reason });
+  } return out;
+}
