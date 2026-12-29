@@ -35,7 +35,7 @@ export function nextStep(p, s, now, u = p.hubMove) {
 
 export async function moveHub(planner, s, now, slot = 'hubMove', step = null) {
   const p = planner.p, u = p[slot]; if (!u) return; if (u.finished) { if (!u.borrowed) { p[slot] = null; planner.sp.save(); } return; }
-  const n = step || nextStep(p, s, now, u), what = M.typeName(u.kind || 'system_hub'), act = (c, x) => { planner.movedAt[c] = now; return planner.sp.act('POST', '/devices/' + c, x, 'You ordered the ' + what + ' to ' + u.goal + (u.kind ? '' : ' and activated there')); };
+  const n = step || nextStep(p, s, now, u), what = M.typeName(u.kind || 'system_hub'), act = (c, x) => { planner.movedAt[c] = now; return planner.sp.act('POST', '/devices/' + c, x, u.auto ? 'The ' + what + ' was idle, and from ' + M.starOf(u.goal) + ' it can find new stars' : 'You ordered the ' + what + ' to ' + u.goal + (u.kind ? '' : ' and activated there')); };
   const h = [...s.devices, ...s.remote].find(d => code(d) === (n.hub || u.hub)), st = (h || {}).status || ''; if (/^compact/.test(st)) u.form = 'compact'; else if (/^unfurl/.test(st)) u.form = 'open'; // even if the reply to the command was lost
   if (n.hub) u.hub = n.hub; if ('carrier' in n) u.carrier = n.carrier;
   const finished = () => { u.finished = true; planner.decision('System Hub ' + u.hub + ' is active at ' + u.goal, 'You ordered it there'); if (!u.borrowed) p.hubMove = null; planner.sp.save(); };

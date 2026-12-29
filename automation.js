@@ -26,7 +26,8 @@ export const AUTO = [
   ['miners', 'auto mining drones', 'Every system with a foothold always has at least one Mining Drone. One without gets a spare one from another system, or a new one'],
   ['recall', 'auto recall', 'A foothold without an open site for three hours keeps one Survey Drone, one Mining Drone and one Maintenance Drone. Its other drones come back to your base, in a Cargo Vessel if you have one, whenever nothing else is to be delivered'],
   ['divert', 'auto asteroids', 'Every asteroid on its way to a planet in reach of your FTL Relays gets diverted, before anything else: Propulsors go to the front of the print list, and a Cargo Vessel or Surge Plate takes them there'],
-  ['help', 'auto help', 'Every request by inhabitants is met: the materials are brought there, and a free vessel hands them over and comes back. Requests that also ask for devices are left to you'],
+  ['help', 'auto help', 'Everyone who asks for help gets it: the materials a request names are brought there, devices are printed and delivered too, and a free vessel hands everything over and comes back'],
+  ['observatory', 'auto observatory', 'Whenever your Galactic Observatory has nothing to do, a Surge Plate takes it to the foothold with the emptiest sky, and it looks for new stars there. Each star can only be searched from once'],
   ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
 ];
 const BELT = /-BELT-\d+$/, WEAR_LIMIT = 90, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt

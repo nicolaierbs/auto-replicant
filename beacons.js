@@ -14,7 +14,7 @@ export function populated(p, responses) {
 }
 // Those without a beacon, and with none on the way or ordered. reach: false lists the ones that lack a relay.
 export function beaconless(p, s, sp, reach = true) {
-  const all = [...s.devices, ...s.remote], served = new Set([...all.filter(d => d.device_type === T).map(target), ...orders(p).filter(a => a.beacon).map(a => a.star)]);
+  const all = [...s.devices, ...s.remote], served = new Set([...all.filter(d => d.device_type === T).map(target), ...orders(p).filter(a => a.beacon && !a.help).map(a => a.star)]);
   // While your vessel flies, the server lists no devices. Then the relays count as they were last seen.
   const network = new Set((s.present ? s.devices : all).filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)).map(d => M.starOf(d.location)));
   return populated(p, sp.d.responses).filter(x => !served.has(x) && network.has(M.starOf(x)) === reach);

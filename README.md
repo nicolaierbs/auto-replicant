@@ -8,10 +8,10 @@ This is a private hobby project and not affiliated with replicant.space.
 
 ## What it does
 
-- **Dashboard:** a star chart with your footholds and their relay links, star systems, devices, printers, stock, sites, the schedule and recommendations on one page.
+- **Dashboard:** a star chart that shows for every foothold how many Mining Drones are at work, open sites, asteroids on their way and requests for help, plus star systems, devices, printers, stock, sites, the schedule and recommendations on one page.
 - **Prompt box:** type commands such as `print survey drone next` or `why A1B2C3D4`. `help` lists them all.
 - **Print list:** splits your prints between the Autofactories and vessels at your base, also those of your other replicants, and says what is missing.
-- **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, every system gets a Maintenance Drone, every populated planet an FTL Beacon, every request by its inhabitants is met, every foothold keeps at least one Mining Drone, every incoming asteroid is pushed aside by Propulsors before anything else gets done, and missing materials are fetched, also from other star systems. If you like, a vessel sets up one foothold after the other, a second replicant with its own vessel first. Each can be switched on or off.
+- **Automations:** idle Mining Drones mine what is lowest in stock, idle Survey Drones look for new sites, worn devices get repaired, every system gets a Maintenance Drone, every populated planet an FTL Beacon, every request by its inhabitants is met (devices they ask for get printed and delivered), a Galactic Observatory with nothing to do moves on to the next foothold and looks for new stars, every foothold keeps at least one Mining Drone, every incoming asteroid is pushed aside by Propulsors before anything else gets done, and missing materials are fetched, also from other star systems. If you like, a vessel sets up one foothold after the other, a second replicant with its own vessel first. Each can be switched on or off.
 - **Long orders:** scout unexplored stars, set up footholds, deliver drones to them, place FTL Beacons, replicate into a System Hub, a new vessel or a Cargo Vessel, move a System Hub or a Galactic Observatory, divert an incoming asteroid, keep a reserve of Propulsors for the next one, travel to Sol and back, go shopping there for new blueprints, and follow the story trail “The Long Way Home” through the wormhole, on request by trying all of its paths, with a stop at a research centre if you like. They survive restarts.
 - **Decision log:** every move is recorded with its reason, and you can query the log with SQL.
 
@@ -19,7 +19,7 @@ This is a private hobby project and not affiliated with replicant.space.
 
 - [Node.js](https://nodejs.org/), developed with version 26. There are no packages to install.
 - An account at replicant.space and its API key, see [how to register](https://replicant.space/docs/authentication/).
-- macOS for the background service (`service.sh`) and for keeping the computer awake. The rest is plain Node.js. There are also files for running it as an app in Home Assistant OS, not yet tried on a real one.
+- macOS for the background service (`service.sh`) and for keeping the computer awake. The rest is plain Node.js. It also runs as an app in Home Assistant OS, see below.
 
 Optional:
 

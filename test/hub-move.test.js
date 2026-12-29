@@ -8,7 +8,7 @@ import { Store } from '../store.js';
 import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import * as M from '../dashboard/model.js';
-import { emptiest } from '../observatory.js';
+import { emptiest, knownStars, sky, posts, lookAround, nextSearch } from '../observatory.js';
 import { isFreeText } from '../advisor.js';
 
 const B = 'TESTA-BELT-1', FB = 'OTHER-BELT-1', L4 = 'OTHER-3-L4', L5 = 'OTHER-3-L5', A = 'AAAA0001', SHIP = '5A1B0001', HUB = '5B0B0001', PL = 'B1A70001', HA = 'AA010001', RE = 'FE1A0001', OB = '0B5E0001', WA = 'A4D00001', HOUR = 3600000, FLIGHT = 250000, FOLD = 4.8 * HOUR;
@@ -113,4 +113,32 @@ test('observatory: only searching, calling it off, no foothold, both large devic
 });
 test('the emptiest direction faces away from the known stars', () => {
   const p = (x, y, z) => ({ x, y, z }), v = emptiest(p(0, 0, 0), [p(5, 0, 0), p(4, 1, 0), p(4, -1, 1)]); assert.equal(v.known, 0); assert.ok(v.direction[0] < -.9); assert.equal(emptiest(p(0, 0, 0), []), null);
+});
+
+// --- Automation “auto observatory” ---
+const idle = u => { Object.assign(u.planner.p, { on: true, place: B, replicant: A }); u.planner.p.auto = { observatory: true }; };
+test('auto observatory: an idle one searches where it stands, moves on to the next foothold, searches there and then rests', async () => {
+  const u = world({ hub: false, telescope: true }), { w, tell, dev } = u; idle(u); await u.advance(); assert.equal(u.planner.p.observatory, null, 'not in the first moment'); await u.until(() => u.planner.p.observatory); assert.match((await tell('observatory')).text, /Galactic Observatory 0B5E0001 at TESTA-BELT-1: looks for new stars from TESTA until 12:03\.\nEmptiest sky among your other footholds: OTHER \(0 known/);
+  await u.until(() => (u.planner.p.watched || {}).OTHER, 60000, 1500); assert.deepEqual(w.searched, ['TESTA', 'OTHER']); assert.equal(dev(OB).location, L5); assert.equal(dev(HA).attached_to_device_code, PL, 'the plate has its transporter back'); const n = w.post.length; for (let i = 0; i < 30; i++) await u.advance(); assert.equal(w.post.length, n, 'each star only once'); assert.equal(u.planner.p.observatory, null);
+  const r = (await tell('observatory')).text; assert.match(r, /at OTHER-3-L5: has searched from every foothold with an empty sky/); assert.match(r, /Searched from: TESTA \(2 new stars\), OTHER \(2 new stars\)/); assert.match(u.text(), /moves to OTHER-3-L5 to look for new stars there/); assert.doesNotMatch(u.text(), /problem|You ordered/); assert.equal(u.planner.sp.d.plan.watched.OTHER.found, 2);
+});
+test('auto observatory: left out, refused and cancelled', async () => {
+  const u = world({ hub: false, telescope: true, dense: ['OTHER'] }), { w, tell, dev } = u; idle(u); assert.match((await tell('skip NOWHERE with the observatory')).text, /don’t know the star NOWHERE/); assert.match((await tell('skip TESTA with the observatory')).text, /won’t be sent to TESTA by itself/); assert.equal(isFreeText('skip TESTA, OTHER and NEAR with the galactic observatory'), false);
+  await u.until(() => (u.planner.p.watched || {}).OTHER, 60000, 1500); assert.deepEqual(w.searched, []); assert.match(u.planner.p.watched.OTHER.refused, /No new stars/); assert.equal(dev(OB).location, L5); const n = w.post.length; for (let i = 0; i < 30; i++) await u.advance(); assert.equal(w.post.length, n); assert.match((await tell('observatory')).text, /TESTA \(left out\), OTHER \(refused\)/);
+  const v = world({ hub: false, telescope: true }); idle(v); await v.until(() => v.planner.p.observatory); assert.match((await v.tell('cancel observatory')).text, /The automation for it is off now, type “auto observatory on”/); assert.equal(v.planner.p.auto.observatory, false); for (let i = 0; i < 10; i++) await v.advance(); assert.equal(v.planner.p.observatory, null); assert.match((await v.tell('auto observatory on')).text, /^On: Whenever your Galactic Observatory has nothing to do/); await v.until(() => v.planner.p.observatory);
+});
+test('auto observatory: goes where fewest stars are known, not where too many are, and last where an asteroid is about to hit', () => {
+  const at = (x, y = 0, z = 0) => ({ x, y, z }), list = (o, extra = []) => new Map([...Object.entries(o), ...extra].map(([star, position]) => [star, { star, position }])), relay = star => ({ device_type: 'ftl_relay', status: 'relaying', location: star + '-1-L4' }), s = { devices: ['EDGE', 'MIDDLE'].map(relay), remote: [relay('SEEN')] };
+  const crowd = [...Array(60)].map((_, i) => { const y = 1 - 2 * (i + .5) / 60, r = Math.sqrt(1 - y * y), w = i * 2.399963; return ['C' + i, at(Math.cos(w) * r * 6, y * 6, Math.sin(w) * r * 6)]; }), stars = list({ MIDDLE: at(0), EDGE: at(9), SEEN: at(-9), SOL: at(28000) }, crowd);
+  assert.deepEqual(posts({ watched: { SEEN: { t: 1 } } }, s, stars).map(x => x.star), ['EDGE']); assert.ok(sky('EDGE', stars).direction[0] > .8, 'away from the crowd, and Sol does not count'); assert.equal(sky('EDGE', stars).known, 0); assert.ok(sky('MIDDLE', stars).known > 20); assert.equal(sky('UNKNOWN', stars), null);
+  assert.deepEqual(posts({ divert: { star: 'EDGE' } }, s, stars).map(x => x.star), ['SEEN', 'EDGE']);
+});
+test('observatory: the star list comes from a replicant nearby, not from one at the other end of the galaxy', async () => {
+  const pos = { HERE: 0, FAR: 28000 }, responses = Object.fromEntries(Object.entries(pos).map(([n, x]) => ['/locations/' + n, { t: 1, data: { system_scanned: true, star: { designation: n, position: { x, y: 0, z: 0 } }, planets: [] } }])), asked = [], sp = { d: { responses }, get: async p => { asked.push(p); responses[p] = { t: 2, data: { stars: [{ designation: 'NEW', position: { x: 3, y: 0, z: 0 } }] } }; } }, unit = (code, location, type) => ({ code, rep: { location }, host: type ? { device_type: type } : null });
+  const l = await lookAround(sp, { all: [unit('AA', 'FAR-1', 'heaven_vessel'), unit('BB', 'HERE-1', 'system_hub'), unit('CC', 'HERE-2', 'heaven_vessel')] }, 'HERE'); assert.deepEqual(asked, ['/replicants/CC/stars?per_page=50']); assert.ok(l.has('NEW')); assert.equal(knownStars(responses).get('HERE').explored, true);
+  await lookAround(sp, { all: [unit('AA', 'FAR-1', 'heaven_vessel')] }, 'HERE'); assert.equal(asked.length, 1);
+});
+test('auto observatory: Propulsors for an asteroid get the Surge Plate first', () => {
+  const s = { devices: [{ device_code: OB, device_type: 'galactic_observatory', status: 'compacted', location: 'TESTA-1-L5' }, { device_code: PL, device_type: 'surge_plate', status: 'idle', location: B, features: ['surge', 'attach'] }], remote: [{ device_type: 'ftl_relay', status: 'relaying', location: L4 }], E: { rep: { name: 'T-1' } } }, now = 1e12, p = { observatory: { kind: 'galactic_observatory', goal: L5, hub: OB, searched: { TESTA: {} }, auto: true }, delivery: { what: 'propulsor', goal: 'NEAR-OBJ-1', until: now + HOUR, open: { propulsor: 1 } }, pinned: {}, freight: {} };
+  assert.match(nextSearch(p, s, now).text, /waits until the Propulsors for NEAR-OBJ-1 are on their way/); p.delivery.until = now + 9 * HOUR; assert.match(nextSearch(p, s, now).text, /bring Surge Plate/); p.delivery.until = now + HOUR; p.observatory.auto = false; assert.match(nextSearch(p, s, now).text, /bring Surge Plate/);
 });

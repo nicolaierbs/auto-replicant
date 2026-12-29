@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chartData } from '../stars.js';
-import { plane, layout } from '../dashboard/star-chart.js';
+import { plane, layout, systems, brief } from '../dashboard/star-chart.js';
 
 const at = (x, y, z) => ({ x, y, z }), relay = (location, more = {}) => ({ device_code: 'F' + location, device_type: 'ftl_relay', status: 'relaying', location, ...more });
 const system = (n, position, belt = true) => ['/locations/' + n, { t: 5, data: { system_scanned: true, star: { designation: n, position, color: 'Red', spectral_type: 'M1' }, planets: [{ designation: n + '-1', type: 'dwarf', orbital_distance_au: 1 }], asteroid_belt: belt ? { belts: [{ designation: n + '-BELT-1', inner_radius_au: 2, outer_radius_au: 3, resources: {} }] } : { present: false }, outer_system: {}, life_detected: n === 'ANNA' } }];
@@ -47,4 +47,18 @@ test('a vessel under way is on the line between its stars, and the arrow points 
   const stars = [[0, 0, 0], [10, 0, 0], [5, 0, 6], [5, 0, -6]].map((position, i) => ({ star: 'S' + i, position, explored: true, kind: i ? null : 'base' })), m = layout({ stars, vessels: [{ name: 'T-1', at: null, from: 'S0', to: 'S1', start: 0, end: 100 }], search: { star: 'S0', direction: [0, 0, 1], until: 5 } }, { now: 25 }), [a, b, up] = m.stars;
   assert.ok(Math.abs(m.vessels[0].x - (a.x + (b.x - a.x) / 4)) < .01 && Math.abs(m.vessels[0].y - (a.y + (b.y - a.y) / 4)) < .01); const s = m.search; assert.ok(((s.x2 - s.x1) * (up.x - (a.x + b.x) / 2) + (s.y2 - s.y1) * (up.y - (a.y + b.y) / 2)) > 0, 'same side as S2');
   assert.equal(layout({ stars, search: { star: 'S0', direction: [0, 1, 0], until: 5 } }).search, null, 'straight out of the picture there is nothing to draw');
+});
+test('what is known about a system comes together, and the most urgent thing stands below its name', () => {
+  const span = t => 'in ' + t, l = systems({ footholds: [{ star: 'HOME', base: true }, { star: 'ANNA' }, { star: 'BERTA', planned: 'printing' }, { star: 'CARLA' }, { star: 'DORA' }], deposits: { places: [{ place: 'HOME-BELT-1', sites: [1, 2], searching: 1 }, { place: 'HOME-3-1', sites: [1], searching: 0 }, { place: 'CARLA-BELT-1', sites: [], searching: 2 }] }, diverts: [{ object: 'ANNA-OBJ-2', until: 9 }, { object: 'ANNA-OBJ-1', until: 4 }], requests: [{ place: 'ANNA-1', title: 'A' }], helps: [{ place: 'HOME-2', title: 'B' }], chart: { observatory: { star: 'DORA', text: 'rests' } } }), what = n => brief(l.get(n), span);
+  assert.deepEqual([l.get('HOME').sites, l.get('HOME').searching, l.get('ANNA').asteroids.map(x => x.until), l.get('DORA').observatory], [3, 1, [4, 9], 'rests']); assert.deepEqual(['HOME', 'ANNA', 'BERTA', 'CARLA', 'DORA', 'NOWHERE'].map(what), ['asks for help', 'asteroid in 4', 'being set up', 'searching', '', '']); l.get('HOME').requests = []; assert.equal(what('HOME'), '3 sites'); assert.equal(systems(null).size, 0);
+});
+test('a full chart: numbers and signs stay readable, on a phone too', () => {
+  for (const [width, height, small] of [[770, 650, false], [343, 463, true]]) for (let i = 0; i < 10; i++) {
+    const stars = [0, 1, 2].flatMap(k => sky().map(x => ({ ...x, star: x.star + k, kind: k || x.kind !== 'base' ? (x.kind && k ? 'foothold' : null) : 'base', sub: k === 1 ? 'asteroid in 9 h' : '' }))), m = layout({ stars, vessels: [{ name: 'T-1', at: 'HALPHA0' }, { name: 'T-2', from: 'HALPHA0', to: 'CERK1', start: 0, end: 10 }], observatory: { star: 'HALPHA0' } }, { width, height, small, now: 5 }), big = m.stars.filter(x => x.kind);
+    for (const [k, a] of big.entries()) for (const b of big.slice(k + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > (a.r + b.r) * .8, a.star + ' covers ' + b.star); assert.deepEqual(m.vessels.map(v => v.text), ['T-1', 'T-2', 'Observatory']); for (const [k, v] of m.vessels.entries()) { assert.ok(v.box.x >= -1 && v.box.x + v.box.w <= width + 1 && v.box.y >= -1 && v.box.y + v.box.h <= height + 1); for (const o of m.vessels.slice(k + 1)) assert.ok(!overlap(v.box, o.box), 'signs cover each other'); }
+  }
+});
+test('chart data: the Observatory is shown where it stands, with what it does next', () => {
+  const scope = { device_code: 'C1', device_type: 'galactic_observatory', status: 'idle', location: 'HOME-1-L5' }, seat = (more, plan) => { const [p, s, sp] = situation({ devices: [relay('HOME-1-L4'), { ...scope, ...more }], plan: { auto: { observatory: true }, ...plan } }); return chartData(p, s, sp, 5).observatory; };
+  assert.deepEqual(seat({}, {}), { star: 'HOME', text: 'HOME is next' }); assert.match(seat({}, { watched: { HOME: { t: 1 } } }).text, /has searched from every foothold/); assert.equal(seat({}, { auto: {} }).text, 'has nothing to do'); assert.equal(seat({ travel: { destination: 'ANNA' }, location: null }, {}), null);
 });

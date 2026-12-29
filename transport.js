@@ -96,7 +96,16 @@ export function amountsFrom(text) {
 export function parseTransport(text) { const m = String(text).trim().replace(/[.!?]+$/, '').match(FORM), what = m && amountsFrom(m[1]); return what && [m[2], m[3]].every(o => o.split(/\s+/).length < 4) ? { what, from: m[2], to: m[3] } : null; }
 
 // --- Requests by other species ---
-export function learnRequest(p, g) { const l = [g.criteria || {}].flat(), k = l.find(x => !(x.devices || []).length) || l[0] || {}, w = g.rewards || {}; if (g.designation && !p.helpRequests[g.designation]) p.helpRequests[g.designation] = { place: g.location, title: g.title, needs: k.resources || {}, devices: k.devices || [], reward: [amounts(w.resources || {}), w.xp ? w.xp + ' XP' : ''].filter(Boolean).join(' and '), settled: false }; }
+// Devices a request asks for, as [{ type, n }]. The guide only shows an empty list, so a list of names, a list of objects and an object with numbers are all understood.
+export function wanted(l) {
+  const out = {}; for (const x of Array.isArray(l) ? l : Object.entries(l || {}).map(([type, n]) => ({ type, n: typeof n === 'object' ? 1 : n }))) { const own = typeof x === 'string' ? { type: x } : x || {}, type = own.device_type || own.type || own.name, n = Number(own.n ?? own.quantity ?? own.count ?? own.required ?? own.amount ?? 1) || 0; if (type && n > 0) out[type] = (out[type] || 0) + n; }
+  return Object.entries(out).map(([type, n]) => ({ type, n }));
+}
+// Some requests can be met in several ways. One that only takes materials comes first; among those with devices requests.js picks one you can print.
+export function learnRequest(p, g) {
+  if (!g.designation || p.helpRequests[g.designation]) return; const l = [g.criteria || {}].flat().map(x => ({ needs: x.resources || {}, devices: wanted(x.devices) })), k = l.find(x => !x.devices.length) || l[0] || { needs: {}, devices: [] }, w = g.rewards || {};
+  p.helpRequests[g.designation] = { place: g.location, title: g.title, ...k, ...(k.devices.length && l.length > 1 ? { options: l } : {}), reward: [amounts(w.resources || {}), w.xp ? w.xp + ' XP' : ''].filter(Boolean).join(' and '), settled: false };
+}
 export function learnRequests(p, events) {
   for (const e of events.slice().reverse()) {
     const b = e.payload || {}, g = e.event === 'event.discovered' ? b : (b.report || {}).location_event;
@@ -105,11 +114,19 @@ export function learnRequests(p, events) {
   }
 }
 export const missing = (h, inv) => { const m = {}; for (const r in h.needs) { const n = h.needs[r] - Math.floor((inv[h.place] || {})[r] || 0); if (n > 0) m[r] = n; } return m; };
+// Devices the request still lacks: those of yours that stand at its place count, whichever replicant they belong to
+export const standsAt = (h, d) => d.location === h.place && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && h.devices.some(x => x.type === d.device_type);
+export const missingDevices = (h, s) => h.devices.map(x => ({ type: x.type, n: x.n - [...s.devices, ...s.remote].filter(d => d.device_type === x.type && standsAt(h, d)).length })).filter(x => x.n > 0);
+export const allThere = (h, s) => !amount(missing(h, s.L.inv)) && !missingDevices(h, s).length;
+export const devicesText = l => l.map(x => x.n + ' ' + M.typeName(x.type) + (x.n === 1 ? '' : 's')).join(', ');
+export const lacksText = (h, s) => [amounts(missing(h, s.L.inv)), devicesText(missingDevices(h, s))].filter(Boolean).join(' and '), needsText = h => [amounts(h.needs), devicesText(h.devices)].filter(Boolean).join(' and ');
+// What waits there for the handover: no automation may take it away again
+export const promised = (p, d) => Object.values(p.helpRequests).some(h => !h.settled && h.devices.length && standsAt(h, d));
 // Promised handover: once vessel and material are there, exactly once
-export const handOver = async (planner, s, id, h) => { const p = planner.p; await planner.sp.act('POST', '/locations/' + h.place + '/events/' + id, {}, h.auto ? '“' + h.title + '”: every request is met, as you wish' : 'You agreed to complete “' + h.title + '”'); h.settled = true; if (p.assist === id) p.assist = null; p.dropped = p.dropped.filter(o => o !== h.place); planner.sp.save(); }; // the reward lies at that place and may be collected
+export const handOver = async (planner, s, id, h) => { const p = planner.p; await planner.sp.act('POST', '/locations/' + h.place + '/events/' + id, {}, h.auto ? '“' + h.title + '”: every request is met, as you wish' : 'You agreed to complete “' + h.title + '”'); h.settled = true; if (h.devices.length) planner.sp.expire(['devices']); if (p.assist === id) p.assist = null; p.dropped = p.dropped.filter(o => o !== h.place); planner.sp.save(); }; // the reward lies at that place and may be collected
 export async function assist(planner, s) {
   const p = planner.p, id = p.assist, h = p.helpRequests[id]; if (!h || h.settled) { p.assist = null; planner.sp.save(); return; }
-  if (s.rep.travel || s.place !== h.place || amount(missing(h, s.L.inv))) return;
+  if (s.rep.travel || s.place !== h.place || !allThere(h, s)) return;
   await handOver(planner, s, id, h); planner.note('“' + h.title + '” at ' + h.place + ' is completed.' + (h.reward ? ' You get ' + h.reward : ''));
 }
 // gone: the vessel of the plan is far away, so another one has to go, if there is one
@@ -118,7 +135,7 @@ export function requestTips(p, s, gone = false, handled = () => false) {
   for (const [id, h] of Object.entries(p.helpRequests)) {
     if (h.settled || id === p.assist || Object.values(p.helps || {}).includes(id) || handled(p, id) || M.starOf(h.place) !== M.starOf(s.here)) continue;
     const who = '“' + h.title + '” at ' + h.place, f = missing(h, inv), reward = h.reward ? ' You get ' + h.reward + '.' : '';
-    if (h.devices.length) { out.push([id, who + ' also asks for devices, look at the message about it.' + reward, null]); continue; }
+    if (missingDevices(h, s).length) { out.push([id, who + ' asks for ' + needsText(h) + '. Type “auto help on” to have the devices printed and brought there.' + reward, null]); continue; }
     if (!amount(f) && gone) { out.push(other ? [id + '-fly', other.rep.name + ' can fly to ' + h.place + ' to complete “' + h.title + '”, the materials are there.' + reward, other.rep.name + ': complete ' + h.place] : [id + '-fly', 'The materials for ' + who + ' are there. A vessel has to fly there to complete it, once yours is back.' + reward, null]); continue; }
     if (!amount(f)) { out.push(s.place === h.place ? [id + '-ready', 'Complete ' + who + ', everything is there.' + reward, 'complete ' + h.place] : [id + '-fly', 'Fly to ' + h.place + ' to complete “' + h.title + '”, the materials are there.' + reward, 'travel to ' + h.place]); continue; }
     if (p.transports.some(a => a.to === h.place)) continue;
@@ -133,11 +150,11 @@ export function requestTips(p, s, gone = false, handled = () => false) {
 export const GO_COMPLETE = /^(?:please\s+)?(?:fly|travel|go|head)\s+to\s+(\S+(?:\s+\S+)?)\s+(?:to|and)\s+(?:complete|fulfill?|resolve)\b(?:\s+(.+))?$/i;
 export const canHelp = e => !!e.host && e.host.device_type === 'heaven_vessel';
 export function helping(p, s, c) {
-  const h = p.helpRequests[(p.helps || {})[c]], e = s.all.find(x => x.code === c); if (!h || h.settled || !e || amount(missing(h, s.L.inv))) return false;
+  const h = p.helpRequests[(p.helps || {})[c]], e = s.all.find(x => x.code === c); if (!h || h.settled || !e || !allThere(h, s)) return false;
   const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [p.foothold, p.scouting].some(o => o && (o.who || s.E.code) === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first
 }
 export function helpStatus(p, s, c) {
-  const h = p.helpRequests[p.helps[c]], { rep } = s.all.find(x => x.code === c), f = missing(h, s.L.inv); if (amount(f)) return 'once ' + amounts(f) + ' more ' + (amount(f) === 1 ? 'is' : 'are') + ' there';
+  const h = p.helpRequests[p.helps[c]], { rep } = s.all.find(x => x.code === c), f = lacksText(h, s); if (f) return 'once ' + f + ' more ' + (/^1 [^,]*$/.test(f) && !/ and /.test(f) ? 'is' : 'are') + ' there';
   if (!helping(p, s, c)) return 'once it is back from ' + (p.foothold && (p.foothold.who || s.E.code) === c ? p.foothold.star : 'its tour');
   if (rep.travel) return (rep.travel.final_destination || rep.travel.destination) === h.place ? 'on its way there' : 'once it has arrived at ' + (rep.travel.final_destination || rep.travel.destination);
   return rep.printing ? 'once the ' + M.typeName(rep.printing.device_type) + ' on its vessel is printed' : rep.location === h.place ? 'next: hand the materials over' : 'next: fly to ' + h.place;
