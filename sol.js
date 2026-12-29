@@ -5,7 +5,7 @@ import * as M from './dashboard/model.js';
 import { shares, mainOnly, settlers } from './pilots.js';
 export { shares };
 import { running } from './hub-move.js';
-import { queue } from './next-foothold.js';
+import { due } from './next-foothold.js';
 import { patrol } from './upkeep.js';
 import { frontIndex } from './printer.js';
 import { amounts } from './transport.js';
@@ -35,7 +35,7 @@ export function unstaffed(p, s) {
   if (!there.some(e => !e.host || e.host.device_type !== 'system_hub' || running(e.host))) return 'waits until the System Hub in ' + star + ' is active';
   return shares(s) ? null : 'waits until ' + there[0].rep.name + ' may use the devices of ' + s.E.rep.name + ', type “share devices” for that';
 }
-const before = (p, s) => mainOnly(p.foothold) ? 'comes after the foothold at ' + p.foothold.star : queue(p).length && !settlers(s).length ? 'comes after the foothold at ' + queue(p).at(-1).star : mainOnly(p.scouting) ? 'comes after the scouting tour' : p.clone ? 'comes after the copy of your replicant' : p.departure ? 'comes after the trip to ' + p.departure : p.assist ? 'comes after “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '”' : null;
+const before = (p, s) => mainOnly(p.foothold) ? 'comes after the foothold at ' + p.foothold.star : due(p, s).length && !settlers(s).length ? 'comes after the foothold at ' + due(p, s).at(-1).star : mainOnly(p.scouting) ? 'comes after the scouting tour' : p.clone ? 'comes after the copy of your replicant' : p.departure ? 'comes after the trip to ' + p.departure : p.assist ? 'comes after “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '”' : null;
 const caretakers = (s, star) => s.devices.filter(d => d.device_type === BOT && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !d.delivery && !d.reserved && M.starOf(d.location) === star && (d.operational_capacity ?? 100) >= 50);
 const onPatrol = d => [code(d), { command: 'set_directive', directive: 'patrol' }, code(d) + ' goes on patrol in ' + M.starOf(d.location) + ' and repairs the FTL Slingshot'];
 

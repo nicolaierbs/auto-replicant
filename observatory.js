@@ -42,6 +42,12 @@ export function sky(star, stars) {
   const own = stars.get(star); if (!own) return null; const { x, y, z } = own.position, key = [x, y, z, stars.size].join(); if (skies.has(key)) return skies.get(key); if (skies.size > 500) skies.clear(); const around = [...stars.values()].filter(x => x !== own && distance(x.position, own.position) <= NEAR).map(x => x.position), close = around.filter(x => distance(x, own.position) <= SIGHT);
   const v = emptiest(own.position, around, close), out = v && { ...v, all: close.length }; skies.set(key, out); return out;
 }
+// A foothold that waits until a relay reaches it (next-foothold.js, needs: 'link') lacks a star in between. From a place close enough to it the search goes that way, unless too many stars are known there already.
+const CLOSE = 15; export const aim = p => ((p.footholdQueue || []).find(q => q.needs === 'link' && !q.linked) || {}).star || null;
+export function outlook(p, star, stars) {
+  const v = sky(star, stars), own = stars.get(star), goal = stars.get(aim(p)); if (!v || !goal || goal === own) return v; const ly = distance(goal.position, own.position), way = o => ['x', 'y', 'z'].map(k => (o.position[k] - own.position[k])), to = way(goal).map(x => x / ly); if (ly > CLOSE) return v;
+  const known = [...stars.values()].filter(x => x !== own && distance(x.position, own.position) <= SIGHT && way(x).reduce((n, c, i) => n + c * to[i], 0) > 0).length; return known < DENSE ? { ...v, direction: to.map(x => Math.round(x * 1000) / 1000), known, towards: goal.star, ly } : v;
+}
 // The star list only names the stars around a replicant, so it takes one whose vessel is close by. The vessel of the plan may be on the trail, 28,000 light years away.
 export async function lookAround(sp, s, star) {
   const able = e => !e.rep.travel && e.rep.location && (!e.host || /_vessel$/.test(e.host.device_type)), known = knownStars(sp.d.responses), at = x => (known.get(M.starOf(x)) || {}).position, here = at(star), close = e => { const x = at(e.rep.location); return M.starOf(e.rep.location) === star || (x && here && distance(x, here) <= NEAR); };
@@ -65,11 +71,11 @@ export function nextSearch(p, s, now, u) {
 
 // --- Automation ---
 export const watch = (p, star, x, now) => { (p.watched ??= {})[star] = { t: now, ...x }; };
-// Footholds none has searched from yet and whose sky is empty enough, the emptiest first. Where one stands or is ordered to, no other goes; close to such a star both would find the same, so that comes later. One that an asteroid is about to hit comes last.
+// Footholds none has searched from yet and whose sky is empty enough, the emptiest first. Where one stands or is ordered to, no other goes; close to such a star both would find the same, so that comes later. Those that can look towards a foothold without a link come first. One that an asteroid is about to hit comes last.
 export function posts(p, s, stars) {
   const goals = searches(p).map(u => M.starOf(u.goal)), busy = new Set([...goals, ...scopes(s).filter(d => d.location && !d.travel).map(d => M.starOf(d.location))]), near = x => goals.some(g => g !== x && stars.get(g) && stars.get(x) && distance(stars.get(g).position, stars.get(x).position) < SIGHT);
   const reach = new Set([...s.devices, ...s.remote].filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)).map(d => M.starOf(d.location))), hit = new Set([p.divert, ...(p.diverts || [])].filter(Boolean).map(k => k.star));
-  return [...reach].filter(x => !(p.watched || {})[x] && !busy.has(x)).map(star => ({ star, ...sky(star, stars) })).filter(x => x.known < DENSE).sort((a, b) => hit.has(a.star) - hit.has(b.star) || near(a.star) - near(b.star) || a.known - b.known || a.all - b.all || (a.star < b.star ? -1 : 1));
+  return [...reach].filter(x => !(p.watched || {})[x] && !busy.has(x)).map(star => ({ star, ...outlook(p, star, stars) })).filter(x => x.known < DENSE).sort((a, b) => hit.has(a.star) - hit.has(b.star) || near(a.star) - near(b.star) || (a.ly ?? 1e9) - (b.ly ?? 1e9) || a.known - b.known || a.all - b.all || (a.star < b.star ? -1 : 1));
 }
 const atRest = d => !!d && /^(idle|compacted)/.test(d.status || '') && !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code;
 const isFresh = (p, star) => !(p.watched || {})[star] && !searches(p).some(u => M.starOf(u.goal) === star);
@@ -85,7 +91,7 @@ export async function redeploy(planner, s, now) {
     if (now - (since[c] ??= now) < 2 * MIN) continue; const here = M.starOf(h.location), stars = await lookAround(sp, s, here), fresh = isFresh(p, here), [next] = posts(p, s, stars); if (!fresh && !next) continue;
     const star = fresh ? here : next.star, goal = fresh ? h.location : await resolvePoint(sp, s, star); if (!goal) continue; delete since[c];
     p.observatories.push({ kind: TYPE, goal, hub: c, searched: fresh ? {} : { [here]: p.watched[here] || {} }, since: now, auto: true }); sp.save();
-    planner.decision('Galactic Observatory ' + c + (fresh ? ' will look for new stars from ' + star : ' moves to ' + goal + ' to look for new stars there'), fresh ? 'It was idle and has not searched from there yet' : 'It was idle, and ' + (next.known ? 'only ' + next.known : 'no') + (next.known === 1 ? ' star is' : ' stars are') + ' known on the emptiest side of ' + star, 'auto observatory');
+    planner.decision('Galactic Observatory ' + c + (fresh ? ' will look for new stars from ' + star : ' moves to ' + goal + ' to look for new stars there'), fresh ? 'It was idle and has not searched from there yet' : next.towards ? 'It was idle, and a new star between there and ' + next.towards + ' would bring that into reach of your relays' : 'It was idle, and ' + (next.known ? 'only ' + next.known : 'no') + (next.known === 1 ? ' star is' : ' stars are') + ' known on the emptiest side of ' + star, 'auto observatory');
   }
 }
 
@@ -99,10 +105,10 @@ export async function runObservatory(planner, s, now, u) {
   }
   if (n.search) {
     if (now - (planner.movedAt[u.hub] || 0) < 9000) return; planner.movedAt[u.hub] = now;
-    const view = sky(n.search, await lookAround(sp, s, n.search)); let refused;
+    const view = outlook(p, n.search, await lookAround(sp, s, n.search)); let refused;
     for (const direction of view ? [view.direction, null] : [null]) { // the default looks away from Sol
       try {
-        const a = await sp.act('POST', '/devices/' + u.hub, { command: 'prospect', ...(direction ? { direction } : {}) }, why + (u.auto ? '' : ' for new stars') + (direction ? ', and in this direction ' + (view.known || 'no') + (view.known === 1 ? ' star is' : ' stars are') + ' known within ' + SIGHT + ' light years' : '')) || {};
+        const a = await sp.act('POST', '/devices/' + u.hub, { command: 'prospect', ...(direction ? { direction } : {}) }, why + (u.auto ? '' : ' for new stars') + (direction && view.towards ? ', and a star near ' + view.towards + ' would bring it into reach' : '') + (direction ? ', and in this direction ' + (view.known || 'no') + (view.known === 1 ? ' star is' : ' stars are') + ' known within ' + SIGHT + ' light years' : '')) || {};
         u.look = { star: n.search, direction, started: now, until: Date.parse(a.completes_at) || now + HOUR }; sp.save(); planner.note('Galactic Observatory ' + u.hub + ' looks for new stars from ' + n.search); return;
       } catch (e) { if (!(e.status >= 400 && e.status < 500 && e.status !== 429)) throw e; refused = e; }
     }

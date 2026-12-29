@@ -7,7 +7,7 @@ import { running } from './hub-move.js';
 import { readyToClone } from './replicate.js';
 import { active as onTrail } from './trail.js';
 import { needsVessel, awaited } from './divert.js';
-import { searches } from './observatory.js';
+import { searches, aim } from './observatory.js';
 import { others, settlers, racer, mainOnly, view, vessel, atBase } from './pilots.js';
 
 const HUB_RANGE = 15, FAR = 50; // light years: a hub reaches twice as far as an FTL Relay (guide). Beyond FAR nothing is looked for, even if the trip to Sol has shown the whole galaxy.
@@ -15,28 +15,38 @@ const dataOf = (sp, star) => (sp.d.responses['/locations/' + star] || {}).data |
 
 export const reachOf = d => d.device_type === 'system_hub' ? HUB_RANGE : RANGE;
 export const network = s => [...s.devices, ...s.remote].filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d));
+// Whether a relay in this system would find a link to the others
+const reaches = s => { const l = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); l.set(x, Math.max(l.get(x) || 0, reachOf(d))); } return l; };
+const gap = (a, b) => a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : Infinity;
+// Without its position the reach of a relay is unknown
+export async function locate(sp, s) { for (const x of new Set(network(s).map(d => M.starOf(d.location)))) if (!position(sp, x)) await sp.get('/locations/' + x).catch(() => null); }
+export const linked = (s, sp, star, reach = reaches(s)) => [...reach].some(([x, ly]) => gap(position(sp, star), position(sp, x)) <= ly);
 // Scanned systems without a foothold, much Conductive first, then the nearest. inReach: whether a relay there would find a link. all: also those without a belt, they only have salvage.
 // Left out is what the user has called off while the automation was on, and where the System Hub of another player keeps others from mining.
 export function candidates(p, s, sp, all = false) {
-  const reach = new Map(); for (const d of network(s)) { const x = M.starOf(d.location); reach.set(x, Math.max(reach.get(x) || 0, reachOf(d))); }
+  const reach = reaches(s);
   const hubs = new Set(Object.entries(sp.d.responses).filter(([k, a]) => /\/stars\?/.test(k) && a.data).flatMap(([, a]) => a.data.stars || []).filter(x => x.has_hub).map(x => x.designation));
-  const base = p.place || s.here, linked = a => !!a && [...reach].some(([x, ly]) => { const b = position(sp, x); return b && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= ly; });
-  return knownSystems(sp, base).filter(x => x.ly <= FAR && x.name !== M.starOf(base) && !reach.has(x.name) && !((p.nextFoothold || {}).skip || []).includes(x.name) && !(p.noFoothold || []).includes(x.name) && !hubs.has(x.name)).map(x => ({ name: x.name, belt: M.stations(dataOf(sp, x.name)).some(q => q.belt), inReach: linked(position(sp, x.name)) })).filter(x => all || x.belt);
+  const base = p.place || s.here;
+  return knownSystems(sp, base).filter(x => x.ly <= FAR && x.name !== M.starOf(base) && !reach.has(x.name) && !((p.nextFoothold || {}).skip || []).includes(x.name) && !(p.noFoothold || []).includes(x.name) && !hubs.has(x.name)).map(x => ({ name: x.name, belt: M.stations(dataOf(sp, x.name)).some(q => q.belt), inReach: linked(s, sp, x.name, reach) })).filter(x => all || x.belt);
 }
 // Stars nobody has scanned yet. What this order has sent the vessel to already does not count again.
-async function unexplored(p, s, sp) {
+async function unexplored(p, s, sp, fits = () => true) {
   const r = await sp.get('/replicants/' + s.E.code + '/stars?per_page=50').catch(() => null);
-  return ((r && r.stars) || []).filter(x => !x.explored && !(x.distance_from_replicant > FAR) && !dataOf(sp, x.designation).system_scanned && !(p.nextFoothold.tried || []).includes(x.designation)).sort((a, b) => a.distance_from_replicant - b.distance_from_replicant).map(x => x.designation).slice(0, 12);
+  return ((r && r.stars) || []).filter(x => !x.explored && !(x.distance_from_replicant > FAR) && !dataOf(sp, x.designation).system_scanned && !(p.nextFoothold.tried || []).includes(x.designation) && fits(x)).sort((a, b) => a.distance_from_replicant - b.distance_from_replicant).map(x => x.designation).slice(0, 12);
 }
 
 // Named footholds ordered while another one is under way (p.footholdQueue): one after the other, before the plan looks for one by itself
 export const queue = p => p.footholdQueue || [];
 // One with needs: 'copy' also waits until another replicant lives in a System Hub. Until then it holds up neither the others nor “next foothold”.
 export const copied = s => s.all.some(e => e !== s.E && !!e.host && e.host.device_type === 'system_hub');
-export const due = (p, s) => queue(p).filter(q => q.needs !== 'copy' || copied(s));
+// One with needs: 'link' waits until a relay of yours reaches it. Meanwhile the Observatories look for a star in between (observatory.js), and one that would bring it into reach is the next foothold. Then it goes first.
+export const due = (p, s) => queue(p).filter(q => q.needs === 'copy' ? copied(s) : q.needs !== 'link' || q.linked);
+async function markLinks(planner, s) {
+  const p = planner.p; if (!queue(p).some(q => q.needs === 'link')) return; await locate(planner.sp, s); for (const q of queue(p)) if (q.needs === 'link' && !!q.linked !== linked(s, planner.sp, q.star)) { q.linked = !q.linked; if (q.linked) { p.footholdQueue = [q, ...queue(p).filter(x => x !== q)]; planner.decision(q.star + ' is in reach of your relays now, its foothold comes next', 'You ordered it for as soon as that is so'); } planner.sp.save(); }
+}
 export const noCopy = p => p.clone ? '' : ' No copy is ordered yet, type “replicate” for that.';
 const TRAIL = 'comes after the trail your vessel follows', trail = (p, s) => onTrail(p) && !settlers(s).length ? TRAIL + (p.clone && p.clone.want === 'heaven_vessel' ? ', or starts as soon as the new replicant can fly' : '') : null, before = (p, s) => needsVessel(p, s) ? 'waits for the Propulsors against ' + awaited(p, s).object : trail(p, s), vacant = s => 'once ' + (settlers(s).length ? 'a' : 'your') + ' vessel is free at the base';
-export const queueStatus = (p, s) => { const l = due(p, s); return queue(p).map(q => ({ star: q.star, text: !l.includes(q) ? 'waits until a second replicant lives in the System Hub' + (p.clone ? '' : ', type “replicate” to order the copy') : l.indexOf(q) ? 'comes after the foothold at ' + l[l.indexOf(q) - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : before(p, s) || 'is next, ' + vacant(s) })); };
+export const queueStatus = (p, s) => { const l = due(p, s); return queue(p).map(q => ({ star: q.star, text: !l.includes(q) && q.needs === 'link' ? 'waits until one of your relays is within ' + RANGE + ' light years. Observatories nearby look for a star in between' : !l.includes(q) ? 'waits until a second replicant lives in the System Hub' + (p.clone ? '' : ', type “replicate” to order the copy') : l.indexOf(q) ? 'comes after the foothold at ' + l[l.indexOf(q) - 1].star : p.foothold ? 'comes after the foothold at ' + p.foothold.star : p.scouting ? 'comes after the scouting tour' : before(p, s) || 'is next, ' + vacant(s) })); };
 // It only starts from the base, and what was promised to the vessel comes first, an asteroid too
 export const ready = (p, s, e) => atBase(p, s, e) && !needsVessel(p, s) && (e === s.E ? !(onTrail(p) || mainOnly(p.scouting) || p.departure || p.assist || (p.helps || {})[e.code] || readyToClone(p, s)) : (p.scouting || {}).who !== e.code && (p.shop || {}).who !== e.code && !(p.departures || {})[e.code]);
 // Who can fly now. Others come first, so that the vessel of the plan stays free. One foothold at a time, because the material does not last for more.
@@ -45,7 +55,7 @@ export const pilot = (p, s) => [...settlers(s), s.E].find(e => ready(p, s, e)) |
 export const scout = (p, s) => others(s).find(e => racer(e) && ready(p, s, e) && !(p.helps || {})[e.code]) || pilot(p, s);
 const by = (s, e) => others(s).length ? e.code + ': ' : ''; // the name in front of a command
 export async function startQueued(planner, s) {
-  const p = planner.p, [q] = due(p, s); if (!q || p.foothold) return; const e = q.who ? s.all.find(x => x.code === q.who && ready(p, s, x)) : pilot(p, s); if (!e) return;
+  const p = planner.p; await markLinks(planner, s); const [q] = due(p, s); if (!q || p.foothold) return; const e = q.who ? s.all.find(x => x.code === q.who && ready(p, s, x)) : pilot(p, s); if (!e) return;
   const { execute } = await import('./commands.js'), r = await execute(by(s, e) + 'foothold ' + q.star + (q.kit ? ' with ' + q.kit : ''), { sp: planner.sp, planner, ok: true }); if (!p.foothold) throw new Error(r.text);
   p.footholdQueue = queue(p).filter(x => x !== q); planner.sp.save(); planner.decision('The foothold at ' + q.star + ' is next', 'You ordered it to follow the one before');
 }
@@ -61,18 +71,23 @@ export function seekStatus(p, s, sp) {
 export async function seekFoothold(planner, s) {
   const p = planner.p, k = p.nextFoothold, sp = planner.sp, e = pilot(p, s), eyes = scout(p, s);
   if (!k || due(p, s).length || p.foothold || !eyes) return; const me = { who: eyes === s.E ? null : eyes.code };
-  for (const x of new Set(network(s).map(d => M.starOf(d.location)))) if (!position(sp, x)) await sp.get('/locations/' + x).catch(() => null); // without its position the reach of a relay is unknown
+  await locate(sp, s);
   const { execute } = await import('./commands.js'), order = (text, who = e) => execute(by(s, who) + text, { sp, planner, ok: true }), all = candidates(p, s, sp, !!k.auto).filter(q => q.inReach), who = k.auto ? 'The automation for footholds is on' : 'You ordered the next one';
   const settle = async (x, why) => {
     const r = await order('foothold ' + x.name + (k.kit ? ' with ' + k.kit : ''));
     if (p.foothold) { p.nextFoothold = null; if (k.auto) p.foothold.auto = true; planner.decision('The next foothold will be at ' + x.name, who + ', and ' + why); } else { (k.skip ??= []).push(x.name); planner.note('No foothold at ' + x.name + ': ' + r.text); }
     sp.save();
   };
+  const tour = async (stars, why) => { (k.tried ??= []).push(...stars); await order('scout ' + stars.join(' and '), eyes); sp.save(); if (p.scouting) planner.decision((me.who ? vessel(s, me) : 'Your vessel') + ' scouts ' + stars.join(', ') + ' to find the next foothold', who + ', and ' + why); };
+  // A foothold waits for a link: first comes the system that gives it one, explored or not
+  const goal = aim(p), close = a => gap(a, position(sp, goal)) <= RANGE; if (goal) {
+    const bridge = all.find(q => close(position(sp, q.name))); if (bridge) return e && settle(bridge, 'from there your relays reach ' + goal);
+    const dark = p.scouting ? [] : await unexplored(p, view(s, me), sp, x => close(x.position)); if (dark.length) return tour(dark, 'a relay there would reach ' + goal);
+  }
   const belt = all.find(q => q.belt); if (belt) return e && settle(belt, 'it has a belt in reach of your relays');
   if (p.scouting) return; // the other vessel is looking around already
   const stars = await unexplored(p, view(s, me), sp); if (!stars.length) { if (all.length && e) await settle(all[0], 'no belt and no unexplored star is left in reach. Its planets and moons may hold salvage'); return; }
-  (k.tried ??= []).push(...stars); await order('scout ' + stars.join(' and '), eyes); sp.save();
-  if (p.scouting) planner.decision((me.who ? vessel(s, me) : 'Your vessel') + ' scouts ' + stars.join(', ') + ' to find the next foothold', who + ', and no scanned system with a belt is free in reach');
+  await tour(stars, 'no scanned system with a belt is free in reach');
 }
 
 // “auto footholds”: as soon as nothing of the kind is ordered any more, the next one is, with the drones of the last “next foothold with …”
