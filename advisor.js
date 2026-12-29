@@ -20,7 +20,7 @@ const COMMANDS = `- print TYPE | print 2 TYPE | print TYPE next: add to the prin
 - print TYPE on the vessel | print 2 TYPE on the vessel: prints on the player's vessel where it is now, from the stock there. Needed when the vessel is away from the base, because the print list only runs at the base. There the Autofactory and all vessels work on it, also those of other replicants, vessels only on prints up to one hour
 - remove TYPE: take the last one off the print list. remove CODE: cancel a planned repair
 - mine RESOURCE with CODE [CODE ...]: structural, conductive, silicates, carbon, volatiles or rares. The drone stays on it until: auto CODE
-- repair CODE [CODE ...] | repair all: needs a Maintenance Drone at the same place
+- repair CODE [CODE ...] | repair all: needs a Maintenance Drone at the same place. While auto repair is on, everything at the base at 90% or less gets repaired by itself, and freighters, Surge Plates and vessels wait there for it
 - scan system: the vessel scans the star system. scan CODE: a Survey Drone scans the place where it is
 - salvage PLACE with 3 drones | salvage PLACE with CODE CODE: sends Mining Drones there, mines everything and brings them back. stop salvage: ends it early
 - transport all from PLACE to PLACE | transport 40 rares and 20 carbon from PLACE to PLACE | the same with CODE CODE at the end: Transport Drones and Haulers fly until everything is moved. Use belt for where the vessel is, if it is at the belt, and full names for places in other star systems. stop transport: ends it early

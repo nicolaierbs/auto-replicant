@@ -52,14 +52,15 @@ export async function runTransports(planner, s, now, priority) {
   const release = c => { delete p.freight[c]; for (const a of p.transports) if (a.remote && a.codes.includes(c)) a.open = {}; };
   for (const d of s.devices) if (d.busy) release(d.device_code); // a Cargo Vessel that is needed for something else by now, or the freighter of the shopping at Sol
   const step = async d => {
-    const c = d.device_code, z = move(d, s.devices); if (d.travel || z.travel || d.status !== 'idle' || z.status !== 'idle' || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && (p.delivery || {}).carrier === c)) return;
+    const c = d.device_code, z = move(d, s.devices); const held = d.worn || z.worn; /* stays for its repair (wear.js), but unloads before that */ if (d.travel || z.travel || (d.status !== 'idle' && !d.worn) || (z.status !== 'idle' && !z.worn) || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && (p.delivery || {}).carrier === c)) return;
     const f = p.freight[c]; let a = f && p.transports.find(x => x.id === f.job);
     if (d.cargo_used > 0) {
       if (!a || !canReach(d, s.devices, a.to)) return; // loaded or detached by hand: do not touch
       if (holds(d) && grounded(p, d) && d.location === a.from) { await act(c, { command: 'deposit_resources' }, a); if (!a.remote) plus(a.open, f.l || {}); return release(c); } // it can’t fly, so the materials go back
-      if (d.location !== a.to) { await fly(d, a.to, a); return; }
+      if (d.location !== a.to) { if (!held) await fly(d, a.to, a); return; }
       await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null; if (cradle(d)) return; // whether it is needed for something else is decided anew
     }
+    if (held) { delete p.freight[c]; return; }
     if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; return; } // a drone is about to be attached to it
     if (largeLoad(p, z.device_code) && !(a && amount(a.open))) { delete p.freight[c]; return; } // the carrier is needed for something large
     const promised = x => [...s.devices, ...s.remote.filter(y => y.travel)].filter(y => isTransporter(y) && // those between the stars count too, although nobody can steer them there

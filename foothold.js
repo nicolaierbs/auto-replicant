@@ -4,6 +4,7 @@ import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { orders, owed, footholdWaits, forFoothold } from './delivery.js';
 import { view, vessel, upper } from './pilots.js';
+import { vesselWaits } from './wear.js';
 
 export const KIT = { ftl_relay: 1, survey_drone: 3, maintenance_drone: 1, mining_drone: 4 }, RANGE = 7.5; // light years between two FTL Relays
 const TYPES = Object.keys(KIT), PATIENCE = 5 * 60000, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d);
@@ -91,6 +92,7 @@ export function nextStep(p, all, now) {
   if (here.length && room > 0) return { text: 'next: take ' + here.slice(0, room).map(name).join(', ') + ' on board', act: here.slice(0, room).map(board) };
   const printJob = isPrinting(p, s); if (printJob.length && room > 0) return place === k.home ? { text: 'waits until the ' + printJob.map(M.typeName).join(' and the ') + (printJob.length > 1 ? ' are' : ' is') + ' printed' } : flight(k.home, ' to pick up what is being printed');
   if (rep.printing || (rep.print_queue || []).length) return { text: 'leaves once ' + ship + ' has finished printing' };
+  if (place === k.home && vesselWaits(p, s, now)) return { text: 'leaves once ' + ship + ' is repaired' };
   if (!k.who && place === k.home && s.present !== false && beaconsNow(p, s) && now - (k.beacon || now) < 10 * 60000) return { beacon: true, text: 'leaves once the FTL Beacon is printed' }; // not forever, if the server refuses that print
   const count = {}, pendingTypes = []; if (room > 0) for (const t of TYPES) { const flying = s.devices.filter(d => d.device_type === t && incoming(p, d, s.E.code)), n = missing(k, s, t) - flying.length; if (missing(k, s, t)) pendingTypes.push(...flying); if (n <= 0 && !missing(k, s, t)) continue; const w = s.devices.filter(d => d.device_type === t && free(p, d, s.E.code) && open(k, d, place)), pinned = w.filter(d => (k.fetch || []).includes(code(d))); for (const d of pinned.length >= n ? pinned : [...pinned, ...w.filter(d => !pinned.includes(d) && isIdle(d))]) count[d.location] = (count[d.location] || 0) + 1; }
   // Without a relay the trip is not worth it: one has to be there before it sets off

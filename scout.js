@@ -2,6 +2,7 @@
 // The order waits until all prints of the vessel are done. Steering the vessel by hand ends it.
 import * as M from './dashboard/model.js';
 import { view, vessel, upper } from './pilots.js';
+import { vesselWaits } from './wear.js';
 
 export const MAX_STARS = 12, MIN_PER_LY = 0.5; // measured: about 30 s per light year
 const distance = (a, b) => a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : 0;
@@ -35,7 +36,8 @@ export function knownSystems(sp, base) {
 }
 
 // Finish printing first: the server does not let a printing vessel fly. An ordered flight and a promised handover come first too.
-const before = (p, s) => p.scouting.who ? isPrinting(p, s) ? 'once ' + vessel(s, p.scouting) + ' has finished printing' : '' : p.assist ? 'once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : p.departure ? 'after the trip to ' + p.departure : isPrinting(p, s) ? 'once your vessel has finished printing' : '';
+const before = (p, s) => first(p, s) || (vesselWaits(p, s, s.now) ? 'once ' + vessel(s, p.scouting) + ' is repaired' : '');
+const first = (p, s) => p.scouting.who ? isPrinting(p, s) ? 'once ' + vessel(s, p.scouting) + ' has finished printing' : '' : p.assist ? 'once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : p.departure ? 'after the trip to ' + p.departure : isPrinting(p, s) ? 'once your vessel has finished printing' : '';
 const isPrinting = (p, s) => !!(s.rep.printing || (s.rep.print_queue || []).length || (p.onsite && p.onsite.place === s.place && p.onsite.list.length));
 export function tourStatus(p, all) {
   const k = p.scouting, s = view(all, k), from = k.open.length + k.seen.length, rest = k.open.length > 1 ? ', then ' + (k.open.length - 1) + ' more' : '', count = (k.who ? s.E.rep.name + ' flies, ' : '') + (k.seen.length ? k.seen.length + ' of ' + from + ' scanned, ' : '');

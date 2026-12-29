@@ -13,6 +13,7 @@ import { KIT, RANGE, CREW, chosen, piece, pickDrones, footholdList, minerText, m
 import { recallNow, recallText, keepThere } from './recall.js';
 import { seekStatus, queue, due, copied, noCopy, pilot, scout, linked, locate } from './next-foothold.js';
 import { beaconless, orderBeacons, populated } from './beacons.js';
+import { mendable } from './wear.js';
 import { nextStep as nextSolStep, slingshot, shares, away, worn } from './sol.js';
 import { nextStep, resolvePoint, wardsAt, running } from './hub-move.js';
 import { nextSearch, idleStatus, knownStars, posts, watch, scopes, searches, orderOf, drop } from './observatory.js';
@@ -27,7 +28,7 @@ export const HELP = [
   'Ask: status, plan, stock, devices, recommendations, decisions, why AD4828C7',
   'Print: print mining drone, print survey drone next, print cargo freighter before system hub, print 2 mining drones on the vessel (where it is now), remove mining drone',
   'Mine: mine carbon with AD4828C7, auto AD4828C7 (back to the plan)',
-  'Repair: repair AD4828C7, repair all',
+  'Repair: repair AD4828C7, repair all (whatever is worn at your base). What flies stays there until it is repaired',
   'Explore: scan system, scan 7FC3A741, rescan planets (free Survey Drones look at all known planets again), search, search with 7FC3A741',
   'Salvage: salvage planet 1 with 3 drones, stop salvage',
   'Transport: transport all from planet 1 to belt, transport 40 rares and 20 carbon from belt to planet 4, stop transport',
@@ -221,7 +222,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     p.prints.splice(open < 0 ? i : open, 1); const more = callOffVessel(p, type); sp.save(); return { text: M.typeName(type) + ' removed from the print list.' + more };
   }
   if (/^repair\b/.test(k)) {
-    const choice = codes.length ? codes.map(device) : /\ball\b/.test(k) ? devices.filter(d => d.device_type === 'mining_drone' && d.operational_capacity < 100 && d.location === s.here).sort((a, b) => a.operational_capacity - b.operational_capacity) : [];
+    const choice = codes.length ? codes.map(device) : /\ball\b/.test(k) ? devices.filter(d => d.operational_capacity < 100 && mendable(s, d) && !(d.device_type === 'maintenance_drone' && s.bot && d.device_code === s.bot.device_code)).sort((a, b) => a.operational_capacity - b.operational_capacity) : [];
     if (!choice.length) return { text: codes.length || /\ball\b/.test(k) ? 'Nothing needs a repair here.' : 'Which device? For example “repair AD4828C7”.' };
     const bots = devices.filter(d => d.device_type === 'maintenance_drone'), worker = choice.find(d => bots.length && !bots.some(b => s.may(b, d)));
     if (worker) return { text: 'No Maintenance Drone may repair ' + name(worker) + '. It belongs to ' + (s.all.find(e => e.code === worker.replicant_code) || E).rep.name + ', and your replicants don’t share devices. Hand over a Maintenance Drone first.' };

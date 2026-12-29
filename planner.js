@@ -17,6 +17,7 @@ import { travelToSol, nextStep as nextSolStep, away, busy as solWork, keeps as s
 import { goShopping, nextStep as nextShopStep, hired } from './shop.js';
 import { chartData } from './stars.js';
 import { guard } from './guard.js';
+import { maintainWorn, awaits, giveUp, WAITS } from './wear.js';
 import { provideBeacons } from './beacons.js';
 import { provideMiners } from './miners.js';
 import { recallDrones } from './recall.js';
@@ -25,7 +26,7 @@ import { active as onTrail, underway, followTrail, nextStep as nextTrailStep } f
 import { deliver, nextDelivery, assignedDevices, boards, orders, toGoText, holds as isCarrier, keepsReady } from './delivery.js';
 import { hubs, learnUpkeep, upkeepStatus, maintain, upkeepTips } from './upkeep.js';
 import { runPrinters, printer, limits, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
-import { full, explore, clearSites, maintainWorn, salvage, bringHome, supply, remoteSearch, remoteMining, release, learnScans, findGaps, dropSites, printSearchers, shortName, AUTO } from './automation.js';
+import { full, explore, clearSites, salvage, bringHome, supply, remoteSearch, remoteMining, release, learnScans, findGaps, dropSites, printSearchers, shortName, AUTO } from './automation.js';
 export { amounts };
 
 const MIN = 60000, CYCLE = 66000; // measured length of a mining cycle
@@ -109,7 +110,7 @@ export class Planner {
   async state() {
     // The plan belongs to one replicant: its vessel prints and flies. The devices of the others work along while they are in range.
     const L = await this.sp.situation(), p = this.p, E = L.units.find(e => e.code === p.replicant) || L.units[0], place = E.rep.location, here = p.place || place; if (!p.replicant) p.replicant = E.code;
-    const all = [E, ...L.units.filter(e => e !== E)], everything = [...new Map(all.flatMap(e => e.devices).reverse().map(d => [d.device_code, all.length > 1 && shares({ L, E }) ? { ...d, shared: true } : d])).values()].reverse(), F = unitOf({ E, all }, p.foothold), reservedFor = assignedDevices(p, everything.filter(d => d.in_control_range !== false)), raw = everything.map(d => reservedFor.has(d.device_code) ? { ...d, delivery: reservedFor.get(d.device_code), status: d.status === 'idle' && boards(p, everything, d, reservedFor.get(d.device_code)) ? 'reserved' : d.status } : d), stay = staying(p, raw, this.sp.now()), known = raw.map(d => stay.has(d.device_code) ? { ...d, stays: true } : d), inReach = known.filter(d => d.in_control_range !== false), earmarked = earmark(p, F, inReach), marked = known.map(d => earmarked.has(d.device_code) ? { ...d, reserved: true } : d), leaving = !earmarked.size || boarding(p, { E: F, devices: marked.filter(d => d.in_control_range !== false), running: ongoing(marked, ...all.map(e => e.rep)) }), sight = marked.map(d => d.reserved && d.status === 'idle' && (d.device_type !== 'mining_drone' || leaving) ? { ...d, status: 'reserved' } : d).map(d => solKeeps(p, d) ? { ...d, kept: true, status: d.status === 'idle' ? 'reserved' : d.status } : d).map(d => promised(p, d) ? { ...d, kept: true, status: d.status === 'idle' ? 'reserved' : d.status } : d).map(d => hired(p, d) ? { ...d, busy: true } : d).map(d => !isCarrier(d) ? d : (x => ({ ...x, busy: keepsReady(p, x, marked, this.sp.now()) }))({ ...d, own: d.device_code === E.rep.hosted_device_code })), devices = sight.filter(d => d.in_control_range !== false), star = M.starOf(here);
+    const all = [E, ...L.units.filter(e => e !== E)], everything = [...new Map(all.flatMap(e => e.devices).reverse().map(d => [d.device_code, all.length > 1 && shares({ L, E }) ? { ...d, shared: true } : d])).values()].reverse(), F = unitOf({ E, all }, p.foothold), reservedFor = assignedDevices(p, everything.filter(d => d.in_control_range !== false)), raw = everything.map(d => reservedFor.has(d.device_code) ? { ...d, delivery: reservedFor.get(d.device_code), status: d.status === 'idle' && boards(p, everything, d, reservedFor.get(d.device_code)) ? 'reserved' : d.status } : d), stay = staying(p, raw, this.sp.now()), known = raw.map(d => stay.has(d.device_code) ? { ...d, stays: true } : d), inReach = known.filter(d => d.in_control_range !== false), earmarked = earmark(p, F, inReach), marked = known.map(d => earmarked.has(d.device_code) ? { ...d, reserved: true } : d), leaving = !earmarked.size || boarding(p, { E: F, devices: marked.filter(d => d.in_control_range !== false), running: ongoing(marked, ...all.map(e => e.rep)) }), sight = marked.map(d => d.reserved && d.status === 'idle' && (d.device_type !== 'mining_drone' || leaving) ? { ...d, status: 'reserved' } : d).map(d => solKeeps(p, d) ? { ...d, kept: true, status: d.status === 'idle' ? 'reserved' : d.status } : d).map(d => promised(p, d) ? { ...d, kept: true, status: d.status === 'idle' ? 'reserved' : d.status } : d).map(d => hired(p, d) ? { ...d, busy: true } : d).map(d => !isCarrier(d) ? d : (x => ({ ...x, busy: keepsReady(p, x, marked, this.sp.now()) }))({ ...d, own: d.device_code === E.rep.hosted_device_code })).map((d, _, l) => awaits(p, d, l, all, this.sp.now()) ? { ...d, status: WAITS, worn: true } : d), devices = sight.filter(d => d.in_control_range !== false), star = M.starOf(here);
     // If no replicant is in the system of the base, control over FTL Relays is enough: the server reports which devices are in range
     const near = all.some(e => star && M.starOf(e.rep.location) === star), present = near || devices.some(d => d.location === here && d.in_control_range === true), own = all.find(e => e.system && e.star === star);
     const system = own ? own.system : (present && await this.sp.get('/locations/' + star).catch(() => null)) || E.system, ownerOf = c => all.find(e => e.code === c);
@@ -134,7 +135,7 @@ export class Planner {
     const costs = Object.fromEntries(L.plans.map(b => [b.device_type, b.resources || {}])), duration = Object.fromEntries(L.plans.map(b => [b.device_type, b.print_time || 0]));
     const drones = devices.filter(d => d.device_type === 'mining_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && (d.mining || d.status === 'idle') && d.device_code !== (p.running || {}).code && !(p.salvage && p.salvage.codes.includes(d.device_code)))
       .map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null, pinned: !!(d.mining && p.pinned[d.device_code] === d.mining.resource_type) }));
-    const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !d.reserved && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
+    const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !d.reserved && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x !== d && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
     const running = ongoing(sight, ...all.map(e => e.rep)), dr = printer(devices, E.rep, here, place === here && E.isPrinting, others({ L, E, all }).filter(e => e.isPrinting && !e.rep.travel && e.rep.location === here));
     return { now: this.sp.now(), L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
   }
@@ -214,8 +215,8 @@ export class Planner {
     if (!p.place || !s.present) return;
     if (p.auto.vessels) await this.attempt('Adding a vessel', 5 * MIN, () => addVessels(this, s, now), 'auto vessels');
     s.hold = holds(p, s, this.sp.d.events, now); await runPrinters(this, s, now);
-    if (p.auto.repairWorn) maintainWorn(this, s);
-    await this.repairWorn(s, now);
+    if (p.auto.repairWorn) maintainWorn(this, s, now);
+    await this.attempt('The repair', MIN, () => this.repairWorn(s, now));
     const dr1 = s.drones.filter(d => d.code !== (p.running || {}).code), isIdle = c => now - (this.movedAt[c] || 0) < 70000;
     const moves = p.prints.length ? distribute(dr1, null, demand(p.prints, s.costs, s.stock), s.rest, s.yields, isIdle, s.stock) : [];
     // Whoever the print list does not need and who does nothing gathers for the goal
@@ -287,14 +288,15 @@ export class Planner {
       if (s.bot.status !== 'idle' || now - p.running.since < 20000) return;
       const d = lookup(p.running.code), levelNow = d ? d.operational_capacity : null;
       if (levelNow > p.running.from) p.tempo = (now - p.running.since) / (levelNow - p.running.from);
-      this.note(p.running.code + (levelNow > p.running.from ? ' repaired, now at ' + Math.round(levelNow) + '%' : ' was not repaired, still at ' + Math.round(levelNow) + '%')); p.running = null;
+      this.note(p.running.code + (levelNow > p.running.from ? ' repaired, now at ' + Math.round(levelNow) + '%' : ' was not repaired, still at ' + Math.round(levelNow) + '%')); if (d && d.location === s.here && !(levelNow > p.running.from)) giveUp(p, p.running.code, now); p.running = null;
     }
     while (s.bot.status === 'idle' && p.repairs.length && !p.running) {
       // Whoever is elsewhere keeps their place in the list and gets their turn after coming back
-      const code = p.repairs.find(c => { const x = lookup(c); return !x || x.operational_capacity >= 100 || (x.location === s.here && !x.travel && s.may(s.bot, x)); }), d = lookup(code); if (!code) return;
+      const code = p.repairs.find(c => { const x = lookup(c); return !x || x.operational_capacity >= 100 || (x.location === s.here && !x.travel && x.device_code !== s.bot.device_code && s.may(s.bot, x)); }), d = lookup(code); if (!code) return;
       const isDown = () => { p.repairs = p.repairs.filter(c => c !== code); };
       if (!d || d.operational_capacity >= 100) { isDown(); this.decision('Repair of ' + code + ' skipped', d ? 'no wear' : 'device not found'); continue; }
-      await this.sp.act('POST', '/devices/' + s.bot.device_code, { command: 'repair', target: code }, 'Planned repair, ' + code + ' is at ' + Math.round(d.operational_capacity) + '%');
+      try { await this.sp.act('POST', '/devices/' + s.bot.device_code, { command: 'repair', target: code }, 'Planned repair, ' + code + ' is at ' + Math.round(d.operational_capacity) + '%'); }
+      catch (e) { if (this.sp.outage() || !(e.status >= 400 && e.status < 500) || e.status === 429) throw e; isDown(); giveUp(p, code, now); this.decision('Repair of ' + code + ' was refused: ' + e.message, 'It is left out for six hours, so that nothing waits for it'); continue; }
       isDown(); p.running = { code, bot: s.bot.device_code, since: now, from: d.operational_capacity }; this.note('Repair of ' + code + ' started');
     }
   }
@@ -352,7 +354,7 @@ export class Planner {
       const trip = d.travel && ((move(d, s.devices) || {}).travel || d.travel); // with several legs the final destination counts
       if (trip) return { ...x, now: { text: 'Travelling to ' + (trip.final_destination || trip.destination), until: time(trip.final_arrives_at || trip.arrives_at) }, afterwards: nextUp };
       if (isTransporter(d) && (p.running || {}).code !== c) return { ...x, now: { text: word(d.status) + ' at ' + d.location + (p.pinned[c] ? ' (set by you)' : '') }, afterwards: nextUp };
-      if ((p.running || {}).code === c) return { ...x, now: { text: 'Being repaired', ...(end ? { until: end, approx: true } : {}) }, afterwards: p.prints.length ? [{ text: 'Back to mining' }] : [] };
+      if ((p.running || {}).code === c) return { ...x, now: { text: 'Being repaired', ...(end ? { until: end, approx: true } : {}) }, afterwards: d.device_type === 'mining_drone' && p.prints.length ? [{ text: 'Back to mining' }] : [] };
       if (c === rep.hosted_device_code || d.device_type === 'autofactory' || all.some(q => q.code === c)) { const l = ongoing.find(q => q.code === c), y = all.find(q => q.code === c); return { ...x, now: l ? { text: 'Printing ' + M.typeName(l.type), until: l.until } : { text: y && y.waitingPrints.length ? 'Waiting for resources' : word(d.status) }, afterwards: [...there, ...prints].filter(q => q.code === c).slice(0, 1).map(q => ({ text: 'Print ' + M.typeName(q.type), start: q.from, approx: true })) }; }
       if (d.device_type === 'maintenance_drone' && s.bot && c !== s.bot.device_code) return { ...x, now: { text: word(d.status) } };
       if (d.device_type === 'maintenance_drone') return { ...x, now: { text: p.running ? 'Repairing ' + p.running.code : word(d.status), ...(end ? { until: end, approx: true } : {}) }, afterwards: p.repairs.slice(0, 3).map(r => ({ text: 'Repair ' + r, ...(start[r] ? { start: start[r], approx: true } : {}) })) };

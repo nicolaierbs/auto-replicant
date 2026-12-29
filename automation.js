@@ -14,7 +14,7 @@ export const AUTO = [
   ['clearSites', 'finish sites', 'Idle Mining Drones mine what you have least of, and empty the smallest belt site when there is no room for a new one'],
   ['dropSites', 'drop sites', 'Survey Drones give up belt sites that hold nothing you lack, as long as something else is missing, and look for new ones. One site stays open for the Mining Drones there'],
   ['printSearchers', 'print searchers', 'When material is missing, your base belt has room for another site and no Survey Drone there is free, a new one is printed'],
-  ['repairWorn', 'auto repair', 'Mining Drones at 90% or less get repaired, one at a time'],
+  ['repairWorn', 'auto repair', 'whatever is at 90% or less at your base gets repaired, one at a time, and freighters, Surge Plates and vessels stay there until it is done. In other systems the Maintenance Drones on patrol do it'],
   ['salvaging', 'auto salvage', 'Spare Mining Drones empty new salvage sites'],
   ['awake', 'stay awake', 'Your Mac stays awake while materials for the print list are being searched for, mined or fetched'],
   ['fetch', 'auto transport', 'Salvaged material is brought to your base, except what a species has asked for'],
@@ -31,7 +31,7 @@ export const AUTO = [
   ['vessels', 'auto vessels', 'When a request, a foothold or a delivery has waited an hour for a free vessel, and your base has the materials twice over, another one is printed: a HEAVEN Vessel with a new replicant, and every third one a Cargo Vessel'],
   ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
 ];
-const BELT = /-BELT-\d+$/, WEAR_LIMIT = 90, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
+const BELT = /-BELT-\d+$/, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
 export const openSites = placeInfo => ((placeInfo && placeInfo.resource_sites) || []).filter(x => x.site_type !== 'salvage').length;
 export const full = placeInfo => openSites(placeInfo) >= MAX_SITES;
 
@@ -105,12 +105,6 @@ export async function clearSites(planner, s, now, drones, locked, tight = false)
     present[o.code + r] = z(o.code, r) + 1; if (r === d.r && !p.clearing[d.code]) continue; planner.movedAt[d.code] = now; p.clearing[d.code] = o.code; delete p.pinned[d.code];
     await planner.startMining(d.code, d.r, r, o.code, 'The drone was free, and ' + (tight ? shortName(o.code) + ' has the least left: ' + Math.ceil(o.sum) + ' units' : 'of the open resources you have the least ' + M.RES_NAME[r] + ' in stock: ' + Math.floor(st(r)))); planner.note(d.code + ' now mines ' + M.RES_NAME[r] + ' at ' + shortName(o.code));
   }
-}
-// The most worn Mining Drone goes on the repair list if nothing is on it
-export function maintainWorn(planner, s) {
-  const p = planner.p; if (!s.bot || p.running || p.repairs.length) return;
-  const capacity = c => s.devices.find(d => d.device_code === c).operational_capacity, d = s.drones.filter(x => !x.pinned && capacity(x.code) <= WEAR_LIMIT && s.may(s.bot, s.devices.find(q => q.device_code === x.code))).sort((a, b) => capacity(a.code) - capacity(b.code))[0];
-  if (d) { p.repairs.push(d.code); planner.decision('Repair of ' + d.code + ' planned', 'It is at ' + Math.round(capacity(d.code)) + '%, the limit is ' + WEAR_LIMIT + '%', 'auto repair'); }
 }
 // Only drones that mine for no print go salvaging, three at most
 export function salvage(planner, s, leftover) {

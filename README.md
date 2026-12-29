@@ -72,6 +72,7 @@ Everything works in the prompt box of the dashboard, and in the terminal with `n
 | `next foothold` | Finds the next system itself, scouting new stars if needed, and sets one up |
 | `deliver 3 survey drones to SYSTEM` | Prints them at the base and flies them over |
 | `bring spare drones home` | Footholds without an open site keep a small crew, the other drones come back to the base |
+| `repair all` | Repairs everything worn at the base; with `auto repair on` that happens by itself |
 | `auto repair off` | Switches one automation off |
 | `pause`, `resume` | Stops and restarts the whole plan |
 
