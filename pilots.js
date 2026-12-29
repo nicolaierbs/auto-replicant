@@ -4,7 +4,10 @@ import * as M from './dashboard/model.js';
 
 // Devices of others can only be used if the account or their owner allows it (guide: replicant_cooperation, cohort_permission)
 export const shares = s => s.L.account.replicant_cooperation === 'shared' || s.E.rep.cohort_permission === 'public';
-export const others = s => shares(s) ? s.all.filter(e => e !== s.E && !!e.host && e.host.device_type === 'heaven_vessel') : [];
+// A Racing Vessel holds only five devices, too few for a foothold or a shopping trip. It hands over what was asked for and scouts, before anyone else does.
+export const flies = e => !!e.host && /^(heaven|racing)_vessel$/.test(e.host.device_type), racer = e => flies(e) && e.host.device_type === 'racing_vessel';
+export const others = s => shares(s) ? s.all.filter(e => e !== s.E && flies(e)).sort((x, y) => racer(y) - racer(x)) : [];
+export const settlers = s => others(s).filter(e => !racer(e));
 export const unitOf = (s, order) => (order && order.who && s.all.find(e => e.code === order.who)) || s.E;
 // The same state seen from the pilot of an order
 export const view = (s, order) => { const e = unitOf(s, order); return e === s.E ? s : { ...s, E: e, rep: e.rep, place: e.rep.location }; };

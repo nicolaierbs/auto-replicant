@@ -1,7 +1,7 @@
 // Transports between places and requests by other species. Acts through the planner, only with devices that carry cargo.
 import * as M from './dashboard/model.js';
 import { taken, holds, grounded, onlyPrints } from './delivery.js';
-import { others } from './pilots.js';
+import { others, flies } from './pilots.js';
 
 const LOW = 10; // less is not worth a flight
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
@@ -11,7 +11,7 @@ const cradle = d => (d.features || []).includes('cradle'), empty = d => !(d.stow
 export const isTransporter = d => (d.features || []).includes('transport') && !d.stowed_in_device_code && !d.busy && (!cradle(d) || (holds(d) && empty(d)));
 export const freightersFirst = l => [...l].sort((a, b) => cradle(a) - cradle(b));
 // Whether a carrier is needed for the System Hub or the Galactic Observatory, and for which. With “later” also while it still has to pick up its own transporter again.
-export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : p.observatory && (p.observatory.carrier === c || (later && (p.observatory.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : p.shop && p.shop.lift === c ? 'purchases from Sol' : null;
+export const largeLoad = (p, c, later = false) => p.hubMove && (p.hubMove.carrier === c || (later && (p.hubMove.borrowed || {}).carrier === c)) ? 'System Hub' : (p.observatories || []).some(u => u.carrier === c || (later && (u.borrowed || {}).carrier === c)) ? 'Galactic Observatory' : p.shop && p.shop.lift === c ? 'purchases from Sol' : null;
 // What moves when a transporter travels: itself or the Surge Plate it hangs on. If the carrier holds anything else, it is left alone (null).
 export const move = (d, devices) => { if (!d.attached_to_device_code) return d; const t = devices.find(x => x.device_code === d.attached_to_device_code); return t && !cradle(t) && (t.attached_devices || []).length < 2 ? t : null; };
 export const interstellar = (d, devices) => ((move(d, devices) || {}).features || []).includes('surge');
@@ -148,7 +148,7 @@ export function requestTips(p, s, gone = false, handled = () => false) {
 // The same by another replicant with a vessel of its own (p.helps: its code → the request). As soon as the materials are there it flies there, hands them over and comes back to the base. Prints and a foothold it has not left for yet wait that long.
 // “fly to HALPLON-4 to complete “Atmospheric Harvest””: names the place and the flight at once
 export const GO_COMPLETE = /^(?:please\s+)?(?:fly|travel|go|head)\s+to\s+(\S+(?:\s+\S+)?)\s+(?:to|and)\s+(?:complete|fulfill?|resolve)\b(?:\s+(.+))?$/i;
-export const canHelp = e => !!e.host && e.host.device_type === 'heaven_vessel';
+export const canHelp = flies;
 export function helping(p, s, c) {
   const h = p.helpRequests[(p.helps || {})[c]], e = s.all.find(x => x.code === c); if (!h || h.settled || !e || !allThere(h, s)) return false;
   const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [p.foothold, p.scouting].some(o => o && (o.who || s.E.code) === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first

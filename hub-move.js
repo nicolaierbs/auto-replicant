@@ -1,6 +1,6 @@
 // Order “move hub to …”: takes the System Hub to an L4 or L5 point, in another star system too, and switches it on there. Then the order ends.
 // Between stars that means: compact, attach to a Surge Plate, fly there, detach, unfurl. A System Ward there is switched off only right before switching the hub on, the server does not allow both together.
-// The Galactic Observatory flies the same way (observatory.js); its order names its kind.
+// A Galactic Observatory flies the same way (observatory.js); its order names its kind.
 // If a replicant is still to be copied into the hub, the order waits for it. Every step follows what the server reports, so it survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { isTransporter } from './transport.js';
@@ -13,7 +13,7 @@ export const form = (d, u, now) => /^(compacting|unfurling)/.test(d.status || ''
 
 // What comes next: { text, act: [device, command, message] }, or only { text } while waiting. dormant: it depends on something that does not exist yet.
 export function nextStep(p, s, now, u = p.hubMove) {
-  const other = u === p.hubMove ? p.observatory : p.hubMove, hub = !u.kind, type = u.kind || 'system_hub', what = M.typeName(type), it = hub ? 'the hub' : 'the Observatory', all = [...s.devices, ...s.remote], lookup = c => all.find(d => code(d) === c), h = u.hub ? lookup(u.hub) : all.find(d => d.device_type === type && (!hub || !running(d))), clone = hub && p.clone && (!p.clone.goal || !h || p.clone.goal === code(h)), who = s.E.rep.name;
+  const rest = [p.hubMove, ...(p.observatories || [])].filter(x => x && x !== u), hub = !u.kind, type = u.kind || 'system_hub', what = M.typeName(type), it = hub ? 'the hub' : 'the Observatory', all = [...s.devices, ...s.remote], lookup = c => all.find(d => code(d) === c), h = u.hub ? lookup(u.hub) : all.find(d => d.device_type === type && (!hub || !running(d)) && !rest.some(x => x.hub === code(d))), clone = hub && p.clone && (!p.clone.goal || !h || p.clone.goal === code(h)), who = s.E.rep.name;
   if (!h) return u.hub ? { text: 'waits until ' + what + ' ' + u.hub + ' is in contact again' } : { text: 'waits until it is printed' + (clone ? ' and ' + who + ' is copied into it' : ''), dormant: true };
   const f = form(h, u, now), star = M.starOf(u.goal), t = h.attached_to_device_code && lookup(h.attached_to_device_code), launch = (d, x, text, more) => ({ hub: code(h), text: 'next: ' + text, act: [code(d), x, text], ...more }), pause = (text, more) => ({ hub: code(h), text, ...more });
   if (clone && f !== 'compact') return { text: 'waits until ' + who + ' is copied into it', dormant: true }; // while compact it takes nobody in, so that only works at the destination
@@ -25,7 +25,7 @@ export function nextStep(p, s, now, u = p.hubMove) {
   if (f !== 'compact') return launch(h, { command: 'compact' }, 'fold it for the flight', { form: 'compact' });
   // A carrier with nothing on it, or only transporters that can wait meanwhile. What the user has placed is left alone.
   const last = x => (x.attached_devices || []).map(y => lookup(code(y)) || y), rank = x => (code(x) === u.carrier ? 0 : 4) + (x.location === h.location ? 0 : 2) + (last(x).length ? 1 : 0);
-  const z = s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && code(x) !== (p.shop || {}).lift && !(other && [other.carrier, (other.borrowed || {}).carrier].includes(code(x))) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((a, b) => rank(a) - rank(b))[0], l = z ? last(z) : [];
+  const z = s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && code(x) !== (p.shop || {}).lift && !rest.some(o => [o.carrier, (o.borrowed || {}).carrier].includes(code(x))) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((a, b) => rank(a) - rank(b))[0], l = z ? last(z) : [];
   if (!z) return pause('is folded and waits for a free Surge Plate', { dormant: true, carrier: null });
   const patch = { carrier: code(z) }; if (z.travel || z.status !== 'idle' || l.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || p.freight[code(d)])) return pause('waits until ' + name(z) + ' has finished its trip', patch);
   if (z.location !== h.location) return launch(z, { command: 'travel', destination: h.location }, 'bring ' + name(z) + ' to ' + it, patch);
@@ -33,8 +33,8 @@ export function nextStep(p, s, now, u = p.hubMove) {
   return launch(z, { command: 'attach', device: code(h) }, 'attach it to ' + name(z), patch);
 }
 
-export async function moveHub(planner, s, now, slot = 'hubMove', step = null) {
-  const p = planner.p, u = p[slot]; if (!u) return; if (u.finished) { if (!u.borrowed) { p[slot] = null; planner.sp.save(); } return; }
+export async function moveHub(planner, s, now, u = planner.p.hubMove, step = null) {
+  const p = planner.p; if (!u) return; if (u.finished) { if (!u.borrowed && u === p.hubMove) { p.hubMove = null; planner.sp.save(); } return; }
   const n = step || nextStep(p, s, now, u), what = M.typeName(u.kind || 'system_hub'), act = (c, x) => { planner.movedAt[c] = now; return planner.sp.act('POST', '/devices/' + c, x, u.auto ? 'The ' + what + ' was idle, and from ' + M.starOf(u.goal) + ' it can find new stars' : 'You ordered the ' + what + ' to ' + u.goal + (u.kind ? '' : ' and activated there')); };
   const h = [...s.devices, ...s.remote].find(d => code(d) === (n.hub || u.hub)), st = (h || {}).status || ''; if (/^compact/.test(st)) u.form = 'compact'; else if (/^unfurl/.test(st)) u.form = 'open'; // even if the reply to the command was lost
   if (n.hub) u.hub = n.hub; if ('carrier' in n) u.carrier = n.carrier;
@@ -50,8 +50,8 @@ export async function moveHub(planner, s, now, slot = 'hubMove', step = null) {
   planner.note(what + ' ' + u.hub + ', done: ' + text);
 }
 // Afterwards the Surge Plate picks up the transporter that made room for the hub
-export async function swapBack(planner, s, now, slot = 'hubMove') {
-  const p = planner.p, u = p[slot], l = u && u.borrowed; if (!l || u.carrier) return;
+export async function swapBack(planner, s, now, u = planner.p.hubMove) {
+  const p = planner.p, l = u && u.borrowed; if (!l || u.carrier) return;
   const lookup = c => [...s.devices, ...s.remote].find(d => code(d) === c), t = lookup(l.carrier), d = l.devices.map(lookup).find(x => x && !x.attached_to_device_code && !p.pinned[code(x)]);
   if (!d) { delete u.borrowed; planner.sp.save(); return; }
   if (!t || t.travel || t.status !== 'idle' || d.travel || d.status !== 'idle' || p.freight[code(d)] || (t.attached_devices || []).some(x => !l.devices.includes(code(x))) || now - (planner.movedAt[l.carrier] || 0) < 9000) return;

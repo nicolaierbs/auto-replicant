@@ -193,7 +193,7 @@ test('next foothold: asks first and takes a scanned system with a belt in reach'
 });
 test('next foothold: waits for new stars, scouts each once and takes the one with a belt in reach', async () => {
   const u = world({ dev: [...free3(), ...four(B), device('ftl_relay', B)] }), { w, planner, tell, run } = u; await tell('next foothold with 2 mining drones', true); await run(5);
-  assert.deepEqual(w.post, []); assert.match((await tell('plan')).text, /Next foothold: waits for new stars, only a Galactic Observatory finds them/); planner.p.observatory = { goal: 'ANNA-1-L5', hub: 'F0000000' }; assert.match((await planner.snapshot()).nextFoothold, /^waits until the Galactic Observatory has found new stars$/); planner.p.observatory = null;
+  assert.deepEqual(w.post, []); assert.match((await tell('plan')).text, /Next foothold: waits for new stars, only a Galactic Observatory finds them/); planner.p.observatories = [{ goal: 'ANNA-1-L5', hub: 'F0000000' }]; assert.match((await planner.snapshot()).nextFoothold, /^waits until the Galactic Observatory has found new stars$/); planner.p.observatories = [];
   w.stars = ['CARLA', 'DORA', 'EMMA']; await run(1); assert.ok(planner.p.scouting); assert.match((await planner.snapshot()).nextFoothold, /once the scouting tour is over/); await run(60);
   assert.deepEqual(tours(u), ['EMMA', 'scan', 'DORA', 'scan', 'CARLA', 'scan']); assert.equal(planner.p.nextFoothold, null); assert.deepEqual(u.on('DORA-BELT-1').filter(t => t === 'mining_drone').length, 2); assert.equal(w.place, B);
 });

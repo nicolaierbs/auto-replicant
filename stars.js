@@ -1,7 +1,7 @@
-// What the star chart on the dashboard shows: all known stars with their position, footholds, relay links, vessels and where the Galactic Observatory is looking. Everything comes from memory, nothing is asked for.
+// What the star chart on the dashboard shows: all known stars with their position, footholds, relay links, vessels and where the Galactic Observatories are looking. Everything comes from memory, nothing is asked for.
 import * as M from './dashboard/model.js';
 import { network, reachOf, queue } from './next-foothold.js';
-import { observatory, knownStars, sky, nextSearch, idleStatus } from './observatory.js';
+import { scopes, searches, orderOf, knownStars, sky, nextSearch, idleStatus } from './observatory.js';
 
 const NEAR = 40; // light years: after the trip to Sol the star list reaches across the galaxy, and the chart would shrink to a dot
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), round = n => Math.round(n * 1000) / 1000;
@@ -13,8 +13,8 @@ export function chartData(p, s, sp, now = Date.now()) {
   const home = l.get(base), stars = [...l.values()].map(x => ({ ...x, position: ['x', 'y', 'z'].map(k => x.position[k]), ly: home ? Math.round(distance(home.position, x.position) * 10) / 10 : null, kind: x.star === base ? 'base' : reach.has(x.star) ? 'foothold' : [p.foothold, ...queue(p)].some(q => q && q.star === x.star) ? 'planned' : null }));
   const names = [...reach.keys()], links = names.flatMap((a, i) => names.slice(i + 1).filter(b => distance(l.get(a).position, l.get(b).position) <= Math.max(reach.get(a), reach.get(b))).map(b => [a, b]));
   const vessels = s.all.map(e => { const t = e.rep.travel, a = t && M.starOf(t.origin), b = t && M.starOf(t.destination); return { name: e.rep.name, at: t ? (a === b ? a : null) : M.starOf(e.rep.location), ...(t && a !== b ? { from: a, to: b, start: Date.parse(t.departed_at), end: Date.parse(t.arrives_at) } : {}) }; }).filter(v => l.has(v.at) || (l.has(v.from) && l.has(v.to)));
-  const u = p.observatory, look = u && !u.finished && observatory(p, s) && u.look, own = look && l.get(look.star); let direction = own && look.direction;
-  if (own && direction === undefined) direction = (sky(own.star, l) || {}).direction; // a search from before the direction was kept
-  const h = observatory(p, s), seat = h && h.location && !h.travel && l.has(M.starOf(h.location)) ? M.starOf(h.location) : null;
-  return { stars, links, vessels, observatory: seat ? { star: seat, text: u && !u.finished ? nextSearch(p, s, now).text : idleStatus(p, s, sp) } : null, search: direction ? { star: look.star, direction: direction.map(round), until: look.until } : null };
+  const observatories = scopes(s).filter(h => h.location && !h.travel && l.has(M.starOf(h.location))).map(h => { const u = orderOf(p, h); return { code: h.device_code, star: M.starOf(h.location), text: u ? nextSearch(p, s, now, u).text : idleStatus(p, s, sp, h) }; });
+  // The direction is worked out for a search from before it was kept
+  const looking = searches(p).filter(u => u.look && l.has(u.look.star) && scopes(s).some(h => h.device_code === u.hub)).map(({ look }) => ({ star: look.star, direction: look.direction === undefined ? (sky(look.star, l) || {}).direction : look.direction, until: look.until })).filter(x => x.direction).map(x => ({ ...x, direction: x.direction.map(round) }));
+  return { stars, links, vessels, observatories, searches: looking };
 }

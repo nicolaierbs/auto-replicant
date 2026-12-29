@@ -99,9 +99,9 @@ export function nextDelivery(p, s) {
   // Spare drones are in no hurry: they wait for the Cargo Vessel, and otherwise only take a plate that nothing hangs on
   const later = !t && a.recall && all.find(x => mightCarry(p, x)); if (later) return { text: 'waits until ' + name(later) + ' is free, ' + open + ' to go' };
   t ||= s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !(a.recall && (last(x).length || x.busy)) && !x.stowed_in_device_code && !p.pinned[code(x)] && !largeLoad(p, code(x), true) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((x, y) => (y.attach_capacity || 1) - (x.attach_capacity || 1) || (y.location === a.home) - (x.location === a.home) || last(x).length - last(y).length)[0];
-  if (!t) return { text: 'waits for a free Surge Plate, ' + open + ' to go' }; const patch = { carrier: code(t) }, attachedNow = holds(t) ? [] : last(t);
-  if (t.travel || (t.status !== 'idle' && !prints) || attachedNow.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || (p.freight[code(d)] && t.location !== a.home))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go', ...patch };
-  if (largeLoad(p, code(t)) || attachedNow.some(d => !isTransporter(d))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go' }; // for the System Hub, for example
+  if (!t) return { text: 'waits for a free Surge Plate, ' + open + ' to go', busy: true }; const patch = { carrier: code(t) }, attachedNow = holds(t) ? [] : last(t);
+  if (t.travel || (t.status !== 'idle' && !prints) || attachedNow.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || (p.freight[code(d)] && t.location !== a.home))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go', busy: true, ...patch };
+  if (largeLoad(p, code(t)) || attachedNow.some(d => !isTransporter(d))) return { text: 'waits until ' + name(t) + ' is free, ' + open + ' to go', busy: true }; // for the System Hub, for example
   if (attachedNow.length && t.location !== a.home) return go(t, a.home, 'bring ' + name(t) + ' to ' + a.home, patch);
   if (attachedNow.length) return launch(t, { command: 'detach' }, attachedNow.map(name).join(', ') + ' makes room on ' + name(t), { ...patch, borrow: attachedNow.map(code) });
   // First what is at the same place, then picked drones waiting elsewhere, then new prints
