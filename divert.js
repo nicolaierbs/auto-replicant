@@ -87,10 +87,10 @@ const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).
 export function nextDivert(p, s, now, k = p.divert) {
   const left = k.eta - now, own = propulsors(s).filter(d => belongs(p, d) === k.object), free = propulsors(s).filter(d => !belongs(p, d)), first = ahead(p, s, k, now), lacks = gap(p, s, k), there = own.filter(d => loose(d) && d.location === k.object), home = p.place || s.here, drives = d => can(d, 'cruise') && M.starOf(home) === k.star, launch = (d, x, text, more) => ({ text: 'next: ' + text, act: [code(d), x, text], ...more });
   const carried = orders(p).filter(a => a.goal === k.object), busy = true;
-  const missed = k.status === 'off_target', on = d => !off(d) || (k.on || {})[code(d)];
+  const missed = k.status === 'off_target', booked = d => d.status === 'reserved' /* idle, and a flight home is ordered for it */, on = d => !(off(d) || booked(d)) || (k.on || {})[code(d)];
   if (missed || (k.likelihood != null && k.likelihood <= ENOUGH)) {
     if (carried.length || surplus(p, s, k, now)) return { text: 'calls back what is on its way', recall: true };
-    const stays = there.find(on) || there[0], spare = left > 2 * HOUR ? there.filter(d => d !== stays) : [], runs = spare.find(on); if (runs) return launch(runs, { command: 'deactivate' }, 'switch off ' + name(runs) + ', it comes home');
+    const stays = there.find(on) || there.find(d => !booked(d)) || there[0], spare = left > 2 * HOUR ? there.filter(d => d !== stays) : [], runs = spare.find(on); if (runs) return launch(runs, { command: 'deactivate' }, 'switch off ' + name(runs) + ', it comes home');
     const flies = spare.find(drives); if (flies) return launch(flies, { command: 'travel', destination: home }, 'bring ' + name(flies) + ' home');
     const fetch = spare.filter(d => !orders(p).some(a => (a.fetch || {})[code(d)])); if (fetch.length) return { text: 'next: have a Surge Plate bring ' + piece(fetch.length) + ' home', fetch: fetch.map(code) };
     if (missed) return { text: 'is off its course, ' + k.target + ' is safe', finished: true };
