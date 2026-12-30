@@ -79,6 +79,8 @@ export function callOff(p) {
   u.over = true; return u.gone ? u.name + ' comes home without handing over anything more.' : 'The contribution is called off, the vessel gets unloaded.';
 }
 
+export function startGift(planner, s, { e, site, title, type, n }) { planner.p.gift = { who: e.code, name: e.rep.name, home: planner.p.place || s.place, site, title, type, n, given: 0, codes: [], since: planner.sp.now() }; planner.sp.save(); }
+
 // What the prompt box understands about it. null: the text is about something else.
 export async function contributeCommand(text, { sp, planner, s, who, ok, findType, pausedNote }) {
   const p = planner.p, k = text.toLowerCase().replace(/[.!?]+$/, ''); let m;
@@ -95,6 +97,6 @@ export async function contributeCommand(text, { sp, planner, s, who, ok, findTyp
   const l = s.all.filter(e => e !== s.E && e.host && /_vessel$/.test(e.host.device_type) && e.host.device_type !== 'racing_vessel').sort((a, b) => (b.host.device_type === 'cargo_vessel') - (a.host.device_type === 'cargo_vessel')), e = who && who !== s.E ? who : l[0]; if (!e || !l.includes(e)) return { text: e ? e.rep.name + ' has no vessel with enough room.' : 'That needs another replicant with a vessel, the one of the plan stays free.' };
   const v = [...s.devices, ...s.remote].find(d => code(d) === e.rep.hosted_device_code) || {}, room = (v.stow_capacity || 10) - 1, n = Math.min(order[1] ? Number(order[1]) : /^contribute an? /i.test(text) ? 1 : room, room, open[type]), cost = s.costs[type] || {}, total = Object.entries(cost).map(([r, x]) => x * n + ' ' + M.RES_NAME[r]).join(', ');
   const what = e.rep.name + ' brings ' + things(type, n) + ' to ' + name + ' at ' + site + ' and hands ' + (n === 1 ? 'it' : 'them') + ' over. What the base lacks is printed first (' + total + ' in all, ' + sum(cost) * n + ' for the leaderboard), and until everything is there ' + e.rep.name + ' goes on with its other work. The site keeps what it gets.'; if (!ok) return { text: what, question: 'Contribute' };
-  p.gift = { who: e.code, name: e.rep.name, home: p.place || s.place, site, title: name, type, n, given: 0, codes: [], since: sp.now() }; sp.save(); return { text: what + ' Type “contribution” to follow it, “cancel contribution” to call it off.' + (p.on ? '' : pausedNote) };
+  startGift(planner, s, { e, site, title: name, type, n }); return { text: what + ' Type “contribution” to follow it, “cancel contribution” to call it off.' + (p.on ? '' : pausedNote) };
 }
 export const status = (p, s) => { const u = p.gift, n = nextStep(p, s); return things(u.type, u.n) + ' for ' + (u.title || u.site) + ': ' + n.text.replace(/^next: /, 'next, ') + (u.given ? ', ' + u.given + ' handed over' : '') + '.'; };

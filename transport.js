@@ -58,7 +58,7 @@ export async function runTransports(planner, s, now, priority) {
       if (!a || !canReach(d, s.devices, a.to)) return; // loaded or detached by hand: do not touch
       if (holds(d) && grounded(p, d) && d.location === a.from) { await act(c, { command: 'deposit_resources' }, a); if (!a.remote) plus(a.open, f.l || {}); return release(c); } // it can’t fly, so the materials go back
       if (d.location !== a.to) { if (!held) await fly(d, a.to, a); return; }
-      await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null; if (cradle(d) || (p.jobs && p.jobs.seeks)) return; // whether it is needed for something else is decided anew, also for the station jobs
+      await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null; if (cradle(d) || (p.jobs && p.jobs.seeks) || (p.quest && p.quest.seeks)) return; // whether it is needed for something else is decided anew, also for the station jobs
     }
     if (held) { delete p.freight[c]; return; }
     if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; return; } // a drone is about to be attached to it
