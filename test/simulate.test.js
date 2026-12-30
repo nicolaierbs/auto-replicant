@@ -150,6 +150,12 @@ test('prints missing Compute Cores first, and its vessel prints nothing else mea
   w.print = { device_type: 'compute_core', started_at: iso(w.t), completes_at: iso(w.t + 60000) }; assert.equal((await tell('cancel simulations')).text.includes('called off'), true); assert.equal(planner.p.sim, null);
 });
 
+test('an order it is out for already gets finished first', async () => {
+  const { w, planner, tell } = world(); for (const x of w.dev) if (x.device_type === 'compute_core') { x.replicant_code = FIVE; x.stowed_in_device_code = FAST; x.location = null; }
+  w.at = 'FAR-3'; planner.p.departures = { [FIVE]: B }; await tell('T-5: run the simulations', true); assert.match((await tell('simulations')).text, /comes after the other order of T-5/); assert.ok(!w.post.some(x => x === 'fly ' + PLACE));
+  planner.p.departures = {}; assert.match((await tell('simulations')).text, /flies to MIRFAKA-OBJ-1/);
+});
+
 test('a refused command rests for a while instead of being sent every few seconds', () => {
   const k = { who: FIVE, ship: 'S', kind: 'mined', target: 3000, stars: [], maps: { VIRTUA: { belts: [{ at: 'VIRTUA-BELT-1', ...DENSE }] } }, used: [], camp: 'VIRTUA-BELT-1', stock: {}, totals: {}, spent: 0, turned: {}, dry: {}, no: { '/devices/M start_mining': { n: 3, until: 2000 } } };
   const v = t => ({ now: t, devices: [{ device_code: 'S', device_type: 'heaven_vessel', location: 'VIRTUA-BELT-1', status: 'idle' }, { device_code: 'M', device_type: 'mining_drone', location: 'VIRTUA-BELT-1', status: 'idle' }], sites: [{ designation: 'VIRTUA-BELT-1-SITE-0', resources_remaining_pct: Object.fromEntries(M.RES.map(r => [r, 100])) }], costs: COSTS, times: TIME });

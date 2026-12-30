@@ -25,6 +25,8 @@ export function nextStep(p, s, now) {
   if (flight) return { text: who + ' is on its way to ' + goal(e.rep), until: flight.arrives_at ? Date.parse(flight.arrives_at) : null };
   const fly = to => ({ text: 'next: ' + who + ' flies to ' + to, act: ['/replicants/' + u.who + '/travel', { destination: to }, who + ' flies to ' + to + ' for the simulations'], key: u.who }), order = (d, b, text) => ({ text: 'next: ' + text, act: ['/devices/' + code(d), b, upper(text)], key: code(d) });
 
+  // An order it is out for already gets finished first, also the way home
+  const other = (p.helps || {})[u.who] || (p.departures || {})[u.who] || [...ventures(p), p.scouting].some(o => o && o.who === u.who) || (p.shop || {}).who === u.who;
   // What it owns at the base goes to another replicant there, best to the one in the System Hub, which never leaves
   const handOver = () => {
     const home = M.starOf(u.home), near = s.all.filter(x => x.code !== u.who && !x.rep.travel && M.starOf(x.rep.location) === home), keeper = near.find(x => x.host && x.host.device_type === 'system_hub') || near[0], d = keeper && s.devices.find(d => d.replicant_code === u.who && code(d) !== ship && M.starOf(d.location) === home && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !(u.kept || []).includes(code(d)));
@@ -40,11 +42,11 @@ export function nextStep(p, s, now) {
     }
     if (!want) return { text: 'finds no room for a Compute Core aboard', finished: true };
     if (!u.ready) return { text: 'has everything aboard', ready: true }; // from now on the vessel starts no print any more
-    const other = (p.helps || {})[u.who] || (p.departures || {})[u.who] || [...ventures(p), p.scouting].some(o => o && o.who === u.who) || (p.shop || {}).who === u.who; if (other) return { text: 'comes after the other order of ' + who };
+    if (other) return { text: 'comes after the other order of ' + who };
     if (e.rep.printing || (e.rep.print_queue || []).length) return { text: who + ' leaves once its vessel has finished printing' };
     return handOver() || fly(PLACE);
   }
-  if (at !== PLACE) return fly(PLACE);
+  if (at !== PLACE) return other ? { text: 'comes after the other order of ' + who } : fly(PLACE);
   if (!u.site) return { text: who + ' looks for the replicant interface at ' + PLACE, find: true };
   const left = handOver(); if (left) return left; if (!u.offers) return { text: who + ' looks at the scenarios', offers: true };
   const loose = mine.filter(d => d.location === PLACE && !d.travel && !d.stowed_in_device_code), have = aboard.length + loose.length, next = u.list.find(c => u.offers.some(o => o.code === c && o.type === CORE && o.n <= have));
