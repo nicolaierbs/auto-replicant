@@ -3,7 +3,7 @@ import { createDemo } from './demo.js';
 import { layout, systems, brief } from './star-chart.js';
 import { Space, unpack, typeOf } from './space.js';
 import { devices, groups, isIn, STATES, WAY, WORN } from './fleet-view.js';
-import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns, reserveText } from './model.js';
+import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns, reserveText, stopwatch } from './model.js';
 
 const $ = id => document.getElementById(id);
 const KEY = 'control-room.key', PIN = 'control-room.goal', TAB = 'control-room.tab', LOOK = 'control-room.layers', DEPTH = 'control-room.space';
@@ -28,7 +28,7 @@ const enc = encodeURIComponent;
 
 let local = false; // with the service from control.js running, all data comes from its store
 let api = null, stop = null, S = null, armed = null, timers = [];
-const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], tut: null, msgs: [], log: [], stars: null, sel: new Set(), fold: new Map(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null, reply: null });
+const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], tut: null, msgs: [], log: [], stars: null, sel: new Set(), fold: new Map(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null, reply: null, boards: null, boardsAt: 0, boardsErr: '', asking: false });
 
 // --- Loading -------------------------------------------------------------
 async function pages(path, key, max = 6) {
@@ -126,6 +126,7 @@ const here = () => S.rep && S.rep.location;
 
 const ACT = {
   quiet: () => say(''),
+  boards: () => { if (!S.asking) { askBoards(); draw(); } },
   unask: () => { S.ask = S.reply = null; drawAnswer(); },
   layer: v => { off.has(v) ? off.delete(v) : off.add(v); store.set(localStorage, LOOK, [...off].join(',')); draw(); },
   mode: v => { deep.on = v === '3d'; deep.save(); point(null); drawChart(); },
@@ -239,7 +240,7 @@ function glyph(s) {
   return html`<svg viewBox="0 0 90 90"><circle cx="45" cy="45" r="${r}" fill="${a}"/><path d="M45 ${45 - r}a${r} ${r} 0 0 1 0 ${2 * r}a${r * 1.5} ${r * 1.5} 0 0 0 0 ${-2 * r}" fill="${b}"/><circle cx="45" cy="45" r="${r}" fill="none" stroke="var(--ink)" stroke-width="5"/></svg>`;
 }
 // --- Tabs: each shows one thing, the address names the one that is open, and the browser remembers it. What belongs to the plan is only there with the service.
-const TABS = [['map', 'Star map', () => [drawHolds, drawLine, drawPlace, drawStars, drawChart]], ['fleet', 'Fleet', () => [drawFleet]], ['plan', 'Orders', () => [drawNext, drawRecs, drawJobs, drawAuto], true], ['defense', 'Defense', () => [drawShield, drawThreats, drawPushers, drawFended], true], ['print', 'Printing', () => [drawQueue, drawMake]], ['stock', 'Resources', () => [drawTiles, drawStock, drawSites]], ['log', 'Log', () => [drawTalk, drawLog, drawMail, drawGoal]]];
+const TABS = [['map', 'Star map', () => [drawHolds, drawLine, drawPlace, drawStars, drawChart]], ['fleet', 'Fleet', () => [drawFleet]], ['plan', 'Orders', () => [drawNext, drawRecs, drawJobs, drawAuto], true], ['defense', 'Defense', () => [drawShield, drawThreats, drawPushers, drawFended], true], ['print', 'Printing', () => [drawQueue, drawMake]], ['stock', 'Resources', () => [drawTiles, drawStock, drawSites]], ['log', 'Log', () => [drawTalk, drawLog, drawMail, drawGoal]], ['leaderboards', 'Leaderboards', () => [drawRuns, drawJobbers, drawBuilders], true]];
 const tabs = () => TABS.filter(([, , , plan]) => !plan || S.plan), tabNow = () => { const l = tabs(), k = [location.hash.slice(2), store.get(localStorage, TAB)].find(k => l.some(x => x[0] === k)); return k || 'map'; };
 // Counts that are worth a look, next to the name of the tab
 const tabCount = { defense: () => dangers().length, plan: () => S.plan.recommendations.length, log: () => S.unread };
@@ -247,7 +248,7 @@ function drawTabs() {
   const now = tabNow(), stopped = S.plan && (!S.plan.on || S.plan.waiting); put('tabs', html`${tabs().map(([k, t]) => { const n = tabCount[k] ? tabCount[k]() : 0; return html`<a href="#/${k}" ${k === now ? html`aria-current="page"` : ''}>${t}${k === 'plan' && stopped ? html` <b class="n stop">${S.plan.on ? 'waits' : 'paused'}</b>` : n ? html` <b class="n">${n}</b>` : ''}</a>`; })}`);
   for (const el of document.querySelectorAll('.tab')) el.hidden = el.dataset.tab !== now;
 }
-addEventListener('hashchange', () => { if (!S || !S.me) return; const k = location.hash.slice(2); if (TABS.some(x => x[0] === k)) store.set(localStorage, TAB, k); point(null); scrollTo(0, 0); draw(); });
+addEventListener('hashchange', () => { if (!S || !S.me) return; const k = location.hash.slice(2); if (TABS.some(x => x[0] === k)) store.set(localStorage, TAB, k); S.boardsErr = ''; point(null); scrollTo(0, 0); draw(); });
 function drawHead() {
   const m = S.me, r = S.rep || {}, reps = m.replicants || [];
   put('who_', html`${reps.length > 1 ? html`<select id="who" aria-label="Replicant">${reps.map(x => html`<option value="${x.replicant_code}" ${x.replicant_code === S.code ? html`selected` : ''}>${x.name}</option>`)}</select>` : html`<span class="stat"><b>${r.name || m.name}</b></span>`}
@@ -574,6 +575,32 @@ function drawPushers() {
 function drawFended() {
   const l = S.plan.defense.past; $('fended').hidden = !l.length; put('fended', html`<h2>How it ended <small>${l.length}</small></h2><div class="scrolly">${l.map(o => html`<div class="job"><span><b>${o.object}</b> <small>${o.hit ? 'hit' : 'missed'} ${o.target}${o.size ? ', ' + o.size : ''}</small></span><span>${o.hit ? html`<span class="state bad">Impact</span>` : html`<span class="state ok">Diverted</span>`} <small>${new Date(o.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${when(o.at)}</small></span></div>`)}</div>`);
 }
+// --- Leaderboards: fetched when the tab opens and at most once an hour; the service answers from its memory and asks the game server after six hours
+async function askBoards() {
+  const me = S; S.asking = true; S.boardsErr = '';
+  try { const b = await api.boards(); if (me === S) { S.boards = b; S.boardsAt = Date.now(); } } catch (e) { if (me !== S) return; if (e.locked || e.status === 401) fail(e); S.boardsErr = e.message === 'Failed to fetch' ? 'The Control Room does not answer.' : e.message; }
+  if (me === S) { S.asking = false; if (tabNow() === 'leaderboards') draw(); }
+}
+const board = (list, head, cells) => html`<div class="wide"><table class="ranks"><thead><tr><th></th>${head.map(t => html`<th>${t}</th>`)}</tr></thead><tbody>${list.map(x => html`<tr class="${x.mine ? 'mine' : ''}"><td>${x.rank}</td><th>${x.name}${x.mine ? html` <small>you</small>` : ''}</th>${cells(x).map(c => html`<td>${c}</td>`)}</tr>`)}</tbody></table></div>`;
+const day = t => t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+// What stands in a column while there is nothing to show yet, or if the server left something out
+const gap = failed => !S.boards ? S.boardsErr ? html`<p class="err">${S.boardsErr}</p><div class="row">${btn('boards', '', 'Try again')}</div>` : html`<p><small>Asking the game server …</small></p>` : S.boards.failed[failed] ? html`<p class="err">The game server did not send everything here.</p><div class="row">${btn('boards', '', 'Try again')}</div>` : '';
+function drawRuns() {
+  if (!S.asking && !S.boardsErr && !(Date.now() - S.boardsAt < 3600000)) askBoards();
+  const b = S.boards, l = b ? b.simulations : [];
+  put('runs', html`<h2>Simulations <small>fastest time</small></h2>${gap('simulations')}${l.map(x => html`<div><h3>${x.name} <small>finished ${x.finished === 1 ? 'once' : num(x.finished) + ' times'}</small></h3>${board(x.entries, ['Replicant', 'Time', 'Finished'], e => [stopwatch(e.seconds), day(e.at)])}${x.entries.some(e => e.mine) ? '' : html`<p>${x.best ? 'Your best time is ' + stopwatch(x.best) + ', the list shows the ten fastest.' : 'You have not finished this one yet.'}</p>`}</div>`)}
+    ${b && b.untried.length ? html`<p>Nobody has finished ${b.untried.join(', ')} yet.</p>` : ''}${b ? html`<small>A simulation starts at the replicant interface of a datacentre. Each player counts once per simulation.</small>` : ''}`);
+}
+function drawJobbers() {
+  const b = S.boards; $('jobbers').hidden = !b; if (!b) return; const l = b.helpers, busy = b.stations.filter(x => x.entries.length), idle = b.stations.filter(x => x.known && !x.entries.length);
+  put('jobbers', html`<h2>Colony stations <small>completed jobs</small></h2>${gap('stations')}${l.length ? board(l, ['Replicant', 'Jobs', 'Stations'], e => [num(e.jobs), e.stations]) : ''}${!l.some(e => e.mine) ? html`<p>None of your replicants has completed a job yet.</p>` : ''}
+    ${busy.length ? html`<div><h3>By station</h3>${busy.map(x => fold('station-' + x.slug, html`<b>${x.name}</b> <small>${x.star}, ${x.entries[0].name} leads with ${num(x.entries[0].jobs)}</small>`, () => board(x.entries, ['Replicant', 'Jobs'], e => [num(e.jobs)])))}</div>` : ''}${idle.length ? html`<p>Nobody has helped ${idle.map(x => x.name).join(', ')} yet.</p>` : ''}`);
+}
+function drawBuilders() {
+  const b = S.boards; $('builders').hidden = !b; if (!b) return; const l = b.megastructures;
+  put('builders', html`<h2>Megastructures <small>contributed value</small></h2>${gap('megastructures')}${l.length ? board(l, ['Player', 'Value', 'Contributions'], e => [num(e.value), num(e.times)]) : !b.failed.megastructures ? html`<p>Nobody has contributed anything yet.</p>` : ''}${l.length && !l.some(e => e.mine) ? html`<p>You are not on this list yet. Players get on it by giving devices to a megastructure.</p>` : ''}
+    <small>The game has no ranking by experience. The Control Room asks for these lists only while this tab is open, and for each at most every six hours.</small>`);
+}
 // Each automation with what it does. A click switches it.
 function drawAuto() {
   const p = S.plan; put('auto', html`<h2>Automatic${p.on ? '' : html` <small>waits while the plan is paused</small>`}</h2><div>${p.auto.map(a => html`<div class="autom"><button class="switch" data-a="ask" data-v="${a.command}" role="switch" aria-checked="${!!a.on}">${words(a.command.replace(/ (on|off)$/, ''))}</button><small>${a.text}</small></div>`)}</div>${p.awake ? html`<small>Your Mac stays awake while the plan has work.</small>` : ''}`);
@@ -657,8 +684,8 @@ async function home() {
   const goal = v => fetch(ROOT + '/state/goal', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
   const file = async path => { const r = await fetch(ROOT + path, { headers, cache: 'no-store' }); if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || 'Error ' + r.status); return r.arrayBuffer(); };
   const json = async r => { const x = await r.json().catch(() => null); if (!r.ok || !x) throw Object.assign(new Error((x && x.error) || 'Error ' + r.status), { status: r.status, locked: lockedOut(r.status, x) }); return x; };
-  const plan = () => fetch(ROOT + '/state/plan', { headers }).then(json), ask = (text, ok) => fetch(ROOT + '/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
-  try { await enter({ ...a, local: true, pin: st.goal, goal, plan, ask, file }); }
+  const plan = () => fetch(ROOT + '/state/plan', { headers }).then(json), boards = () => fetch(ROOT + '/state/leaderboards', { headers }).then(json), ask = (text, ok) => fetch(ROOT + '/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
+  try { await enter({ ...a, local: true, pin: st.goal, goal, plan, boards, ask, file }); }
   catch (e) { quit(); $('app').hidden = true; $('login').hidden = false; $('loginerr').textContent = 'The game server does not answer: ' + e.message; }
   return true;
 }

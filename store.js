@@ -10,7 +10,7 @@ const AFFECTS = {
   mining: ['supplies', 'devices'], salvage: ['supplies', 'devices', 'place', 'system'], transport: ['supplies', 'devices'], travel: ['replicant', 'devices', 'account', 'stars', 'tutorial'],
   print: ['replicant', 'devices', 'supplies', 'tutorial'], blueprint: ['blueprints'], message: ['messages', 'account'], experience: ['account', 'tutorial'],
   scan: ['system', 'place', 'devices', 'tutorial'], search: ['place', 'devices', 'tutorial'], site: ['place'], system: ['system', 'place'], device: ['devices', 'replicant', 'tutorial'],
-  bobnet: [], event: ['system', 'place', 'supplies', 'devices', 'tutorial']
+  bobnet: [], simulation: ['boards', 'account', 'replicant', 'devices'], megastructure: ['boards', 'devices'], event: ['system', 'place', 'supplies', 'devices', 'tutorial']
 };
 const ALL = ['teleport', 'story', 'replicant']; // after that nothing known counts any more
 const REST_MS = { supplies: 15000, account: 2 * MIN, tutorial: 5 * MIN, messages: MIN }; // Events come in quick succession: something this young is not asked again
@@ -35,6 +35,7 @@ export class Store {
     if (p === '/blueprints') return ['blueprints', 24 * HOUR];
     if (/^\/tutorials/.test(p)) return ['tutorial', 10 * MIN];
     if (p === '/messages') return ['messages', 15 * MIN];
+    if (/^\/(leaderboards|stations)(\/|$)/.test(p) || p === '/accounts/simulations') return ['boards', 6 * HOUR];
     if (/^\/locations\/[^/-]+$/.test(p)) { const a = this.d.responses[path]; return ['system', a && a.data.system_scanned === false ? 10 * MIN : 7 * 24 * HOUR]; }
     if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 5 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
     return ['other', 0];

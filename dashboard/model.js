@@ -128,5 +128,10 @@ export function printRuns(prints) {
     const timed = run.filter(d => d.from); out.push({ ...run[0], count: run.length, where: [...new Set(run.map(d => d.where).filter(Boolean))].join(' and '), from: timed.length === run.length ? Math.min(...run.map(d => d.from)) : null, until: timed.length === run.length ? Math.max(...run.map(d => d.until)) : null, reason: (run.find(d => !d.from) || {}).reason });
   } return out;
 }
+// A time in a simulation to the second: 44:14, 5:51:41 or 3 d 23:28:06
+export function stopwatch(s) {
+  s = Math.max(0, Math.round(s || 0)); const two = n => String(n).padStart(2, '0'), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + ' d ' : '') + (d || h ? h + ':' + two(m) : m) + ':' + two(s % 60);
+}
 export const reserveText = (x, place) => (x.ready < x.n ? x.ready + ' of ' : '') + x.n + (x.n === 1 ? ' Propulsor waits' : ' Propulsors wait') + ' at ' + place + ' for the next asteroid' + reserveRest(x);
 function reserveRest(x) { const back = Math.min(x.back || 0, x.n - x.ready), rest = x.n - x.ready - back; return (back ? ', ' + back + (back === 1 ? ' comes' : ' come') + ' back from asteroids' : '') + (rest ? back ? ', and ' + rest + (rest === 1 ? ' is' : ' are') + ' still to be printed' : ', the others are still to be printed' : ''); }

@@ -16,6 +16,7 @@ import { runCommand } from './commands.js';
 import { Advisor, isFreeText } from './advisor.js';
 import { DecisionLog, runAs } from './decisions.js';
 import { Catalogue } from './catalogue.js';
+import { leaderboards } from './leaderboards.js';
 import { importMemory, isIngress, isLoopback, isSameSite, keyFromOptions } from './home-assistant.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), FOLDER = process.env.CONTROL_ROOM_DATA || join(HERE, 'state'), FILE = join(FOLDER, 'state.json');
@@ -85,6 +86,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
         if (url === '/state/status') return json(200, { service: 'control-room', live: sp.live, goal: sp.d.goal, requestTimes: sp.d.requestTimes.length });
         if (url === '/state/plan') return json(200, await planner.snapshot());
         if (url === '/state/stars' && q.method === 'GET') { const file = await catalogue.get(); r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); return r.end(file); }
+        if (url === '/state/leaderboards' && q.method === 'GET') return json(200, await leaderboards(sp));
         if (url === '/state/summary') return json(200, { text: await sp.summary() });
         if (url.startsWith('/v1/events/stream')) { r.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }); r.write('data: ' + JSON.stringify(feed()) + '\n\n'); listeners.add(r); q.on('close', () => listeners.delete(r)); return; }
         const source = q.headers['x-control-room-from'] === 'cli' ? 'command line' : 'you'; let body = '';

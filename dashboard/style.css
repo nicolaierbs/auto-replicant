@@ -159,6 +159,7 @@ td.do button.link{padding:0}
 tr.pin{background:var(--sig);color:var(--onsig)}
 tr.pin td.no{color:#9b0018}
 tr.pin button:not(.link){background:#fff;color:#141414;border-color:#141414}
+.ranks{margin-bottom:5px}.ranks td:first-child{width:24px;padding-left:4px;color:var(--dim)}.ranks :is(th,td):last-child{padding-right:4px}.ranks tbody th{white-space:normal;overflow-wrap:anywhere}.ranks tr>th:nth-child(2){text-align:left;padding-left:10px}.ranks tbody tr:first-child :is(th,td){font-weight:700}.ranks .mine{background:var(--sig);color:var(--onsig)}.ranks .mine td:first-child,.ranks .mine small{color:inherit}
 .wide{overflow-x:auto}
 summary{cursor:pointer}
 #sites summary{font-size:12.5px;color:var(--dim)}
