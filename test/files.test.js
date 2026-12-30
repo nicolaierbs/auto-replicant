@@ -22,3 +22,9 @@ test('every part the page reloads by name can be loaded', () => {
 test('the service hands out every file the page loads', () => {
   const list = readText('control.js').match(/const PAGES = new Set\(\[(.*?)\]\)/)[1]; for (const f of readdirSync(join(D, 'dashboard')).filter(f => f.endsWith('.js'))) for (const m of readText('dashboard/' + f).matchAll(/from '\.\/([\w-]+\.js)'/g)) assert.ok(list.includes("'" + m[1] + "'"), f + ' loads ' + m[1]);
 });
+// Each part of the page draws into an element it asks for by its id
+test('everything the page draws into is there, and every tab has its place', () => {
+  const src = readText('dashboard/app.js'), page = readText('dashboard/index.html'), ids = new Set([...(page + src).matchAll(/\bid="([\w-]+)"/g)].map(m => m[1]));
+  for (const [, id] of src.matchAll(/(?:\$|\bput)\('([\w-]+)'/g)) assert.ok(ids.has(id), id + ' is missing in index.html');
+  const tabs = [...src.slice(src.indexOf('const TABS = '), src.indexOf('\n', src.indexOf('const TABS = '))).matchAll(/\['(\w+)', '[A-Z]/g)].map(m => m[1]); assert.ok(tabs.length > 4); assert.deepEqual([...page.matchAll(/data-tab="(\w+)"/g)].map(m => m[1]), tabs);
+});

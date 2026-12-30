@@ -26,49 +26,60 @@
 </main>
 
 <div id="app" hidden>
-  <header id="head"></header>
-  <div id="overview" hidden>
-    <div id="sum"></div>
-    <section id="chart" aria-label="Star chart" hidden><div id="sky"></div><div id="tip" hidden></div></section>
-    <section id="holds" aria-label="Footholds" hidden></section>
-  </div>
-  <section id="line" aria-label="System map"></section>
-  <div id="note" role="status" aria-live="polite"></div>
-  <div class="desk" id="desk">
-    <div id="talkbox">
-      <section id="ask" aria-label="Command">
-        <h2><label for="say">Command</label></h2>
-        <form id="prompt" class="row">
-          <input id="say" autocomplete="off" spellcheck="false" maxlength="1000" placeholder="Ask or give a command">
-          <button class="main">Send</button>
-        </form>
-        <div id="sure" role="alert"></div>
-        <div id="talk"></div>
-      </section>
-      <section id="recs"></section>
+  <div id="bar">
+    <header id="head"><strong>Control Room</strong><nav id="tabs" aria-label="Views"></nav><div id="who_"></div></header>
+    <div id="menu">
+      <form id="prompt" aria-label="Command">
+        <label for="say">Command</label>
+        <input id="say" autocomplete="off" spellcheck="false" maxlength="1000" placeholder="Ask or give a command, for example “plan” or “print survey drone next”">
+        <button class="main">Send</button>
+      </form>
+      <div id="sum"></div>
     </div>
-    <section id="jobs"></section>
-    <section id="sites"></section>
+    <div id="answer" role="status" aria-live="polite"></div>
+    <div id="note" role="status" aria-live="polite"></div>
   </div>
-  <section id="fleet"></section>
-  <div class="cols">
-    <section id="make"></section>
-    <section id="place"></section>
-    <section id="stars"></section>
-    <section id="log"></section>
-    <section id="mail"></section>
-    <section id="goal"></section>
-  </div>
-  <details id="expert">
-    <summary>Direct API call</summary>
-    <form id="raw">
-      <select id="rawm" aria-label="Method"><option>GET</option><option>POST</option><option>PATCH</option></select>
-      <input id="rawp" value="/overview" aria-label="Path after /v1" spellcheck="false">
-      <input id="rawb" placeholder='{"command": "…"}' aria-label="JSON body" spellcheck="false">
-      <button>Send</button>
-    </form>
-    <pre id="rawout">For everything that has no button here yet, such as trades, stations or simulations. Paths start after /v1.</pre>
-  </details>
+  <main>
+    <div class="tab" data-tab="map" hidden>
+      <div id="overview" hidden>
+        <section id="chart" aria-label="Star chart" hidden>
+          <div class="tools">
+            <input id="findstar" type="search" autocomplete="off" spellcheck="false" placeholder="Find a system" aria-label="Find a system">
+            <div id="layers" class="row"></div>
+          </div>
+          <div id="sky"></div><div id="legend"></div><div id="tip" hidden></div>
+        </section>
+        <aside id="side"><section id="holds" aria-label="Footholds"></section><section id="flights" aria-label="On the way"></section></aside>
+      </div>
+      <section id="line" aria-label="System map"></section>
+      <div class="pair"><section id="place"></section><section id="stars"></section></div>
+    </div>
+    <div class="tab" data-tab="fleet" hidden>
+      <div class="tools" id="fleetbar">
+        <div id="fleetby" class="row"></div>
+        <input id="findfleet" type="search" autocomplete="off" spellcheck="false" placeholder="Filter by code, kind, place or task" aria-label="Filter the fleet">
+        <div id="fleetstates" class="row"></div>
+      </div>
+      <div id="orders" hidden></div>
+      <section id="fleet"></section>
+    </div>
+    <div class="tab three" data-tab="plan" hidden><div><section id="next"></section><section id="recs"></section></div><section id="jobs"></section><section id="auto"></section></div>
+    <div class="tab wide2" data-tab="print" hidden><section id="queue"></section><section id="make"></section></div>
+    <div class="tab" data-tab="stock" hidden><section id="tiles"></section><div class="half"><section id="stock"></section><section id="sites"></section></div></div>
+    <div class="tab three" data-tab="log" hidden>
+      <section id="talk"></section><section id="log"></section><div><section id="mail"></section><section id="goal"></section></div>
+      <details id="expert">
+        <summary>Direct API call</summary>
+        <form id="raw">
+          <select id="rawm" aria-label="Method"><option>GET</option><option>POST</option><option>PATCH</option></select>
+          <input id="rawp" value="/overview" aria-label="Path after /v1" spellcheck="false">
+          <input id="rawb" placeholder='{"command": "…"}' aria-label="JSON body" spellcheck="false">
+          <button>Send</button>
+        </form>
+        <pre id="rawout">For everything that has no button here yet, such as trades, stations or simulations. Paths start after /v1.</pre>
+      </details>
+    </div>
+  </main>
 </div>
 <script type="module" src="app.js"></script>
 </body>

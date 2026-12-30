@@ -1,10 +1,11 @@
 import { createApi } from './api.js';
 import { createDemo } from './demo.js';
 import { layout, systems, brief } from './star-chart.js';
+import { devices, groups, isIn, STATES, WAY, WORN } from './fleet-view.js';
 import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns, reserveText } from './model.js';
 
 const $ = id => document.getElementById(id);
-const KEY = 'control-room.key', PIN = 'control-room.goal';
+const KEY = 'control-room.key', PIN = 'control-room.goal', TAB = 'control-room.tab', LOOK = 'control-room.layers';
 const store = { get: (s, k) => { try { return s.getItem(k); } catch { return null; } }, set: (s, k, v) => { try { v === null ? s.removeItem(k) : s.setItem(k, v); } catch { /* blocked */ } } };
 
 // Everything from the API is text: html`` escapes every value, only nested html`` stays markup.
@@ -26,7 +27,7 @@ const enc = encodeURIComponent;
 
 let local = false; // with the service from control.js running, all data comes from its store
 let api = null, stop = null, S = null, armed = null, timers = [];
-const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], tut: null, msgs: [], log: [], stars: null, sel: new Set(), fold: new Map(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null });
+const fresh = () => ({ me: null, code: null, rep: null, host: null, sys: null, sysState: 'loading', view: null, viewSys: null, loc: null, place: null, devs: [], inv: {}, hist: [], bps: [], tut: null, msgs: [], log: [], stars: null, sel: new Set(), fold: new Map(), link: 'connecting', pin: store.get(localStorage, PIN), route: null, mineRes: 'structural', unread: 0, seenLoc: null, plan: null, ask: null, reply: null });
 
 // --- Loading -------------------------------------------------------------
 async function pages(path, key, max = 6) {
@@ -104,7 +105,7 @@ const BY_EVENT = { mining: ['inv', 'devs'], salvage: ['inv', 'devs'], travel: ['
 function onEvent(e) {
   if (e.event === 'state.stream') { S.link = e.payload.state; if (S.me) drawHead(); return; }
   if (S.log.some(x => x.id === e.id)) return;
-  S.log.unshift(e); S.log.length = Math.min(S.log.length, 60); drawLog();
+  S.log.unshift(e); S.log.length = Math.min(S.log.length, 60); if (tabNow() === 'log') drawLog();
   want('plan', ...(BY_EVENT[(e.category || e.event || '').split('.')[0]] || ['devs']));
 }
 
@@ -124,9 +125,17 @@ const here = () => S.rep && S.rep.location;
 
 const ACT = {
   quiet: () => say(''),
+  unask: () => { S.ask = S.reply = null; drawAnswer(); },
+  layer: v => { off.has(v) ? off.delete(v) : off.add(v); store.set(localStorage, LOOK, [...off].join(',')); draw(); },
+  zoom: v => zoomTo(v === '0' ? 1 : zoom * (v === '+' ? 1.4 : 1 / 1.4)),
+  only: v => { look.only = look.only === v ? null : v; draw(); },
+  by: v => { look.by = v; draw(); },
+  state: v => { look.state = look.state === v ? null : v; draw(); },
+  unfold: v => { const l = v.split(','), all = l.every(k => isOpen(k, false)); for (const k of l) S.fold.set(k, !all); draw(); },
+  chart: v => { location.hash = '/map'; ACT.view(v); },
   leave: () => leave(),
   view: v => {
-    const own = v === starOf(here()) || !v; S.view = own ? null : v; S.viewSys = null; S.route = null; S.shown = null; S.loc = own ? here() : null; draw();
+    const own = v === starOf(here()) || !v; S.view = own ? null : v; S.viewSys = null; S.route = null; S.shown = null; S.loc = own ? here() : null; draw(); centre(v || starOf(here()));
     LOAD.view().then(() => { if (S.view === v && S.viewSys && !S.loc) S.loc = (stations(S.viewSys).find(s => s.belt) || stations(S.viewSys)[0] || {}).code || null; draw(); return LOAD.place(); }).then(draw, fail);
   },
   loc: v => { S.loc = v; S.route = null; draw(); LOAD.place().then(draw, fail); },
@@ -152,7 +161,7 @@ const ACT = {
   near: () => load('stars'),
   ask: v => ask(v),
   yes: () => { const q = S.ask; S.ask = null; if (q) ask(q.text, true); },
-  no: () => { S.ask = null; drawAsk(); }
+  no: () => { S.ask = S.reply = null; drawAnswer(); }
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b || !S) return;
@@ -177,6 +186,10 @@ document.addEventListener('change', e => {
   if (e.target.id === 'mineres') S.mineRes = e.target.value;
   if (e.target.id === 'who') { const m = S.me; S.log = []; Object.assign(S, fresh(), { me: m, code: e.target.value, link: S.link }); start(); }
 });
+
+// The two search fields: a list under the chart's one, a filter for the fleet
+document.addEventListener('input', e => { if (!S) return; if (e.target.id === 'findstar') { look.star = e.target.value.trim(); drawHolds(); drawChart(); } if (e.target.id === 'findfleet') { look.find = e.target.value.trim(); drawFleet(); } });
+$('findstar').addEventListener('keydown', e => { if (e.key !== 'Enter' || !S) return; e.preventDefault(); const [x] = listed(); if (x) ACT.view(x.star); });
 
 // --- Planning ------------------------------------------------------------
 const isHost = d => !!d.hosting_replicant || isShip(d);
@@ -221,13 +234,22 @@ function glyph(s) {
   const [, a, b] = FACE.find(f => f[0].test(s.type)), r = /gas/i.test(s.type) ? 33 : /giant/i.test(s.type) ? 28 : 20;
   return html`<svg viewBox="0 0 90 90"><circle cx="45" cy="45" r="${r}" fill="${a}"/><path d="M45 ${45 - r}a${r} ${r} 0 0 1 0 ${2 * r}a${r * 1.5} ${r * 1.5} 0 0 0 0 ${-2 * r}" fill="${b}"/><circle cx="45" cy="45" r="${r}" fill="none" stroke="var(--ink)" stroke-width="5"/></svg>`;
 }
+// --- Tabs: each shows one thing, the address names the one that is open, and the browser remembers it. What belongs to the plan is only there with the service.
+const TABS = [['map', 'Star map', () => [drawHolds, drawLine, drawPlace, drawStars, drawChart]], ['fleet', 'Fleet', () => [drawFleet]], ['plan', 'Orders', () => [drawNext, drawRecs, drawJobs, drawAuto], true], ['print', 'Printing', () => [drawQueue, drawMake]], ['stock', 'Resources', () => [drawTiles, drawStock, drawSites]], ['log', 'Log', () => [drawTalk, drawLog, drawMail, drawGoal]]];
+const tabs = () => TABS.filter(([, , , plan]) => !plan || S.plan), tabNow = () => { const l = tabs(), k = [location.hash.slice(2), store.get(localStorage, TAB)].find(k => l.some(x => x[0] === k)); return k || 'map'; };
+// Counts that are worth a look, next to the name of the tab
+const tabCount = { plan: () => S.plan.recommendations.length, log: () => S.unread };
+function drawTabs() {
+  const now = tabNow(), stopped = S.plan && (!S.plan.on || S.plan.waiting); put('tabs', html`${tabs().map(([k, t]) => { const n = tabCount[k] ? tabCount[k]() : 0; return html`<a href="#/${k}" ${k === now ? html`aria-current="page"` : ''}>${t}${k === 'plan' && stopped ? html` <b class="n stop">${S.plan.on ? 'waits' : 'paused'}</b>` : n ? html` <b class="n">${n}</b>` : ''}</a>`; })}`);
+  for (const el of document.querySelectorAll('.tab')) el.hidden = el.dataset.tab !== now;
+}
+addEventListener('hashchange', () => { if (!S || !S.me) return; const k = location.hash.slice(2); if (TABS.some(x => x[0] === k)) store.set(localStorage, TAB, k); point(null); scrollTo(0, 0); draw(); });
 function drawHead() {
   const m = S.me, r = S.rep || {}, reps = m.replicants || [];
-  put('head', html`<strong>Control Room</strong>
-    ${reps.length > 1 ? html`<select id="who" aria-label="Replicant">${reps.map(x => html`<option value="${x.replicant_code}" ${x.replicant_code === S.code ? html`selected` : ''}>${x.name}</option>`)}</select>` : html`<span class="stat"><b>${r.name || m.name}</b></span>`}
-    <span class="stat">${r.travel ? html`travelling, ${left(r.travel.arrives_at)}` : html`at <b>${r.location || 'unknown'}</b>`}${S.host && S.host.device_type !== 'heaven_vessel' ? ', in a ' + home_() : ''}</span>
+  put('who_', html`${reps.length > 1 ? html`<select id="who" aria-label="Replicant">${reps.map(x => html`<option value="${x.replicant_code}" ${x.replicant_code === S.code ? html`selected` : ''}>${x.name}</option>`)}</select>` : html`<span class="stat"><b>${r.name || m.name}</b></span>`}
+    <span class="stat">${r.travel ? html`to <b>${r.travel.destination}</b>, ${left(r.travel.arrives_at)}` : html`at <b>${r.location || 'unknown'}</b>`}${S.host && S.host.device_type !== 'heaven_vessel' ? ', in a ' + home_() : ''}</span>
     <span class="stat"><b>${num(m.experience_points_total || 0)}</b> XP</span>
-    <span class="end"><span class="stat"><i class="dot ${S.link === 'live' ? '' : 'off'}"></i>${api.demo ? 'Practice mode' : S.link === 'live' ? 'Live' : S.link}</span>${api.local ? '' : btn('leave', '', api.demo ? 'Exit' : 'Sign out')}</span>`);
+    <span class="stat"><i class="dot ${S.link === 'live' ? '' : 'off'}"></i>${api.demo ? 'Practice mode' : S.link === 'live' ? 'Live' : S.link}</span>${api.local ? '' : btn('leave', '', api.demo ? 'Exit' : 'Sign out')}`); tick();
 }
 // What the plan knows about each system, once per plan
 let known = { plan: null, map: new Map() }; const about = () => { if (known.plan !== S.plan) known = { plan: S.plan, map: systems(S.plan) }; return known.map; };
@@ -251,37 +273,68 @@ function drawSum() {
   const p = S.plan || {}, l = [...about().values()], holds = l.filter(x => x.hold && !x.hold.planned), add = f => l.reduce((n, x) => n + f(x), 0), drones = add(x => x.hold && x.hold.miner ? x.hold.miner.count : 0), n = add(x => x.requests.length), k = (p.diverts || []).length, stat = (v, t) => html`<span><b>${v}</b> ${t}</span>`;
   put('sum', holds.length ? html`${stat(holds.length, holds.length === 1 ? 'foothold' : 'footholds')}${stat(add(x => x.hold && x.hold.miner ? x.hold.miner.atWork : 0) + ' of ' + drones, 'Mining Drones at work')}${stat(add(x => x.sites), 'open sites')}${stat(add(x => x.searching), 'searches')}${k ? stat(k, k === 1 ? 'asteroid to divert' : 'asteroids to divert') : ''}${n ? stat(n, n === 1 ? 'request for help' : 'requests for help') : ''}` : html``);
 }
-// All systems with an FTL Relay of ours or a running System Hub, plus the base and what is being set up: one line each
-function drawHolds() {
-  const l = (S.plan || {}).footholds || []; $('holds').hidden = !l.length; if (!l.length) return; const sel = S.view || starOf(here());
-  put('holds', html`<h2>Footholds</h2><div class="holds">${l.map(h => { const x = about().get(h.star), text = brief(x, until) || (h.quiet ? 'small crew' : ''); return html`<button class="hold" data-a="view" data-v="${h.star}" data-star="${h.star}" aria-pressed="${sel === h.star}" aria-label="${h.star}, ${facts(h.star).what}. ${plain(facts(h.star).lines)}"><svg viewBox="0 0 20 20" aria-hidden="true">${disc(h, 10, 10, 8.5)}</svg><b>${h.star}</b>${h.base ? html`<i>base</i>` : ''}<small class="${x.asteroids.length || x.requests.length ? 'now' : ''}">${text}</small></button>`; })}</div>`);
+// What the chart and the list next to it show. off: layers that are switched off, kept in the browser
+const off = new Set((store.get(localStorage, LOOK) || '').split(',').filter(Boolean)), look = { star: '', only: null, by: 'system', find: '', state: null };
+const LAYERS = [['links', 'Relay links'], ['traffic', 'Flights'], ['looks', 'Observatories'], ['unseen', 'Other stars'], ['notes', 'Details']];
+const ONLY = [['asteroid', 'Asteroid', x => x.asteroids.length], ['request', 'Request', x => x.requests.length], ['idle', 'Idle miners', x => x.hold && x.hold.miner && x.hold.miner.count > x.hold.miner.atWork], ['closed', 'No open site', x => x.hold && !x.hold.planned && !x.sites]];
+const only = () => (ONLY.find(([k]) => k === look.only) || [])[2];
+// All systems with an FTL Relay of ours or a running System Hub, plus the base and what is being set up, one line each. A search also finds other stars.
+function listed() {
+  const l = about(), q = look.star.toUpperCase(), f = only(), holds = ((S.plan || {}).footholds || []).filter(h => h.star.includes(q) && (!f || f(l.get(h.star))));
+  return [...holds, ...(q && !f ? (((S.plan || {}).chart || {}).stars || []).filter(x => x.star.includes(q) && !(l.get(x.star) || {}).hold).map(x => ({ star: x.star, other: true, explored: x.explored, ly: x.ly })) : [])];
 }
-// Star chart: a large station for every foothold, with its Mining Drones and below the name what matters most there. A click shows the system below.
-let drawn = { key: null, m: null };
+function drawHolds() {
+  const all = (S.plan || {}).footholds || [], l = listed(), sel = S.view || starOf(here()), n = f => all.filter(h => f(about().get(h.star))).length;
+  put('holds', html`<h2>Footholds <small>${l.length === all.length ? all.length : l.length + ' of ' + all.length}</small></h2><div class="row chips">${ONLY.map(([k, t, f]) => { const m = n(f); return m || look.only === k ? html`<button class="tog" data-a="only" data-v="${k}" aria-pressed="${look.only === k}">${t} <b>${m}</b></button>` : ''; })}</div>
+    <div class="holds">${l.map(h => { if (h.other) return html`<button class="hold" data-a="view" data-v="${h.star}" data-star="${h.star}" ${h.explored ? '' : html`disabled`}><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="${h.explored ? 'seen' : 'unseen'}" cx="10" cy="10" r="4"/></svg><span>${h.star}</span><small>${h.explored ? 'no foothold' : 'not explored'}${h.ly ? ', ' + num(h.ly) + ' ly' : ''}</small></button>`; const x = about().get(h.star), text = brief(x, until) || (h.quiet ? 'small crew' : ''); return html`<button class="hold" data-a="view" data-v="${h.star}" data-star="${h.star}" aria-pressed="${sel === h.star}" aria-label="${h.star}, ${facts(h.star).what}. ${plain(facts(h.star).lines)}"><svg viewBox="0 0 20 20" aria-hidden="true">${disc(h, 10, 10, 8.5)}</svg><span>${h.star}${h.base ? html` <i>base</i>` : ''}</span><small class="${x && (x.asteroids.length || x.requests.length) ? 'now' : ''}">${text}</small></button>`; })}${l.length ? '' : html`<p><small>Nothing matches.</small></p>`}</div>`);
+  const fly = [...((S.plan || {}).chart || {}).traffic || []].sort((a, b) => a.end - b.end), ships = (((S.plan || {}).chart || {}).vessels || []).filter(v => v.from); $('flights').hidden = !fly.length && !ships.length;
+  put('flights', html`<h2>On the way <small>${fly.length + ships.length}</small></h2><div class="ways">${ships.map(v => html`<p data-star="${v.to}"><b>${v.name}</b> to ${v.to} <small>${until(v.end)}</small></p>`)}${fly.map(v => html`<p data-star="${v.to}">${typeName(v.type)} to ${v.to} <small>${until(v.end)}${v.load ? ', with ' + v.load : ', empty'}</small></p>`)}</div>`);
+}
+// Star chart: a large station for every foothold, with its Mining Drones and below the name what matters most there. A click shows the system below. It fills the window, and enlarged there is room for more names.
+let drawn = { key: null, m: null }, zoom = 1, dragged = false;
 function drawChart() {
-  const c = (S.plan || {}).chart; $('chart').hidden = !c || !c.stars.length; $('overview').hidden = $('holds').hidden && $('chart').hidden; if ($('chart').hidden) return;
-  const width = Math.max(300, Math.round($('sky').clientWidth) || 700), small = width < 560, height = Math.round(small ? width * 1.35 : Math.min(660, Math.max(480, width * .84))), l = about(), stars = c.stars.map(x => ({ ...x, kind: x.kind || ((l.get(x.star) || {}).hold ? 'planned' : null), sub: small ? '' : brief(l.get(x.star), until) }));
-  const now = Math.floor(Date.now() / 20000) * 20000, key = JSON.stringify([stars, c.links, c.vessels, c.searches, c.observatories, width, c.vessels.some(v => v.from) ? now : 0]); if (drawn.key !== key) drawn = { key, m: layout({ ...c, stars }, { width, height, now, small, margin: small ? 16 : 26 }) };
-  const m = drawn.m, sel = S.view || starOf(here()), n = v => Math.round(v * 10) / 10;
-  $('sky').classList.toggle('small', small); put('sky', html`<svg viewBox="0 0 ${m.width} ${m.height}" role="group" aria-label="Star chart with your footholds, seen from outside">
+  const c = (S.plan || {}).chart; $('chart').hidden = $('side').hidden = $('overview').hidden = !c || !c.stars.length; if ($('chart').hidden || !$('chart').clientWidth) return;
+  put('layers', html`${LAYERS.map(([k, t]) => html`<button class="tog" data-a="layer" data-v="${k}" aria-pressed="${!off.has(k)}">${t}</button>`)}<span class="row zoom">${btn('zoom', '-', '−', { off: zoom <= 1 })}${btn('zoom', '0', Math.round(zoom * 100) + '%', { off: zoom === 1 })}${btn('zoom', '+', '+', { off: zoom >= 4 })}</span>`);
+  const seen = Math.max(300, Math.round($('chart').clientWidth - 32)), small = seen < 560, tall = Math.round(small ? seen * 1.35 : Math.min(1100, Math.max(440, innerHeight - $('head').offsetHeight - $('menu').offsetHeight - 285))), width = Math.round(seen * zoom), height = Math.round(tall * zoom), l = about(); // room for the system map below it, always the same, so that the stars stay put when one is selected
+  const f = only(), q = look.star.toUpperCase(), hit = x => (!f || (l.get(x.star) && f(l.get(x.star)))) && (!q || x.star.includes(q)), stars = c.stars.filter(x => !off.has('unseen') || x.kind || (l.get(x.star) || {}).hold || (q && x.star.includes(q))).map(x => ({ ...x, kind: x.kind || ((l.get(x.star) || {}).hold ? 'planned' : null), sub: small || off.has('notes') ? '' : brief(l.get(x.star), until) }));
+  const now = Math.floor(Date.now() / 20000) * 20000, show = { stars, links: off.has('links') ? [] : c.links, vessels: c.vessels, traffic: off.has('traffic') ? [] : c.traffic || [], searches: off.has('looks') ? [] : c.searches, observatories: off.has('looks') ? [] : c.observatories }, key = JSON.stringify([show, width, height, show.traffic.length || c.vessels.some(v => v.from) ? now : 0]); if (drawn.key !== key) drawn = { key, m: layout(show, { width, height, now, small, margin: small ? 16 : 26 }) };
+  const m = drawn.m, sel = S.view || starOf(here()), n = v => Math.round(v * 10) / 10, sky = $('sky'); if (!m) return;
+  sky.classList.toggle('small', small); sky.classList.toggle('large', zoom > 1); sky.style.height = tall + 'px'; put('sky', html`<svg viewBox="0 0 ${m.width} ${m.height}" width="${m.width}" height="${m.height}" role="group" aria-label="Star chart with your footholds, seen from outside">
     ${m.links.map(l => html`<line class="link" x1="${n(l.x1)}" y1="${n(l.y1)}" x2="${n(l.x2)}" y2="${n(l.y2)}"/>`)}
+    ${m.traffic.map(v => html`<line class="lane" x1="${n(v.x)}" y1="${n(v.y)}" x2="${n(v.x2)}" y2="${n(v.y2)}"/>`)}
     ${m.vessels.filter(v => !v.star).map(v => html`<line class="way" x1="${n(v.x1)}" y1="${n(v.y1)}" x2="${n(v.x2)}" y2="${n(v.y2)}"/>`)}
     ${m.searches.map(q => html`<g class="look"><line x1="${n(q.x1)}" y1="${n(q.y1)}" x2="${n(q.x2)}" y2="${n(q.y2)}"/><path d="M0 0l-9 -5v10z" transform="translate(${n(q.x2)} ${n(q.y2)}) rotate(${n(q.angle)})"/></g>`)}
-    ${m.stars.map(x => { const i = l.get(x.star), h = i && i.hold, px = n(x.x), py = n(x.y), f = h ? null : facts(x.star); return html`<g class="spot ${h ? 'big' : ''}" data-star="${x.star}" ${x.explored ? html`data-a="view" data-v="${x.star}"` : ''} ${h ? html`aria-hidden="true"` : html`${x.explored ? html`role="button" tabindex="0" aria-pressed="${sel === x.star}"` : html`role="img"`} aria-label="${x.star}, ${f.what}. ${plain(f.lines)}"`}><circle class="aim" cx="${px}" cy="${py}" r="${x.r + 6}"/>
+    ${m.stars.map(x => { const i = l.get(x.star), h = i && i.hold, px = n(x.x), py = n(x.y), f = h ? null : facts(x.star); return html`<g class="spot ${h ? 'big' : ''} ${hit(x) ? '' : 'faint'}" data-star="${x.star}" ${x.explored ? html`data-a="view" data-v="${x.star}"` : ''} ${h ? html`aria-hidden="true"` : html`${x.explored ? html`role="button" tabindex="0" aria-pressed="${sel === x.star}"` : html`role="img"`} aria-label="${x.star}, ${f.what}. ${plain(f.lines)}"`}><circle class="aim" cx="${px}" cy="${py}" r="${x.r + 6}"/>
       ${x.kind === 'base' ? html`<circle class="home" cx="${px}" cy="${py}" r="${x.ring}"/>` : ''}${h ? disc(h, px, py, x.r) : html`<circle class="${x.explored ? 'seen' : 'unseen'}" cx="${px}" cy="${py}" r="${x.r}"/>`}${badge(i, n(x.x + x.r * .85), n(x.y - x.r * .85))}
       <rect class="${sel === x.star ? 'sel' : ''}" x="${n(x.label.x - 3)}" y="${n(x.label.y - 1)}" width="${n(x.label.w + 6)}" height="15" rx="3"/><text class="${sel === x.star ? 'name sel' : 'name'}" x="${n(x.label.tx)}" y="${n(x.label.ty)}" text-anchor="${x.label.anchor}">${x.star}</text>${x.sub ? html`<text class="sub" x="${n(x.label.tx)}" y="${n(x.label.ty + 12)}" text-anchor="${x.label.anchor}">${x.sub}</text>` : ''}</g>`; })}
-    ${m.vessels.map(v => html`<g>${v.star ? '' : html`<circle class="sign" cx="${n(v.x)}" cy="${n(v.y)}" r="4"/>`}<rect class="${v.scope ? 'scope' : 'sign'}" x="${n(v.box.x)}" y="${n(v.box.y)}" width="${n(v.box.w)}" height="15" rx="3"/><text class="tag" x="${n(v.box.x + v.box.w / 2)}" y="${n(v.box.y + 11.5)}" text-anchor="middle">${v.text}</text></g>`)}</svg>
-    <p class="legend"><span><svg viewBox="0 0 20 20">${disc({ miner: { count: 3, atWork: 2 } }, 10, 10, 8.5)}</svg>foothold with its Mining Drones, yellow: how many of them are mining</span><span><svg viewBox="0 0 20 20">${badge({ asteroids: [1], requests: [] }, 10, 10)}</svg>asteroid coming</span><span><svg viewBox="0 0 20 20">${badge({ asteroids: [], requests: [1] }, 10, 10)}</svg>request for help</span><span><svg viewBox="0 0 20 20"><circle class="seen" cx="10" cy="10" r="4"/></svg>no foothold</span>${m.stars.some(x => !x.explored) ? html`<span><svg viewBox="0 0 20 20"><circle class="unseen" cx="10" cy="10" r="4"/></svg>not explored</span>` : ''}<span><svg viewBox="0 0 20 20"><line class="link" x1="1" y1="10" x2="19" y2="10"/></svg>relay link</span>${m.searches.length ? html`<span><svg viewBox="0 0 20 20" class="look"><line x1="1" y1="10" x2="19" y2="10"/></svg>${m.searches.length > 1 ? 'Observatories look there, the first until ' : 'an Observatory looks there until '}${clock(Math.min(...m.searches.map(q => q.until)))}</span>` : ''}</p>`);
+    ${m.traffic.map(v => html`<path class="ferry ${v.load ? '' : 'void'}" d="M7 0l-11 -5.5v11z" transform="translate(${n(v.x)} ${n(v.y)}) rotate(${n(v.angle)})"><title>${typeName(v.type)} ${v.code} to ${v.goal}, ${until(v.end)}${v.load ? ', with ' + v.load : ', empty'}</title></path>`)}
+    ${m.vessels.map(v => html`<g>${v.star ? '' : html`<circle class="sign" cx="${n(v.x)}" cy="${n(v.y)}" r="4"/>`}<rect class="${v.scope ? 'scope' : 'sign'}" x="${n(v.box.x)}" y="${n(v.box.y)}" width="${n(v.box.w)}" height="15" rx="3"/><text class="tag" x="${n(v.box.x + v.box.w / 2)}" y="${n(v.box.y + 11.5)}" text-anchor="middle">${v.text}</text></g>`)}</svg>`);
+  const key_ = (svg, t) => html`<span><svg viewBox="0 0 20 20">${svg}</svg>${t}</span>`;
+  put('legend', html`<p class="legend">${key_(disc({ miner: { count: 3, atWork: 2 } }, 10, 10, 8.5), 'foothold with its Mining Drones, yellow: how many are mining')}${key_(badge({ asteroids: [1], requests: [] }, 10, 10), 'asteroid coming')}${key_(badge({ asteroids: [], requests: [1] }, 10, 10), 'request for help')}${off.has('unseen') ? '' : html`${key_(html`<circle class="seen" cx="10" cy="10" r="4"/>`, 'no foothold')}${m.stars.some(x => !x.explored) ? key_(html`<circle class="unseen" cx="10" cy="10" r="4"/>`, 'not explored') : ''}`}${off.has('links') ? '' : key_(html`<line class="link" x1="1" y1="10" x2="19" y2="10"/>`, 'relay link')}${m.traffic.length ? html`${key_(html`<path class="ferry" d="M17 10l-13 -6v12z"/>`, 'loaded flight')}${key_(html`<path class="ferry void" d="M17 10l-13 -6v12z"/>`, 'empty flight')}` : ''}${m.searches.length ? html`<span><svg viewBox="0 0 20 20" class="look"><line x1="1" y1="10" x2="19" y2="10"/></svg>${m.searches.length > 1 ? 'Observatories look there, the first until ' : 'an Observatory looks there until '}${clock(Math.min(...m.searches.map(q => q.until)))}</span>` : ''}</p>`);
   point(S.hot);
 }
+// Larger or smaller around the middle of what is seen
+function zoomTo(z) {
+  z = Math.min(4, Math.max(1, z)); if (z < 1.05) z = 1; if (!S || z === zoom) return; const sky = $('sky'), k = z / zoom, x = (sky.scrollLeft + sky.clientWidth / 2) * k, y = (sky.scrollTop + sky.clientHeight / 2) * k; zoom = z; drawChart(); sky.scrollLeft = x - sky.clientWidth / 2; sky.scrollTop = y - sky.clientHeight / 2; point(null);
+}
+// Enlarged: brings a star that was chosen from the list into view
+function centre(star) { const x = zoom > 1 && drawn.m && drawn.m.stars.find(q => q.star === star), sky = $('sky'); if (x && (x.x < sky.scrollLeft + 40 || x.x > sky.scrollLeft + sky.clientWidth - 40 || x.y < sky.scrollTop + 40 || x.y > sky.scrollTop + sky.clientHeight - 40)) { sky.scrollLeft = x.x - sky.clientWidth / 2; sky.scrollTop = x.y - sky.clientHeight / 2; } }
+$('sky').addEventListener('wheel', e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); zoomTo(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+$('sky').addEventListener('pointerdown', e => { // enlarged, the chart is moved by dragging
+  dragged = false; if (zoom === 1 || e.button || e.pointerType === 'touch') return; const sky = $('sky'), x = e.clientX, y = e.clientY, sx = sky.scrollLeft, sy = sky.scrollTop;
+  const go = q => { if (!dragged && Math.hypot(q.clientX - x, q.clientY - y) < 5) return; dragged = true; sky.classList.add('drag'); sky.scrollLeft = sx - (q.clientX - x); sky.scrollTop = sy - (q.clientY - y); }, end = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); sky.classList.remove('drag'); };
+  addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+});
+$('sky').addEventListener('click', e => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true);
 // The box on the chart with everything about the system someone points at
 function point(star) {
   S.hot = star || null; for (const el of document.querySelectorAll('#overview [data-star]')) el.classList.toggle('hot', el.dataset.star === star);
   const tip = $('tip'), x = star && drawn.m && !$('chart').hidden && drawn.m.stars.find(q => q.star === star); tip.hidden = !x; if (!x) return;
   const f = facts(star); tip.innerHTML = html`<b>${star}</b> <small>${f.what}</small>${f.lines.map(q => html`<p>${q}</p>`)}`.s;
-  const w = tip.offsetWidth, h = tip.offsetHeight, W = $('sky').clientWidth, k = W / drawn.m.width, px = x.x * k, py = x.y * k; tip.style.left = Math.max(0, Math.min(W - w, px + 18 + w > W ? px - w - 18 : px + 18)) + 'px'; tip.style.top = Math.max(0, Math.min(drawn.m.height * k - h, py - 12)) + 'px';
+  const sky = $('sky'), w = tip.offsetWidth, h = tip.offsetHeight, W = sky.clientWidth, px = Math.min(W, Math.max(0, x.x - sky.scrollLeft)), py = Math.min(sky.clientHeight, Math.max(0, x.y - sky.scrollTop)); tip.style.left = sky.offsetLeft + Math.max(0, Math.min(W - w, px + 18 + w > W ? px - w - 18 : px + 18)) + 'px'; tip.style.top = sky.offsetTop + Math.max(0, Math.min(sky.clientHeight - h, py - 12)) + 'px';
 }
-new ResizeObserver(() => { if (S && S.me && S.plan && Math.abs($('sky').clientWidth - ((drawn.m || {}).width || 0)) > 1) drawChart(); }).observe($('chart'));
+let size = ''; new ResizeObserver(() => { const now = $('chart').clientWidth + ' ' + innerHeight; if (S && S.me && S.plan && !$('chart').hidden && now !== size) { size = now; drawChart(); } }).observe($('overview')); addEventListener('resize', () => { if (S && S.me && S.plan && tabNow() === 'map') drawChart(); });
+new ResizeObserver(() => document.documentElement.style.setProperty('--bar', $('bar').offsetHeight + 'px')).observe($('bar')); // what sticks below the bar needs its height
 function drawLine() {
   const sys = mapSystem(), st = stations(sys), r = S.rep || {}, t = r.travel, present = x => stationOf(st, x) >= 0, back = S.view ? btn('view', '', 'Back to your vessel', { c: 'link' }) : '';
   if (S.view && !st.length) { put('line', html`<div class="top"><h2>${S.view}</h2>${back}</div><div class="track"><p>Loading the system map.</p></div>`); return; }
@@ -322,25 +375,25 @@ function devState(d) {
 }
 // One line: what it is doing now, and behind it what the plan has in mind next
 const job = j => html`${j.now.text}${j.now.until ? html`, until ${when(j.now.until, j.now.approx)}` : ''}${j.afterwards.map(q => html`<small>then ${q.text}${q.start ? html` ${when(q.start, q.approx)}` : q.to ? ' after ' + q.to : ''}</small>`)}`;
-const worn = n => n < 100 ? html`<em>${Math.floor(n)}%</em>` : html`<em></em>`;
-// What a kind of device is up to, in a few words: “18 mining, 6 idle”
-const DOING = [[/^mining/i, 'mining'], [/^search/i, 'searching'], [/^scan/i, 'scanning'], [/^keeps site/i, 'keeping sites open'], [/^keeps other/i, 'warding'], [/^out of/i, 'out of range'], [/^travel/i, 'travelling'], [/^print/i, 'printing'], [/^repair/i, 'repairing'], [/^coordinat/i, 'on patrol'], [/^relay/i, 'relaying'], [/^warding/i, 'warding'], [/^divert/i, 'pushing asteroids'], [/^monitor/i, 'monitoring'], [/^on board/i, 'on board'], [/^reserved/i, 'reserved'], [/^idle/i, 'idle']];
+const worn = n => n < 100 ? html`<em class="${n < WORN ? 'low' : ''}">${Math.floor(n)}%</em>` : html`<em></em>`;
+// Every device once, sorted by system or by kind. A filter opens what it finds. Only those of the replicant on show can be ticked, the others say whose they are.
 function drawFleet() {
-  const plan = Object.fromEntries(((S.plan || {}).devices || []).map(d => [d.code, d])), more = Object.values(plan).filter(j => !S.devs.some(d => d.device_code === j.code));
-  const what = d => { const j = plan[d.device_code], t = j ? job(j) : devState(d); return html`${t}${d.location && !(t instanceof Raw ? t.s : t).includes(d.location) && !d.stowed_in_device_code ? html` <small>at ${d.location}</small>` : ''}`; };
-  const g = {}, of = t => g[t] ||= { own: [], others: [] }; for (const d of S.devs) of(d.device_type).own.push(d); for (const j of more) of(j.type).others.push(j);
-  const doing = x => { const n = {}; for (const t of [...x.own.map(d => plan[d.device_code] ? plan[d.device_code].now.text : words(d.status)), ...x.others.map(j => j.now.text)]) { const k = (DOING.find(([re]) => re.test(t)) || [0, 'other'])[1]; n[k] = (n[k] || 0) + 1; } return Object.entries(n).sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]).map(([k, v]) => v + ' ' + k).join(', '); };
-  const tired = x => [...x.own.map(d => d.operational_capacity), ...x.others.map(j => j.capacity)].filter(n => n < 60).length;
-  const sel = chosen(), can = [...new Set(sel.flatMap(commands))], simple = can.filter(c => SIMPLE.has(c)), other = can.filter(c => !SIMPLE.has(c) && !['start_mining', 'retarget', 'travel', ...(others().length ? ['change_owner'] : [])].includes(c)), all = S.devs.length + more.length;
-  put('fleet', html`<div class="row between"><h2>Fleet</h2><small>${counted(all, 'device')}${more.length ? ', ' + S.devs.length + ' of them of ' + ((S.rep || {}).name || 'this replicant') : ''}. Open a kind to see each one, tick devices to give them commands.</small></div>
-    ${sel.length ? html`<div class="box"><div class="row between"><b>${sel.length} selected</b>${btn('none', '', 'Clear selection', { c: 'link' })}</div>
+  const all = devices(S.devs, (S.plan || {}).devices), base = (S.plan || {}).place ? starOf(S.plan.place) : starOf(here()), l = groups(all, { ...look, base }), narrow = !!(look.find || look.state), key = g => (narrow ? 'found-' : look.by + '-') + g.key, shown = l.reduce((n, g) => n + g.list.length, 0);
+  put('fleetby', html`${[['system', 'By system'], ['kind', 'By kind']].map(([k, t]) => html`<button class="tog" data-a="by" data-v="${k}" aria-pressed="${look.by === k}">${t}</button>`)}`);
+  put('fleetstates', html`${STATES.map(([k, t]) => { const n = all.filter(x => isIn(x, k)).length; return n || look.state === k ? html`<button class="tog" data-a="state" data-v="${k}" aria-pressed="${look.state === k}">${t.replace(/^./, c => c.toUpperCase())} <b>${n}</b></button>` : ''; })}`);
+  const sel = chosen(), can = [...new Set(sel.flatMap(commands))], simple = can.filter(c => SIMPLE.has(c)), other = can.filter(c => !SIMPLE.has(c) && !['start_mining', 'retarget', 'travel', ...(others().length ? ['change_owner'] : [])].includes(c)); $('orders').hidden = !sel.length;
+  put('orders', sel.length ? html`<div class="row between"><b>${sel.length} selected</b>${btn('none', '', 'Clear selection', { c: 'link' })}</div>
       ${can.includes('start_mining') || can.includes('retarget') ? html`<div class="row"><select id="mineres" aria-label="Resource">${RES.map(r => html`<option value="${r}" ${r === S.mineRes ? html`selected` : ''}>${RES_NAME[r]}</option>`)}</select>${btn('mine', '', 'Start mining', { c: 'main' })}</div>` : ''}
       ${can.includes('travel') ? html`<div class="row"><input id="sendto" list="dests" value="${S.loc || ''}" aria-label="Destination"><datalist id="dests">${stations(mapSystem()).map(s => html`<option value="${s.code}">`)}</datalist>${btn('send', '', 'Travel')}</div>` : ''}
       <div class="row">${simple.map(c => btn('cmd', c, words(c), { c: c === 'decommission' ? 'warn' : '', sure: RISKY.has(c) || (c !== 'scan' && sel.some(d => d.device_type === 'system_ward')) }))}</div>
       ${others().length ? html`<div class="row">${others().length > 1 ? html`<select id="giveto" aria-label="New owner">${others().map(r => html`<option value="${r.replicant_code}">${r.name}</option>`)}</select>` : ''}${btn('give', others()[0].replicant_code, others().length > 1 ? 'Hand over' : 'Hand over to ' + others()[0].name, { sure: 1 })}</div>` : ''}
-      ${other.length ? html`<small>Also available as a direct API call: ${other.join(', ')}</small>` : ''}</div>` : all ? '' : html`<p>No devices yet.</p>`}
-    <div class="types">${Object.entries(g).sort(([a, x], [b, y]) => y.own.length + y.others.length - x.own.length - x.others.length || a.localeCompare(b)).map(([t, x]) => fold('type-' + t, html`<b>${typeName(t)}</b> <b class="n">${x.own.length + x.others.length}</b> <small>${doing(x)}${tired(x) ? html`, <em>${tired(x)} worn</em>` : ''}</small>`, () => html`${x.own.length > 1 ? btn('all', x.own.map(d => d.device_code).join(','), x.own.every(d => S.sel.has(d.device_code)) ? 'Select none' : 'Select all ' + x.own.length, { c: 'link' }) : ''}
-      ${x.own.map(d => html`<label class="dev"><input type="checkbox" data-dev="${d.device_code}" ${S.sel.has(d.device_code) ? html`checked` : ''}><code>${d.device_code}</code><span>${what(d)}</span>${worn(d.operational_capacity)}</label>`)}${x.others.map(j => html`<div class="dev"><i></i><code>${j.code}</code><span>${job(j)}${j.at && !j.now.text.includes(j.at) ? html` <small>at ${j.at}</small>` : ''}${j.from ? html` <small>${j.from}</small>` : ''}</span>${worn(j.capacity)}</div>`)}`, all <= 12))}</div>`);
+      ${other.length ? html`<small>Also available as a direct API call: ${other.join(', ')}</small>` : ''}` : html``);
+  const line = (x, g) => { const t = x.j ? job(x.j) : devState(x.d), said = t instanceof Raw ? t.s : t, spot = x.at && !said.includes(x.at) && !x.aboard ? html` <small>at ${look.by === 'system' && x.at.startsWith(g.key + '-') ? x.at.slice(g.key.length + 1) : x.at}</small>` : '', what = html`<code>${x.code}</code><span>${look.by === 'system' ? html`<b>${typeName(x.type)}</b> ` : ''}${t}${spot}${x.carrier && !x.depth ? html` <small>in ${typeName(x.carrier.type)} ${x.aboard}</small>` : ''}${x.from && x.from !== (S.rep || {}).name ? html` <small>${x.from}</small>` : ''}</span>${worn(x.capacity)}`, deep = x.depth ? html`style="padding-left:${x.depth * 18}px"` : '';
+    return x.d ? html`<label class="dev" ${deep}><input type="checkbox" data-dev="${x.code}" ${S.sel.has(x.code) ? html`checked` : ''}>${what}</label>` : html`<div class="dev" ${deep}><i></i>${what}</div>`; };
+  const keys = l.map(key), open = keys.length && keys.every(k => isOpen(k, narrow));
+  put('fleet', html`<div class="row between"><h2>Fleet <small>${shown === all.length ? counted(all.length, 'device') : shown + ' of ' + counted(all.length, 'device')}${look.by === 'system' ? ' in ' + counted(l.filter(g => g.key !== WAY && g.key !== 'Unknown').length, 'system') : ', ' + counted(l.length, 'kind')}</small></h2>${narrow || !l.length ? '' : btn('unfold', keys.join(','), open ? 'Close all' : 'Open all', { c: 'link' })}</div>
+    ${all.length ? l.length ? '' : html`<p>Nothing matches.</p>` : html`<p>No devices yet.</p>`}
+    <div class="types">${l.map(g => { const mine = g.list.filter(x => x.d); return fold(key(g), html`<b>${g.title}</b> <b class="n">${g.list.length}</b> <small>${g.text}${g.worn ? html`, <em>${g.worn} worn</em>` : ''}</small>`, () => html`${narrow && mine.length < 2 ? '' : html`<div class="row links">${mine.length > 1 ? btn('all', mine.map(x => x.code).join(','), mine.every(x => S.sel.has(x.code)) ? 'Select none' : 'Select all ' + mine.length + (mine.length < g.list.length ? ' of ' + (S.rep || {}).name : ''), { c: 'link' }) : ''}${!narrow && look.by === 'system' && about().has(g.key) ? btn('chart', g.key, 'Show on the star map', { c: 'link' }) : ''}</div>`}${g.list.map(x => line(x, g))}`, narrow || all.length <= 12); })}</div>`);
 }
 function drawMake() {
   // While your vessel travels, the stock at the base counts: that is where it prints again
@@ -360,19 +413,26 @@ function drawMake() {
     ${list.length ? html`<div class="scrolly"><table>${heads('Blueprint', html`<th>Time</th><th></th>`)}<tbody>${amounts('In stock', stock)}${total(all) > total(stock) ? amounts('In stock everywhere', all) : ''}${list.map(row)}</tbody></table></div>` : html`<p>No blueprints yet.</p>`}`);
 }
 const heads = (first, more = '') => html`<thead><tr><th>${first}</th>${RES.map(r => html`<th>${RES_NAME[r]}</th>`)}${more}</tr></thead>`;
-function drawSites() {
+// The stock at the base at a glance, and what the print list still lacks
+function drawTiles() {
+  const base = (S.plan && S.plan.place) || here(), m = S.inv[base] || {}, need = ((S.plan || {}).deposits || {}).missing || {}, all = everywhere(S.inv); $('tiles').hidden = !base;
+  put('tiles', html`${RES.map(r => html`<div class="tile"><small>${RES_NAME[r]}</small><b>${num(Math.floor(m[r] || 0))}</b><small class="${need[r] > 0 ? 'err' : ''}">${need[r] > 0 ? num(Math.ceil(need[r])) + ' missing' : (all[r] || 0) - (m[r] || 0) >= 1 ? '+ ' + num(Math.floor((all[r] || 0) - (m[r] || 0))) + ' elsewhere' : ''}</small></div>`)}<div class="tile"><small>At ${base || 'your place'}</small><b>${num(Math.floor(total(m)))}</b><small>in total</small></div>`);
+}
+function drawStock() { drawStockAndSites('stock'); }
+function drawSites() { drawStockAndSites('sites'); }
+function drawStockAndSites(part) {
   const v = (S.plan || {}).deposits, base = (S.plan && S.plan.place) || here(), rate = here() && rates(S.hist, here()), cells = (m, no = () => false) => RES.map(r => html`<td class="${no(r) ? 'no' : ''}">${m[r] ? num(Math.floor(m[r])) : ''}</td>`), sum = l => l.reduce((a, m) => { for (const r in m) a[r] = (a[r] || 0) + m[r]; return a; }, {});
   const stock = Object.entries(S.inv).filter(([, m]) => RES.some(r => m[r] >= 1)).sort(([a], [b]) => (b === base) - (a === base) || a.localeCompare(b));
   const places = v ? v.places : ((S.place || {}).resource_sites || []).length ? [{ place: S.loc, minedBy: {}, sites: S.place.resource_sites.map(x => ({ name: x.name || x.designation, rest: x.resources_remaining_pct || {}, percent: true })) }] : [], left_ = sum(places.flatMap(o => o.sites).filter(x => !x.percent).map(x => x.rest)), need = v ? v.missing : {}, n = places.reduce((a, o) => a + o.sites.length, 0);
   const about = o => [...Object.entries(o.minedBy).map(([r, k]) => k + ' mining ' + RES_NAME[r]), o.searching ? o.searching + ' searching' : '', o.asOf && Date.now() - o.asOf > 900000 ? 'as of ' + clock(o.asOf) : ''].filter(Boolean).join(', ');
   const [own, far] = [stock.filter(([l]) => l === base), stock.filter(([l]) => l !== base)], open = places.filter(o => o.sites.length), shut = places.filter(o => !o.sites.length), hunting = shut.filter(o => o.searching), line = ([l, m]) => html`<tr><th>${l}</th>${cells(m)}</tr>`;
   const each = () => open.map(o => html`<tbody><tr class="place"><th colspan="7">${o.place} <small>${about(o)}</small></th></tr>${o.sites.map(x => html`<tr><th>${x.name}</th>${x.percent ? RES.map(r => html`<td>${x.rest[r] ? num(x.rest[r]) + '%' : ''}</td>`) : cells(x.rest)}</tr>`)}</tbody>`);
-  put('sites', html`<h2>Stock and sites</h2><div class="wide"><table>${heads('In stock')}<tbody>${stock.length ? (far.length > 3 ? own : stock).map(line) : html`<tr><td colspan="7">Nothing stored yet.</td></tr>`}
-    ${far.length > 3 ? line([far.length + ' other places', sum(far.map(([, m]) => m))]) : ''}
+  if (part === 'stock') return put('stock', html`<h2>In stock</h2><div class="wide"><table>${heads('Place')}<tbody>${stock.length ? own.map(line) : html`<tr><td colspan="7">Nothing stored yet.</td></tr>`}
     ${rate && RES.some(r => rate[r] > .05) ? html`<tr class="dim"><th>Mined per minute</th>${RES.map(r => html`<td>${rate[r] > .05 ? '+' + num(rate[r]) : ''}</td>`)}</tr>` : ''}
-    ${Object.keys(need).length ? html`<tr><th>Print list lacks</th>${cells(need, r => need[r] > 0)}</tr>` : ''}</tbody></table></div>
-    ${far.length > 3 ? fold('stock', 'Stock at each of the ' + far.length + ' other places', () => html`<div class="wide"><table>${heads('Place')}<tbody>${far.map(line)}</tbody></table></div>`) : ''}
-    <div class="wide"><table>${heads(n ? 'Left in ' + counted(n, 'open site') : 'No open sites known')}
+    ${Object.keys(need).length ? html`<tr><th>Print list lacks</th>${cells(need, r => need[r] > 0)}</tr>` : ''}</tbody>
+    ${far.length ? html`<tbody><tr class="place"><th colspan="7">${counted(far.length, 'other place')} <small>${num(Math.floor(total(sum(far.map(([, m]) => m)))))} units wait there</small></th></tr>${far.map(line)}</tbody>` : ''}</table></div>`);
+  put('sites', html`<h2>${n ? 'Left in ' + counted(n, 'open site') : 'No open sites known'}</h2><div class="wide"><table>${heads('Place')}
+
     ${v ? html`<tbody>${open.map(o => { const vague = o.sites.filter(x => x.percent).length; return html`<tr><th>${o.place} <small>${[counted(o.sites.length, 'site'), about(o), vague ? vague + ' not measured' : ''].filter(Boolean).join(', ')}</small></th>${cells(sum(o.sites.filter(x => !x.percent).map(x => x.rest)))}</tr>`; })}</tbody>` : each()}
     ${v ? html`<tbody><tr class="sum"><th>All sites</th>${RES.map(r => html`<td class="${need[r] > (left_[r] || 0) ? 'no' : ''}">${num(left_[r] || 0)}</td>`)}</tr></tbody>` : ''}</table></div>
     ${v && n ? fold('each', 'Every open site', () => html`<div class="wide"><table>${heads('Left')}${each()}</table></div>`) : ''}
@@ -380,19 +440,19 @@ function drawSites() {
     ${v && v.empty.length ? fold('empty', v.empty.reduce((a, o) => a + o.names.length, 0) + ' closed sites', () => v.empty.map(o => html`<p><small>${o.place}: ${o.names.join(', ')}</small></p>`)) : ''}`);
 }
 function drawGoal() {
-  const t = S.tut;
+  const t = S.tut; $('goal').hidden = !!t && !t.now; if ($('goal').hidden) return;
   put('goal', html`<h2>Tutorial</h2>${!t ? html`<p>Loading.</p>` : t.now ? html`<h3>${t.now.name} <small>${(t.now.steps || []).filter(s => s.completed).length} of ${(t.now.steps || []).length}</small></h3><div class="scrolly"><ul class="steps">${(t.now.steps || []).map(s => html`<li class="${s.completed ? 'done' : s.current ? 'now' : ''}"><span>${s.description}${s.current && (HINT[s.key] || s.hint) ? html` <small>${HINT[s.key] || s.hint}</small>` : ''}</span></li>`)}</ul></div>` : html`<p>${t.graduated || t.done ? 'All tutorials are complete.' : 'No tutorial is open right now.'}</p>`}`);
 }
 const evText = e => { const p = e.payload || {}; return [typeName(e.device_type || ''), p.device_type && p.device_type !== e.device_type ? typeName(p.device_type) : '', RES_NAME[p.resource_type] || p.resource_type, p.destination || p.target || p.site, p.amount && '+' + p.amount, p.title].filter(x => x && typeof x !== 'object').join(', '); };
 function drawLog() { put('log', html`<h2>Events</h2><div class="scrolly">${S.log.length ? S.log.map(e => html`<p><small>${clock(e.created_at)}</small> <b>${words(String(e.event).replace(/[._]/g, ' '))}</b> ${evText(e)}</p>`) : html`<p>Quiet so far.</p>`}</div>`); }
-function drawStars() { put('stars', html`<h2>Nearby stars</h2>${S.stars ? html`<div class="scrolly">${S.stars.map(s => { const cur = s.designation === starOf(here()); return html`<div class="star"><span><b>${s.designation}</b> <small>${num(s.distance_from_replicant)} ly, ${span(s.estimated_travel_time || 0)}, about ${s.estimated_planets ?? '?'} ${s.estimated_planets === 1 ? 'planet' : 'planets'}</small></span>${cur ? html`<small>here</small>` : S.route && S.route.to === s.designation ? html`<span class="row">${btn('noroute', '', 'Stay')}${btn('go', s.designation, 'Leave system: ' + span(S.route.s), { c: 'main', sure: 1 })}</span>` : btn('route', s.designation, 'Check route')}</div>`; })}</div>` : btn('near', '', 'Look around')}`); }
+function drawStars() { $('stars').hidden = !!S.view; if (S.view) return; put('stars', html`<h2>Nearby stars</h2>${S.stars ? html`<div class="scrolly">${S.stars.map(s => { const cur = s.designation === starOf(here()); return html`<div class="star"><span><b>${s.designation}</b> <small>${num(s.distance_from_replicant)} ly, ${span(s.estimated_travel_time || 0)}, about ${s.estimated_planets ?? '?'} ${s.estimated_planets === 1 ? 'planet' : 'planets'}</small></span>${cur ? html`<small>here</small>` : S.route && S.route.to === s.designation ? html`<span class="row">${btn('noroute', '', 'Stay')}${btn('go', s.designation, 'Leave system: ' + span(S.route.s), { c: 'main', sure: 1 })}</span>` : btn('route', s.designation, 'Check route')}</div>`; })}</div>` : btn('near', '', 'Look around')}`); }
 function drawMail() { put('mail', html`<div class="row between"><h2>Messages</h2>${S.unread ? html`<small>${S.unread} unread</small>` : ''}</div><div class="scrolly">${S.msgs.length ? S.msgs.map(m => html`<details ${m.is_read ? '' : html`open`}><summary><b>${m.title}</b> <small>${new Date(m.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</small></summary><p>${m.body}</p></details>`) : html`<p>No messages.</p>`}</div>${S.unread ? btn('read', '', 'Mark all as read') : ''}`); }
 // --- Prompt box, recommendations, schedule (only with the service) ---
 let busy = false;
 async function ask(text, ok = false) {
   if (busy || !text) return;
   const b = $('prompt').querySelector('button'); busy = true; b.disabled = true; b.textContent = 'Working …';
-  try { const r = await api.ask(text, ok); if (!S) return; S.ask = r.question ? { text: r.command || text, label: r.question, note: r.hint || r.text } : null; await load('plan', 'rep', 'devs', 'inv'); }
+  try { const r = await api.ask(text, ok); if (!S) return; S.ask = r.question ? { text: r.command || text, label: r.question, note: r.hint || r.text } : null; S.reply = { text, answer: r.text || 'Done.' }; await load('plan', 'rep', 'devs', 'inv'); }
   catch (e) { fail(e); } finally { busy = false; b.disabled = false; b.textContent = 'Send'; }
 }
 $('prompt').addEventListener('submit', e => {
@@ -402,26 +462,30 @@ $('prompt').addEventListener('submit', e => {
   ask(v);
 });
 const when = (t, about) => html`<time datetime="${new Date(t).toISOString()}">${about ? '~' : ''}${clock(t)}</time>`;
-function drawAsk() {
-  put('sure', S.ask ? html`<div class="box"><span>${S.ask.note}</span><div class="row">${btn('yes', '', S.ask.label, { c: 'main' })}${btn('no', '', 'Cancel')}</div></div>` : html``);
-  const l = S.plan.log.slice(0, 24); // Newest on top, but every question above its answer
+// The answer to the last command stays below the field on every tab until it is closed. The Log tab keeps the whole conversation.
+function drawAnswer() {
+  const q = S.ask, a = S.reply; put('answer', q || a ? html`<div class="box"><span>${a ? html`<b>${a.text}</b> ` : ''}${q ? q.note : a.answer}</span><span class="row">${q ? html`${btn('yes', '', q.label, { c: 'main' })}${btn('no', '', 'Cancel')}` : btn('unask', '', 'Close')}</span></div>` : html``);
+}
+function drawTalk() {
+  $('talk').hidden = !S.plan; if (!S.plan) return; const l = S.plan.log.slice(0, 80); // Newest on top, but every question above its answer
   for (let i = 0; i < l.length - 1; i++) if (l[i].who === 'room' && l[i + 1].who === 'you') { [l[i], l[i + 1]] = [l[i + 1], l[i]]; i++; }
-  put('talk', l.length ? html`<div class="scrolly">${l.map(x => html`<p class="${x.who}"><small>${when(x.t)}${x.who === 'you' ? ' You' : x.who === 'plan' ? ' Plan' : ''}</small> ${x.text}</p>`)}</div>` : html``);
+  put('talk', html`<h2>Plan and commands</h2>${l.length ? html`<div class="scrolly">${l.map(x => html`<p class="${x.who}"><small>${when(x.t)}${x.who === 'you' ? ' You' : x.who === 'plan' ? ' Plan' : ''}</small> ${x.text}</p>`)}</div>` : html`<p>Quiet so far.</p>`}`);
+}
+// What is finished or happens next, whatever it is, the soonest first
+function drawNext() {
+  const p = S.plan, now = Date.now(), l = [...p.ongoing.map(x => [x.until, typeName(x.type) + ' is printed', x.where]), ...(p.diverts || []).map(x => [x.until, x.object + ' reaches ' + x.target, 'asteroid', true]), ...((p.chart || {}).vessels || []).filter(v => v.from).map(v => [v.end, v.name + ' reaches ' + v.to, 'vessel']), ...(p.observatories || []).filter(u => u.until).map(u => [u.until, 'Observatory at ' + starOf(u.goal), u.text]), ...(p.shop && p.shop.until ? [[p.shop.until, 'Shopping at Sol', p.shop.text]] : []), ...p.recommendations.filter(e => e.dueAt).map(e => [e.dueAt, e.text, 'possible then'])].filter(([t]) => t > now - 60000).sort((a, b) => a[0] - b[0]);
+  put('next', html`<h2>Next up</h2>${l.length ? html`<div>${l.slice(0, 14).map(([t, what, more, bad]) => html`<div class="job"><span>${bad ? html`<i class="alarm" aria-hidden="true">!</i> ` : ''}<b>${what}</b> <small>${more || ''}</small></span><span>${left(new Date(t).toISOString())} <small>${when(t)}</small></span></div>`)}</div>` : html`<p>Nothing with a known end is under way.</p>`}`);
 }
 function drawRecs() {
   const l = S.plan.recommendations;
   put('recs', html`<h2>Recommendations</h2><div>${l.length ? l.map(e => html`<div class="job"><span><small>${when(e.t)}</small> ${e.text}${e.dueAt ? html` <small>Possible from ${when(e.dueAt, true)}</small>` : ''}</span><span class="row">${e.command && !(e.dueAt > Date.now()) ? btn('ask', e.command, 'Do it') : ''}${btn('ask', 'dismiss ' + e.id, 'Dismiss', { c: 'link' })}</span></div>`) : html`<p>Nothing to recommend right now.</p>`}</div>`);
 }
 function drawJobs() {
-  const p = S.plan, full = p.prints.length || p.ongoing.length, order = (title, text, v, label) => html`<div class="job"><span><b>${title}</b> <small>${text}</small></span>${btn('ask', v, label, { c: 'link' })}</div>`;
+  const p = S.plan, order = (title, text, v, label) => html`<div class="job"><span><b>${title}</b> <small>${text}</small></span>${btn('ask', v, label, { c: 'link' })}</div>`;
   const hits = [...(p.diverts || [])].sort((a, b) => a.until - b.until), brought = new Set(hits.map(x => x.object)), supply = o => (p.deliveries || []).find(x => x.what && x.star === o), drops = (p.deliveries || []).filter(x => !(x.what && brought.has(x.star))), group = (key, title, n, more, body, most = 3) => n ? fold(key, html`<h3>${title}</h3> <b class="n">${n}</b> <small>${more}</small>`, body, n <= most) : '';
   const day = t => new Date(t).toDateString() === new Date().toDateString() ? '' : new Date(t).toLocaleDateString('en-GB', { weekday: 'short' }) + ' ';
-  put('jobs', html`<div class="row between"><h2>Schedule</h2>${p.on ? btn('ask', 'pause', 'Pause plan') : p.prints.length || p.transports.length || p.devices.some(d => d.afterwards.some(q => q.text === 'Repair')) ? btn('ask', 'resume', 'Resume plan', { c: 'main' }) : ''}</div>
+  put('jobs', html`<div class="row between"><h2>Orders</h2>${p.on ? btn('ask', 'pause', 'Pause plan') : p.prints.length || p.transports.length || p.devices.some(d => d.afterwards.some(q => q.text === 'Repair')) ? btn('ask', 'resume', 'Resume plan', { c: 'main' }) : ''}</div>
     ${!p.on && p.reason ? html`<p class="err">Paused: ${p.reason}</p>` : p.waiting ? html`<p class="err">${p.waiting}</p>` : ''}
-    <div><h3>Printer queue</h3>
-      ${p.ongoing.map(l => html`<div class="job"><span><b>${typeName(l.type)}</b> <small>${l.where || ''}</small></span><span>until ${when(l.until)}</span><div class="bar"><i data-t0="${l.from}" data-t1="${l.until}" style="width:0"></i></div></div>`)}
-      ${printRuns(p.prints).map(d => html`<div class="job"><span><b>${d.count ? d.count + ' × ' : ''}${typeName(d.type)}</b> <small>${[d.where, d.from ? '' : d.reason.replace(/^./, c => c.toLowerCase()), d.status === 'planned' ? '' : d.status].filter(Boolean).join(', ')}</small></span><span>${d.from ? html`${when(d.from, true)} to ${when(d.until, true)}` : ''}</span></div>`)}
-      ${full ? '' : html`<p><small>Nothing to print. Type “print mining drone” to add something.</small></p>`}</div>
     ${p.clone ? order('Copy your replicant into ' + (p.cloneInto || 'the System Hub'), p.clone, 'cancel replicate', 'Cancel') : ''}
     ${p.hubMove ? order('Move the System Hub to ' + p.hubMove.goal + ' and activate it', p.hubMove.text, 'cancel hub move', 'Cancel') : ''}
     ${(p.observatories || []).map(u => order('Galactic Observatory to ' + u.goal, html`${u.text}${u.until ? html` until ${when(u.until)}` : ''}`, 'cancel observatory to ' + starOf(u.goal), 'Cancel'))}
@@ -440,14 +504,26 @@ function drawJobs() {
     ${p.sol ? order('Trip to Sol', p.sol.text, p.sol.stay ? 'come back from Sol' : 'cancel trip to Sol', p.sol.stay ? 'Come back' : p.sol.away ? 'Stay there' : 'Cancel') : ''}
     ${p.shop ? order('Shopping at Sol', html`${p.shop.text}${p.shop.until ? html` until ${when(p.shop.until)}` : ''}`, 'cancel shopping', 'Cancel') : ''}
     ${p.trail ? order('Trail “The Long Way Home”', html`${p.trail.text}${p.trail.until ? html` until ${when(p.trail.until)}` : ''}`, 'cancel trail', p.trail.started ? 'Come home' : 'Cancel') : ''}
-    ${(p.goals || []).length > 1 ? html`<div><h3>Goals</h3>${p.goals.map((z, i) => html`<div class="job"><span><b>${typeName(z.type)}</b> <small>${z.isPrinting ? html`Being printed until ${when(z.isPrinting)}` : z.missing ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.missing : 'All materials are here'}</small></span></div>`)}</div>` : ''}
     ${group('moves', 'Transports', p.transports.length, '', () => p.transports.map(a => html`<div class="job"><span>${a.from} to ${a.to} <small>${[a.remote ? 'automatic supply' : a.upkeep ? 'hub upkeep' : '', a.delivered ? 'delivered ' + a.delivered : ''].filter(Boolean).join(', ')}</small></span><span>${a.open ? a.open + ' to load' : 'last load on the way'}</span></div>`), 5)}
-    ${(p.replicants || []).length > 1 ? html`<div><h3>Replicants</h3>${p.replicants.map(r => html`<div class="job"><span><b>${r.name}</b> <small>${[r.prints ?? r.plan ? 'its vessel helps with the print list' : '', r.plan ? '' : r.devices + (r.devices === 1 ? ' device' : ' devices'), r.host ? 'in ' + typeName(r.host.type) + ' ' + r.host.code : ''].filter(Boolean).join(', ')}</small></span><span>${(r.driving ? 'to ' : 'at ') + (r.place || 'an unknown place')}</span></div>`)}</div>` : ''}
-    <div><h3>Automatic <small>filled is on${p.on ? '' : ', but waits while the plan is paused'}</small></h3><div class="row togs">${p.auto.map(a => html`<button class="tog" data-a="ask" data-v="${a.command}" aria-pressed="${!!a.on}" title="${a.text}">${words(a.command.replace(/ (on|off)$/, ''))}</button>`)}</div></div>
-    <small>Times with ~ are estimates.${p.awake ? ' Your Mac stays awake while the plan has work.' : ''}</small>`);
+    ${(p.replicants || []).length > 1 ? html`<div><h3>Replicants</h3>${p.replicants.map(r => html`<div class="job"><span><b>${r.name}</b> <small>${[r.prints ?? r.plan ? 'its vessel helps with the print list' : '', r.plan ? '' : r.devices + (r.devices === 1 ? ' device' : ' devices'), r.host ? 'in ' + typeName(r.host.type) + ' ' + r.host.code : ''].filter(Boolean).join(', ')}</small></span><span>${(r.driving ? 'to ' : 'at ') + (r.place || 'an unknown place')}</span></div>`)}</div>` : ''}`);
 }
-function drawDesk() { $('talkbox').hidden = $('jobs').hidden = !S.plan; $('desk').classList.toggle('solo', !S.plan); drawSites(); if (S.plan) { drawAsk(); drawRecs(); drawJobs(); } }
-function draw() { if (!S || !S.me) return; drawDesk(); drawHead(); drawSum(); drawHolds(); drawChart(); drawLine(); drawPlace(); drawFleet(); drawMake(); drawGoal(); drawLog(); drawStars(); drawMail(); tick(); }
+// Each automation with what it does. A click switches it.
+function drawAuto() {
+  const p = S.plan; put('auto', html`<h2>Automatic${p.on ? '' : html` <small>waits while the plan is paused</small>`}</h2><div>${p.auto.map(a => html`<div class="autom"><button class="switch" data-a="ask" data-v="${a.command}" role="switch" aria-checked="${!!a.on}">${words(a.command.replace(/ (on|off)$/, ''))}</button><small>${a.text}</small></div>`)}</div>${p.awake ? html`<small>Your Mac stays awake while the plan has work.</small>` : ''}`);
+}
+function drawQueue() {
+  const p = S.plan; $('queue').hidden = !p; if (!p) return; const full = p.prints.length || p.ongoing.length;
+  put('queue', html`<h2>Printer queue</h2><div>
+      ${p.ongoing.map(l => html`<div class="job"><span><b>${typeName(l.type)}</b> <small>${l.where || ''}</small></span><span>until ${when(l.until)}</span><div class="bar"><i data-t0="${l.from}" data-t1="${l.until}" style="width:0"></i></div></div>`)}
+      ${printRuns(p.prints).map(d => html`<div class="job"><span><b>${d.count ? d.count + ' × ' : ''}${typeName(d.type)}</b> <small>${[d.where, d.from ? '' : d.reason.replace(/^./, c => c.toLowerCase()), d.status === 'planned' ? '' : d.status].filter(Boolean).join(', ')}</small></span><span>${d.from ? html`${when(d.from, true)} to ${when(d.until, true)}` : ''}</span></div>`)}
+      ${full ? '' : html`<p><small>Nothing to print. Type “print mining drone” to add something.</small></p>`}</div>
+    ${(p.goals || []).length > 1 ? html`<div><h3>Goals</h3>${p.goals.map((z, i) => html`<div class="job"><span><b>${typeName(z.type)}</b> <small>${z.isPrinting ? html`Being printed until ${when(z.isPrinting)}` : z.missing ? (i ? 'With the goals above, still missing: ' : 'Still missing: ') + z.missing : 'All materials are here'}</small></span></div>`)}</div>` : ''}
+    <small>Times with ~ are estimates.</small>`);
+}
+function draw() {
+  if (!S || !S.me) return; const now = tabNow(); $('prompt').hidden = !S.plan; drawTabs(); drawHead(); drawSum(); drawAnswer();
+  for (const part of TABS.find(([k]) => k === now)[2]()) part(); tick();
+}
 function tick() {
   const now = Date.now(); let over = false;
   document.querySelectorAll('[data-t0]').forEach(el => { const f = Math.min(1, Math.max(0, (now - el.dataset.t0) / (el.dataset.t1 - el.dataset.t0))); if (el.dataset.from) el.style.left = +el.dataset.from + (el.dataset.to - el.dataset.from) * f + '%'; else el.style.width = f * 100 + '%'; });

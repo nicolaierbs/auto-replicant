@@ -26,7 +26,7 @@ export function plane(points) {
 const covers = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 export const RADIUS = { base: 10, foothold: 10, planned: 10, other: 4 };
 
-// Places in the picture: stars with the spot for their name, links, vessels and the searches of the Observatories
+// Places in the picture: stars with the spot for their name, links, vessels, everything else that flies and the searches of the Observatories
 export function layout(chart, { width = 440, height = 292, margin = 26, now = Date.now(), small = false } = {}) {
   const stars = chart.stars || [], size = small ? .8 : 1; if (!stars.length) return null; // small: for a phone, with smaller letters too
   const { mid, axes } = plane(stars.map(x => x.position)); if (height > width * 1.1) axes.reverse(); const flat = q => axes.map(a => dot(q.map((x, k) => x - mid[k]), a)), raw = stars.map(x => flat(x.position));
@@ -47,6 +47,7 @@ export function layout(chart, { width = 440, height = 292, margin = 26, now = Da
     const at = v.at && find(v.at), a = v.from && find(v.from), b = v.to && find(v.to); if (!at && !(a && b)) continue; const same = at && signs.find(x => x.star === v.at); if (same) { same.names.push(v.name); continue; }
     const f = at ? 0 : Math.min(1, Math.max(0, (now - v.start) / ((v.end - v.start) || 1))); signs.push({ star: v.at || null, names: [v.name], x: at ? at.x : a.x + (b.x - a.x) * f, y: at ? at.y - at.ring - 1 : a.y + (b.y - a.y) * f, ...(at ? {} : { x1: a.x, y1: a.y, x2: b.x, y2: b.y }) });
   }
+  const traffic = (chart.traffic || []).map(v => { const a = find(v.from), b = find(v.to); if (!a || !b) return null; const f = Math.min(1, Math.max(0, (now - v.start) / ((v.end - v.start) || 1))); return { ...v, x1: a.x, y1: a.y, x2: b.x, y2: b.y, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, angle: Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI }; }).filter(Boolean);
   for (const n of new Set((chart.observatories || []).map(u => u.star))) { const seat = find(n), many = chart.observatories.filter(u => u.star === n).length; if (seat) signs.push({ star: n, scope: true, names: [many > 1 ? many + ' Observatories' : 'Observatory'], x: seat.x, y: seat.y - seat.ring - 1 }); }
   // Each sign stands above its place, or beside or below it if a star would be covered there. x and y stay the place itself, box is the sign.
   for (const v of signs) {
@@ -72,5 +73,5 @@ export function layout(chart, { width = 440, height = 292, margin = 26, now = Da
     placed.set(x, options.reduce((a, q) => q.cost < a.cost ? q : a));
   }
   for (const [x, { b, anchor }] of placed) x.label = { ...b, anchor, tx: anchor === 'start' ? b.x : anchor === 'end' ? b.x + b.w : b.x + b.w / 2, ty: b.y + (small ? 9 : 10) };
-  return { width, height, stars: spots, links, vessels: signs, searches };
+  return { width, height, stars: spots, links, vessels: signs, traffic, searches };
 }
