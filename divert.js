@@ -12,7 +12,7 @@ import { nextCopy } from './replicate.js';
 const T = 'propulsor', MIN = 60000, HOUR = 60 * MIN, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, f) => (d.features || []).includes(f);
 export const FIRST = 4, MOST = 20, SHARE = .6, ENOUGH = 1, OVERDUE = 48 * HOUR; // the thrust weakens on the way in, so only this share of it is counted on. From a likelihood of 1% on more thrust is wasted
 const LAST = 40 * MIN, FLIGHT = 15 * MIN, TIGHT = 4 * HOUR, WATCH = 3 * HOUR, FULL = .85, WORTH = .5; // nothing flies there after LAST: a Cargo Vessel takes about nine minutes, so whatever leaves before still pushes for half an hour; TIGHT: every printer helps; WATCH: how old a star map may get; FULL: the share of thrust seen near a planet
-const loose = d => !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code && d.in_control_range !== false, off = d => !d.status || /^(idle|inactive|stationary|deployed|offline)/.test(d.status);
+export const loose = d => !d.travel && !!d.location && !d.attached_to_device_code && !d.stowed_in_device_code && d.in_control_range !== false, off = d => !d.status || /^(idle|inactive|stationary|deployed|offline)/.test(d.status);
 const piece = n => n + ' Propulsor' + (n === 1 ? '' : 's');
 
 // Several asteroids at once: p.divert hits first, p.diverts later. They share the Propulsors, and whoever hits first gets the next ones.
@@ -24,7 +24,7 @@ export function addDivert(p, o, count, now, more = {}) {
 }
 const active = (k, now) => k.status !== 'off_target' && !(k.likelihood != null && k.likelihood <= ENOUGH) && k.eta - now >= LAST;
 // Which asteroid a Propulsor belongs to: where it is or flies to, what carries it there, or which order has picked it. null: free for the next one
-function belongs(p, d) {
+export function belongs(p, d) {
   const to = d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || ''; if (/-OBJ-\d+$/.test(to)) return to;
   const a = orders(p).find(a => (a.fetch || {})[code(d)] || aboard(d, a.carrier)); return a ? a.goal : d.delivery || null;
 }
@@ -47,7 +47,8 @@ export function parseReserve(text) {
 const kept = (p, s, now) => Math.min(p.prints.filter(t => t === T).length, Math.max(0, ((p.reserve || {}).n || 0) - Math.max(0, pool(p, s) - needed(p, s, now))));
 // What the snapshot and the messages show: how many of them are there already
 export const reserveView = (p, s, now) => p.reserve ? { n: p.reserve.n, ready: Math.min(p.reserve.n, Math.max(0, propulsors(s).filter(d => !belongs(p, d) && loose(d) && d.location === (p.place || s.here)).length - needed(p, s, now))) } : null;
-export async function addReserve(planner, n) { for (let i = 0; i < n; i++) await planner.addPrint(T); const p = planner.p; p.reserve = { n: ((p.reserve || {}).n || 0) + n, low: null }; planner.sp.save(); }
+// Those that came home from an asteroid count too, otherwise they would be taken for the new ones and nothing would get printed
+export async function addReserve(planner, n, s) { const p = planner.p, free = pool(p, s) - needed(p, s, planner.sp.now()); for (let i = 0; i < n; i++) await planner.addPrint(T); p.reserve = { n: Math.max((p.reserve || {}).n || 0, free) + n, low: null }; planner.sp.save(); }
 export function dropReserve(planner, s) { const p = planner.p; if (!p.reserve) return null; const n = p.reserve.n; p.reserve = null; clear(p, surplus(p, s, null, planner.sp.now())); planner.sp.save(); return n; }
 const clear = (p, extra) => { for (let i = p.prints.length - 1; i >= 0 && extra > 0; i--) if (p.prints[i] === T) { p.prints.splice(i, 1); extra--; } };
 // Order on the print list: first what the asteroids need, then everything else, and the reserve last, because it can wait

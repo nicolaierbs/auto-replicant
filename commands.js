@@ -134,7 +134,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
   const spare = parseReserve(text); if (spare) { // Propulsors that wait at the base for the next asteroid
     if (spare.off) { const n = dropReserve(planner, s); return { text: n ? 'The reserve of ' + n + ' Propulsors is called off. Those that are printed already stay at the base.' : 'There is no reserve of Propulsors.' }; }
     const cost = s.costs.propulsor, most = 50; if (!cost) return { text: 'You don’t have the blueprint of the Propulsor yet.' }; if (spare.n > most) return { text: 'At most ' + most + ' at a time, please.' };
-    await addReserve(planner, spare.n); const total = M.RES.filter(r => cost[r] > 0), lacks = demand(p.prints, s.costs, s.stock), short = total.filter(r => lacks[r] > 0), one = spare.n === 1;
+    await addReserve(planner, spare.n, s); const total = M.RES.filter(r => cost[r] > 0), lacks = demand(p.prints, s.costs, s.stock), short = total.filter(r => lacks[r] > 0), one = spare.n === 1;
     return { text: spare.n + (one ? ' Propulsor gets' : ' Propulsors get') + ' printed after everything else on the list and ' + (one ? 'waits' : 'wait') + ' at ' + p.place + ' for the next asteroid. ' + (one ? 'It takes ' : 'Together they take ') + total.map(r => cost[r] * spare.n + ' ' + M.RES_NAME[r]).join(', ') + (short.length ? '. Of ' + short.map(r => M.RES_NAME[r]).join(', ') + ' there is not enough for the whole list yet.' : ', which is in stock.') + (p.reserve.n > spare.n ? ' The reserve is ' + p.reserve.n + ' in all.' : '') + (p.on ? '' : pausedNote) };
   }
   if ((m = text.match(/^(?:stop|cancel|end)\s+(?:the\s+|all\s+)*deliver(?:y|ies)(?:\s+(?:to|for)\s+(\S+?))?[.!]?$/i))) {
