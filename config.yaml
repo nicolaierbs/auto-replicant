@@ -1,7 +1,7 @@
 # The Control Room as an app (add-on) in Home Assistant, see DOCS.md.
 # Home Assistant only offers an update once the version here is higher than before.
 name: Control Room
-version: "1.0.12"
+version: "1.0.13"
 slug: control_room
 description: Dashboard and automatic plan for one account at replicant.space
 url: https://github.com/nicolaierbs/auto-replicant

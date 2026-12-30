@@ -1,4 +1,4 @@
-import { createApi } from './api.js';
+import { createApi, lockedOut } from './api.js';
 import { createDemo } from './demo.js';
 import { layout, systems, brief } from './star-chart.js';
 import { devices, groups, isIn, STATES, WAY, WORN } from './fleet-view.js';
@@ -111,7 +111,7 @@ function onEvent(e) {
 
 // --- Acting --------------------------------------------------------------
 function say(text, bad) { const n = $('note'); n.innerHTML = text ? html`<p class="${bad ? 'bad' : ''}"><span>${text}</span><button data-a="quiet">Close</button></p>`.s : ''; clearTimeout(say.t); if (text && !bad) say.t = setTimeout(() => say(''), 5000); }
-function fail(e) { if (e.status === 401) { leave('The API key was not accepted.'); return; } say(e.message === 'Failed to fetch' ? 'The game server cannot be reached right now.' : e.message, true); }
+function fail(e) { if (e.locked) { unlock(); return; } if (e.status === 401) { leave('The API key was not accepted.'); return; } say(e.message === 'Failed to fetch' ? 'The game server cannot be reached right now.' : e.message, true); }
 async function act(fn, ok, ...then) { try { const r = await fn(); if (ok) say(typeof ok === 'function' ? ok(r) : ok); await load(...then); return r; } catch (e) { fail(e); } }
 async function many(list, fn, label) {
   let ok = 0; const bad = [];
@@ -453,7 +453,7 @@ async function ask(text, ok = false) {
   if (busy || !text) return;
   const b = $('prompt').querySelector('button'); busy = true; b.disabled = true; b.textContent = 'Working …';
   try { const r = await api.ask(text, ok); if (!S) return; S.ask = r.question ? { text: r.command || text, label: r.question, note: r.hint || r.text } : null; S.reply = { text, answer: r.text || 'Done.' }; await load('plan', 'rep', 'devs', 'inv'); }
-  catch (e) { fail(e); } finally { busy = false; b.disabled = false; b.textContent = 'Send'; }
+  catch (e) { if (e.locked && !$('say').value) $('say').value = text; fail(e); } finally { busy = false; b.disabled = false; b.textContent = 'Send'; } // it never arrived, so it can be sent again
 }
 $('prompt').addEventListener('submit', e => {
   e.preventDefault(); const f = $('say'), v = f.value.trim(); if (!v || busy || !S) return; f.value = '';
@@ -536,12 +536,22 @@ async function start() {
   await load('rep'); // the place first, everything else depends on it
   await load('devs', 'inv', 'bps', 'tut', 'msgs', 'log', 'plan');
 }
+function listen() { if (stop) stop(); stop = api.stream(onEvent, st => { if (S) { S.link = st; if (S.me) drawHead(); } }); }
+// Home Assistant renews its login by itself within a minute, for example after the computer slept. Until then the page waits, and then it goes on where it was.
+let locked = false;
+async function unlock() {
+  if (locked) return; const me = S; locked = true; S.link = 'offline'; if (S.me) drawHead(); say('Home Assistant is renewing the login. This page goes on by itself.', true);
+  try {
+    for (let n = 0; ; n++) { await new Promise(r => setTimeout(r, Math.min(15, 2 + n) * 1000)); if (S !== me) return; const r = await fetch(ROOT + '/state/status', { headers: { 'X-Control-Room': '1' }, cache: 'no-store' }).catch(() => null); if (r && r.ok) break; }
+  } finally { locked = false; }
+  say(''); listen(); await start();
+}
 async function enter(a) {
   api = a; S = fresh(); if (a.local) S.pin = a.pin; Object.keys(cache).forEach(k => delete cache[k]);
   await LOAD.me();
   $('login').hidden = true; $('app').hidden = false;
   if (!S.code) { say('This account has no replicant yet.', true); draw(); return; }
-  stop = api.stream(onEvent, st => { if (S) { S.link = st; if (S.me) drawHead(); } });
+  listen();
   timers = [setInterval(tick, 1000), setInterval(() => want('rep', 'devs', 'inv', 'plan'), 20000), setInterval(() => want('tut', 'me'), 90000)];
   await start();
 }
@@ -578,7 +588,7 @@ async function home() {
   local = true; store.set(localStorage, KEY, null); store.set(sessionStorage, KEY, null);
   const a = createApi(null, { base: ROOT, headers });
   const goal = v => fetch(ROOT + '/state/goal', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
-  const json = async r => { const x = await r.json(); if (!r.ok) throw new Error(x.error || 'Error ' + r.status); return x; };
+  const json = async r => { const x = await r.json().catch(() => null); if (!r.ok || !x) throw Object.assign(new Error((x && x.error) || 'Error ' + r.status), { status: r.status, locked: lockedOut(r.status, x) }); return x; };
   const plan = () => fetch(ROOT + '/state/plan', { headers }).then(json), ask = (text, ok) => fetch(ROOT + '/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
   try { await enter({ ...a, local: true, pin: st.goal, goal, plan, ask }); }
   catch (e) { quit(); $('app').hidden = true; $('login').hidden = false; $('loginerr').textContent = 'The game server does not answer: ' + e.message; }

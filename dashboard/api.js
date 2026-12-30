@@ -4,6 +4,9 @@ export const BASE = 'https://api.replicant.space';
 
 const DOWN = [502, 503, 504], PAUSES = [30, 60, 120, 300]; // seconds of rest after the first, second, … failed attempt
 
+// Behind the login of Home Assistant every request is answered with a plain “401: Unauthorized” once that login has run out, for example while the computer slept. The game server and our service always answer in JSON.
+export const lockedOut = (status, data) => status === 401 && !data;
+
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -39,7 +42,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-    if (!res.ok) throw Object.assign(new ApiError(res.status, (data && (data.error || data.message || data.status)) || 'Error ' + res.status), data && data.detail ? { detail: data.detail } : {});
+    if (!res.ok) throw Object.assign(new ApiError(res.status, (data && (data.error || data.message || data.status)) || 'Error ' + res.status), { locked: !token && lockedOut(res.status, data) }, data && data.detail ? { detail: data.detail } : {});
     return data;
   }
 
@@ -84,7 +87,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
             }
           } catch (e) {
             if (ctl.signal.aborted) return;
-            if (e.status === 401 || e.status === 403) { onState('off'); return; }
+            if (token && (e.status === 401 || e.status === 403)) { onState('off'); return; } // without a key the login comes back by itself
           }
           onState('offline');
           await new Promise(r => setTimeout(r, delay)); delay = Math.min(delay * 2, 60000);

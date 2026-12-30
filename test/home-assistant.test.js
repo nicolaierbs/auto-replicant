@@ -62,6 +62,15 @@ test('the dashboard sends the cookie of the login only to our own service, and n
   assert.deepEqual(seen, [['http://home/api/hassio_ingress/x/v1/overview', 'same-origin'], ['https://api.replicant.space/v1/overview', 'omit']]);
   for (const f of readdirSync('dashboard')) assert.doesNotMatch(readFileSync(join('dashboard', f), 'utf8'), /fetch\('\/|location\.origin/, f + ' has an address that only works on the Mac');
 });
+test('a login that has run out is not taken for a wrong key, and the live events come back', async () => {
+  const real = globalThis.fetch, answers = []; let calls = 0; globalThis.fetch = async () => { calls++; const [body, status] = answers.shift() || ['401: Unauthorized', 401]; return new Response(body, { status }); };
+  try {
+    const home = createApi(null, { base: 'http://home/x' }), caught = p => p.then(() => null, e => [e.status, e.locked]); assert.deepEqual(await caught(home.get('/overview')), [401, true]); answers.push(['{"error":"Invalid API key"}', 401]); assert.deepEqual(await caught(home.get('/overview')), [401, false], 'the game server refused the key');
+    assert.deepEqual(await caught(createApi('key').get('/overview')), [401, false], 'nothing but the key can be wrong there');
+    const states = [], follow = async (a, until) => { states.length = 0; let end; const done = new Promise(r => { end = r; }), stop = a.stream(() => {}, s => { states.push(s); if (s === until) end(); }); await done; stop(); return [...states]; };
+    calls = 0; answers.push(['401: Unauthorized', 401], ['data: {}\n\n', 200]); assert.deepEqual(await follow(home, 'live'), ['offline', 'live']); assert.equal(calls, 2); assert.deepEqual(await follow(createApi('key'), 'off'), ['off'], 'with a wrong key it gives up');
+  } finally { globalThis.fetch = real; }
+});
 test('the app holds every file the service needs, and nothing private', () => {
   const docker = readFileSync('Dockerfile', 'utf8'), ignore = readFileSync('.dockerignore', 'utf8').trim().split('\n'), config = readFileSync('config.yaml', 'utf8'); assert.equal(ignore[0], '*'); for (const x of ignore.slice(1)) assert.match(x, /^!(\*\.js|package\.json|dashboard)$/);
   assert.match(docker, new RegExp('CONTROL_ROOM_INGRESS=' + INGRESS.replaceAll('.', '\\.') + ' ')); assert.equal((docker.match(/CONTROL_ROOM_PORT=(\d+)/) || [])[1], (config.match(/ingress_port: (\d+)/) || [])[1]); assert.doesNotMatch(config, /^(ports|host_network|full_access|privileged|hassio_api):/m);
