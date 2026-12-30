@@ -87,6 +87,10 @@ node control.js travel UNIT PLACE --dry-run    # check a trip without flying
 node control.js sql "SELECT source, count(*) FROM decisions GROUP BY 1"
 ```
 
+## Learning the game
+
+[Ten short tutorials](tutorials/README.md) explain how replicant.space works and what turned out to be good practice, from the first scan to asteroids, automation and the leaderboards. They contain no spoilers and do not need the Control Room.
+
 ## Your key and your data
 
 - The API key is only in `.env`, and your game data only in `state/`. Git ignores both.
