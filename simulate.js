@@ -100,7 +100,7 @@ export async function runSimulations(planner, s, now) {
 
 // How a run ended: the server keeps a list of all of them. null while it is still going.
 async function ending(sp, k) {
-  const x = ((await sp.peek('/accounts/simulations')).simulations || []).find(x => x.id === k.id || x.simulation_id === k.id); if (!x) return null;
+  const l = (await sp.peek('/accounts/simulations')).simulations || [], x = l.find(x => k.id != null && (x.id === k.id || x.simulation_id === k.id)) || l.find(x => x.scenario_code === k.scenario && Date.parse(x.started_at) > k.since - 2 * MIN); if (!x) return null; // the list may count differently, but nobody else of ours plays the same one at that time
   return x.score_seconds > 0 || x.completed_at ? { seconds: x.score_seconds, mined: x.resources_mined, printed: x.devices_printed } : x.abandoned_at ? { failed: 'was given up' } : x.timed_out_at ? { failed: 'ran out of time' } : null;
 }
 async function finish(planner, u, end) {
@@ -128,7 +128,7 @@ export async function playRound(planner) {
   for (const a of n.acts) {
     try {
       const r = await sp.act(a.method || 'POST', a.path, a.body, 'Simulation: ' + a.text, true);
-      if (a.scan) k.maps[a.scan] = { belts: ((r && r.asteroid_belt || {}).belts || []).map(b => ({ at: b.designation, density: b.density, resources: b.resources })) };
+      if (a.scan) { const m = r && r.asteroid_belt ? r : await sp.peek('/locations/' + a.scan); if (m && (m.asteroid_belt || m.system_scanned)) k.maps[a.scan] = { belts: ((m.asteroid_belt || {}).belts || []).map(b => ({ at: b.designation, density: b.density, resources: b.resources })) }; }
       if (a.print) { k.printed++; const c = sp.costsNow()[a.print] || {}; k.spent += Object.values(c).reduce((x, y) => x + y, 0); if (k.stock[k.camp]) for (const r in c) k.stock[k.camp][r] = Math.max(0, (k.stock[k.camp][r] || 0) - c[r]); k.seen = 0; }
     } catch (err) {
       if (!gone(err)) throw err; if (a.body.resource_type && k.camp) k.dry[k.camp + ' ' + a.body.resource_type] = now + MIN; const what = a.path + ' ' + (a.body.command || a.body.resource_type || a.body.device_type || ''), x = k.no[what] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + a.text + '”: ' + short(err.message, 200)); } // three times in a row is worth a rest and a note
