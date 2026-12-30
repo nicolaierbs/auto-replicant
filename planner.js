@@ -88,7 +88,7 @@ export function forecast({ now, drones, stock, rest, prints, costs, duration, on
     const supplies = { ...stock }; // what is further up keeps its material
     for (const d of open) {
       const k = costs[d.type] || {}; if (M.RES.some(r => (k[r] || 0) > (supplies[r] || 0))) d.ready = null; else d.ready ??= t;
-      const free = pr.filter(x => t >= x.free && !open.some(o => o !== d && o.from === null && o.code && o.code === x.code)), x = d.ready === null ? null : d.code ? free.find(q => q.code === d.code) : choose(pr, free.filter(q => !q.only || q.only.includes(d.type)), long(d));
+      const free = pr.filter(x => t >= x.free && !open.some(o => o !== d && o.from === null && o.code && o.code === x.code)), x = d.ready === null ? null : d.code ? free.find(q => q.code === d.code) : choose(pr, free.filter(q => !q.only || q.only.includes(d.type)), long(d), d.type);
       if (x) { if (x.only) x.only = x.only.filter((_, j) => j !== x.only.indexOf(d.type)); d.code = x.code; d.from = Math.max(x.free, d.ready); d.until = x.free = d.from + long(d) * 1000; if (d.type === 'mining_drone') newMiners.push(d.until); for (const r of M.RES) stock[r] = (stock[r] || 0) - (k[r] || 0); }
       for (const r of M.RES) supplies[r] = (supplies[r] || 0) - (k[r] || 0);
     }
@@ -358,7 +358,7 @@ export class Planner {
     const only = d => { const l = d.code === 'soon' ? null : limits(p, s, d); return l && (d.unit || mainFoothold(p) || factories.length) ? { only: l } : {}; }; // without an Autofactory everything waits for the vessel to come back
     const rows = [...foreign, ...p.prints.map((type, i) => ({ type, code: who[i] }))], v = forecast({ now, drones: s.drones, stock: s.stock, rest: s.rest, prints: rows, costs: s.costs, duration: s.duration, printer: all.map(d => ({ code: d.code, factory: d.factory, until: d.until, ...only(d), ...ongoing.find(x => x.code === d.code) })), yields: s.yields });
     const prints = v.prints.map((d, i) => {
-      const b = demand(v.prints.slice(0, i + 1).map(q => q.type), s.costs, s.stock), can = all.filter(x => choose(all, [x], s.duration[d.type] || 0)), code = d.code || (can.length === 1 ? can[0].code : null); // a name only if it is certain
+      const b = demand(v.prints.slice(0, i + 1).map(q => q.type), s.costs, s.stock), can = all.filter(x => choose(all, [x], s.duration[d.type] || 0, d.type)), code = d.code || (can.length === 1 ? can[0].code : null); // a name only if it is certain
       return { ...d, code, where: where(code), status: rows[i].code ? 'waiting for resources' : p.on ? 'planned' : 'paused', ...(d.from ? {} : { reason: M.RES.some(r => b[r] > s.rest[r] + (s.incoming[r] || 0)) ? this.fetches(s) ? 'Waits for materials on the way from another star system' : 'Known sites hold too little' : M.RES.some(r => b[r] > s.rest[r]) ? 'Waits for materials on the way' : mainFoothold(p) && can.some(x => !x.factory) ? 'Once your vessel is back from ' + mainFoothold(p).star : 'More than 5 hours ahead' }) };
     });
     const there = this.onsiteView(s, now), botOff = s.bot ? now : [...ongoing, ...prints].filter(d => d.type === 'maintenance_drone').map(d => d.until)[0] || null;
@@ -426,7 +426,7 @@ export class Planner {
     const quiet = s.drones.filter(d => !d.r).map(d => d.code), z3 = this.forGoal(s), what = M.RES.filter(r => s.rest[r] > 0 && s.rest[r] < Infinity).sort((a, b) => Math.max(0, z3[b]) - Math.max(0, z3[a]) || (s.stock[a] || 0) - (s.stock[b] || 0))[0];
     if (quiet.length && what && s.belt && !(p.on && (p.auto.clearSites || z3[what] > 0))) add('idle', (quiet.length > 1 ? quiet.length + ' Mining Drones are' : 'Mining Drone ' + quiet[0] + ' is') + ' idle. The belt still has ' + M.RES_NAME[what] + '.', 'mine ' + what + ' with ' + quiet.join(' '));
     if (!p.prints.length) { // what is being printed is no longer a suggestion
-      const z = this.goals(s).find(t => !ongoing.some(x => x.type === t)), can = s.printer.filter(d => choose(s.printer, [d], z ? s.duration[z] || 0 : 0)), dueAt = can.length && can.every(d => d.printJob) ? Math.min(...can.map(d => (ongoing.find(x => x.code === d.code) || {}).until || now)) : null;
+      const z = this.goals(s).find(t => !ongoing.some(x => x.type === t)), can = s.printer.filter(d => choose(s.printer, [d], z ? s.duration[z] || 0 : 0, z)), dueAt = can.length && can.every(d => d.printJob) ? Math.min(...can.map(d => (ongoing.find(x => x.code === d.code) || {}).until || now)) : null;
       add('next-print', 'Choose the next print, the list is empty.' + (z ? ' Your goal is ' + M.typeName(z) + '.' : ''), z ? 'print ' + M.typeName(z) : null, dueAt);
     }
     const ward = s.devices.find(d => d.device_type === 'system_ward' && d.status !== 'warding' && !d.travel && !d.stowed_in_device_code && !s.devices.some(h => h.device_type === 'system_hub' && M.starOf(h.location) === M.starOf(d.location))); if (ward) add('ward', 'Activate System Ward ' + ward.device_code + ', other players can mine here right now.', 'activate ' + ward.device_code);

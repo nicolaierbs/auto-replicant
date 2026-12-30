@@ -60,6 +60,7 @@ test('the pilot flies there when something waits, refusals stop it, and it can b
   const a = world({ there: false }); await a.tell('terraform DORA-3', true, FIVE); await a.run(() => a.w.at === BODY); await a.run(() => a.p.world.x); const said = await a.tell('cancel terraforming'); assert.match(said.text, /called off/); await a.run(() => !a.p.world); assert.deepEqual(a.p.pinned, {});
   const b = world(); await b.tell('terraform DORA-3', true); assert.match((await b.tell('cancel terraforming')).text, /called off/); assert.equal(b.p.world, null); assert.match((await b.tell('terraforming')).text, /No terraforming is ordered/);
   let no = true; const c = world({ refuse: (path, x) => no && x.command === 'attach' }); await c.tell('terraform DORA-3', true); await c.run(() => c.p.world.held); assert.match((await c.tell('terraforming')).text, /stands still. The server refused “attach/); no = false; await c.tell('go on with the terraforming'); await c.run(() => c.p.world.x);
+  const f = world(); await f.tell('terraform DORA-3', true); await f.run(() => f.p.world.drone); const lost = f.w.dev.find(d => d.device_code === f.p.world.drone); Object.assign(lost, { status: 'searching' }); await f.run(() => f.p.world.x, 1500); assert.equal(lost.location, HOME, 'one that searches the belt meanwhile is replaced');
   const d = world({ silent: true, tick: 1200, array: true }); await d.tell('terraform DORA-3', true); await d.run(() => d.p.world.run && d.p.world.run.ticks > 1); assert.ok(d.w.reads < 4000);
 });
 

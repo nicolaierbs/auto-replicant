@@ -107,7 +107,7 @@ export async function explore(planner, s, now) {
   if (u.then && u.won.length && !p.gift) await order(planner, s);
   const nearby = u.gone && star && star !== M.starOf(u.home), here = nearby && !u.held ? await sp.get('/locations/' + star).catch(() => null) : null; if (!u.held) for (const x of u.stars.slice(0, 1)) if (x !== star && !sp.d.responses['/locations/' + x]) await sp.get('/locations/' + x).catch(() => null);
   const goals = here && here.system_scanned && u.stars.includes(star) && !u.ending ? await unknown(sp, here) : []; u.last = star ? { star, goals } : null; const n = nextStep(p, s, maps(sp, [star, u.stars[0]]), goals);
-  u.seeks = !!n.seeks; if (n.pick) { u.codes.push(...(n.pick.codes || [])); u.freight.push(...(n.pick.freight || [])); sp.save(); return; }
+  u.seeks = !!n.seeks; if (n.pick) { u.codes.push(...(n.pick.codes || [])); u.freight.push(...(n.pick.freight || [])); for (const d of s.devices) if (joins(p, d) && d.status === 'idle') Object.assign(d, { kept: true, busy: true, status: 'reserved' }); sp.save(); return; }
   if (n.print) { for (let i = 0; i < n.print.n; i++) await planner.addPrint(n.print.type, true); planner.decision(things(n.print.type, n.print.n) + (n.print.n === 1 ? ' goes' : ' go') + ' on the print list', 'The expedition needs ' + (n.print.n === 1 ? 'it' : 'them')); return; }
   if (n.lock) { u.locked = now; p.pinned[ship] = PIN; sp.save(); return; }
   if (n.done) { u.stars = u.stars.filter(x => x !== n.done); u.seen.push(n.done); sp.save(); const l = asked(p, n.done).length; planner.note(n.done + ' is explored: ' + (l ? l + (l === 1 ? ' request' : ' requests') : 'no request')); return; }

@@ -39,7 +39,8 @@ export function factorySoon(running, events, now) {
 }
 
 // Who takes a print: a free Autofactory first. The vessel only helps with short prints while there is an Autofactory.
-export const choose = (all, free, duration) => free.find(d => d.factory) || free.find(d => duration <= LONG || !all.some(x => x.factory)) || null;
+// Terraforming devices only go to an Autofactory.
+export const choose = (all, free, duration, type = '') => free.find(d => d.factory) || (factoryOnly(type) ? null : free.find(d => duration <= LONG || !all.some(x => x.factory))) || null;
 
 // For each entry of the print list: the printer it lies with already, otherwise null
 export function assignment(p, all, now) {
@@ -69,7 +70,7 @@ export async function runPrinters(planner, s, now) {
   // If something in an Autofactory only waits for material, it makes way for a print further up that has everything and finds no other free printer
   for (const d of all) {
     const lying = assignment(p, all, now), i = lying.indexOf(d.code); if (!d.factory || d.printJob || d.waitingPrints.length !== 1 || i < 1 || now < (planner.lock['Autofactory ' + d.code] || 0)) continue;
-    const present = { ...s.stock }, others = all.filter(x => x !== d && !x.printJob && !x.waitingPrints.length), type = p.prints.slice(0, i).find((t, j) => { const k = s.costs[t] || {}, enough = !M.RES.some(r => (k[r] || 0) > (present[r] || 0)); for (const r of M.RES) present[r] = (present[r] || 0) - (k[r] || 0); return enough && !lying[j] && !choose(all, others, s.duration[t] || 0); }); if (!type) continue;
+    const present = { ...s.stock }, others = all.filter(x => x !== d && !x.printJob && !x.waitingPrints.length), type = p.prints.slice(0, i).find((t, j) => { const k = s.costs[t] || {}, enough = !M.RES.some(r => (k[r] || 0) > (present[r] || 0)); for (const r of M.RES) present[r] = (present[r] || 0) - (k[r] || 0); return enough && !lying[j] && !choose(all, others, s.duration[t] || 0, t); }); if (!type) continue;
     await planner.attempt('Autofactory ' + d.code, 2 * MIN, async () => { await planner.sp.act('POST', '/devices/' + d.code, { command: 'dequeue_print', index: 0 }, M.typeName(type) + ' is further up the print list and has all its materials'); Object.assign(memo(p, d.code), { order: null, sent: 0 }); planner.note(M.typeName(p.prints[i]) + ' makes room for ' + M.typeName(type) + ' in Autofactory ' + d.code); }); return;
   }
   const who = assignment(p, all, now), supplies = { ...s.stock }, lock = d => d.unit ? 'Printing on ' + d.name : 'Autofactory ' + d.code, only = new Map(all.map(d => [d, limits(p, s, d)]));
@@ -77,7 +78,7 @@ export async function runPrinters(planner, s, now) {
   // The order is the priority: what is further up keeps its material. Only the first one that has to wait is ordered ahead.
   let waiting = false;
   for (const [i, type] of [...p.prints].entries()) {
-    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => (x.factory || !factoryOnly(type)) && (!only.get(x) || only.get(x).includes(type))), s.duration[type] || 0) : null;
+    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => !only.get(x) || only.get(x).includes(type)), s.duration[type] || 0, type) : null;
     for (const r of M.RES) supplies[r] = (supplies[r] || 0) - (k[r] || 0);
     if (!d || missing) waiting = true; if (!d) continue;
     free.splice(free.indexOf(d), 1); const m = memo(p, d.code); m.sent = now; m.order = type;
