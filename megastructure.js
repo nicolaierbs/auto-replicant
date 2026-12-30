@@ -20,6 +20,11 @@ export function nextLook(q, here, at) {
 }
 
 const refused = e => { if (e.status >= 400 && e.status < 500 && e.status !== 429) return null; throw e; }; // an outage is no answer
+// The specification of a project stands in the comments of the beacon's own owner (seen on 2026-12-30), and they can only be read in its system. Kept once read.
+async function specify(sp, b) {
+  if (b.more !== undefined) return; const d = await sp.get('/devices/' + b.code).catch(err => { if (err.status >= 400 && err.status < 500 && err.status !== 429) return null; throw err; }); if (!d) return;
+  const l = d.comments || [], by = (d.owner || {}).name; b.more = l.filter(c => by && c && c.replicant_name === by).map(c => String(c.comment || '').trim()).join('\n\n').slice(0, 4000); if (l.length) b.comments = l.length;
+}
 const ours = (d, s) => ((d || {}).comments || []).some(c => s.all.some(e => c && (c.replicant_code === e.code || c.replicant_name === e.rep.name)));
 // One step per call. Returns true once the stop is over.
 export async function atBeacons(planner, s, q, n) {
@@ -28,7 +33,7 @@ export async function atBeacons(planner, s, q, n) {
     const r = await sp.act('POST', '/replicants/' + me + '/scan', {}, 'You want to read ' + place(q)) || {}; sp.expire(['replicant', 'devices']);
     const l = (r.info || (await sp.get('/locations/' + q.star)).info || []).filter(x => x && plain(x.device_code) && x.message && M.starOf(x.location) === q.star && /^[A-Z0-9-]+$/.test(x.location));
     if (!l.length) { q.looks = (q.looks || 0) + 1; if (q.looks < LOOKS) return false; planner.decision('No beacon is to be found in ' + q.star + ', the trail goes on', 'You ordered a stop there'); return true; }
-    p.projects = { star: q.star, t: sp.now(), signed: (p.projects || {}).signed || null, list: l.slice(0, 20).map(x => ({ code: x.device_code, at: x.location, text: String(x.message).slice(0, 2000), comments: Number(x.comments) || 0 })) }; q.read = true;
+    p.projects = { star: q.star, t: sp.now(), signed: (p.projects || {}).signed || null, list: l.slice(0, 20).map(x => ({ code: x.device_code, at: x.location, text: String(x.message).slice(0, 2000), comments: Number(x.comments) || 0 })) }; for (const b of p.projects.list.slice(0, 6)) await specify(sp, b); q.read = true;
     planner.decision(l.length + (l.length === 1 ? ' beacon' : ' beacons') + ' read in ' + q.star + ': ' + p.projects.list.map(title).join(', '), 'Type “projects” to read them. Your vessel waits there until you pick one or cancel the stop'); return false;
   }
   const b = q.sign, path = '/devices/' + b.code, old = sp.d.responses[path]; if (old) old.t = 0;
@@ -52,7 +57,8 @@ export async function projectCommand(text, { sp, planner, s, ok, pausedNote = ''
   if ((m = t.match(SHOW)) && (known || /project|megastructure/i.test(t))) {
     if (!known) return say('No project beacons have been read yet. While your vessel follows the trail, “read the project beacons at STAR” sends it there.');
     const l = m[1] ? known.list.filter((b, i) => m[1] === String(i + 1) || m[1].toUpperCase() === b.code) : known.list; if (!l.length) return say('There is no project ' + m[1] + '. Read so far: 1 to ' + known.list.length + '.');
-    return say((known.signed ? 'Signed up for “' + known.signed.title + '”.\n\n' : '') + l.map(b => 'Project ' + (known.list.indexOf(b) + 1) + ', beacon ' + b.code + ' at ' + b.at + ', ' + b.comments + (b.comments === 1 ? ' comment' : ' comments') + '\n' + b.text).join('\n\n'));
+    for (const b of l) await specify(sp, b); sp.save();
+    return say((known.signed ? 'Signed up for “' + known.signed.title + '”.\n\n' : '') + l.map(b => 'Project ' + (known.list.indexOf(b) + 1) + ', beacon ' + b.code + ' at ' + b.at + ', ' + b.comments + (b.comments === 1 ? ' comment' : ' comments') + '\n' + b.text + (b.more ? '\n' + b.more : '')).join('\n\n'));
   }
   if ((m = whole.match(SIGN) || t.match(SIGN))) {
     if (!known) return say('No project beacons have been read yet. While your vessel follows the trail, “read the project beacons at STAR” sends it there.'); if (known.signed) return say('You are signed up for “' + known.signed.title + '” already.');
