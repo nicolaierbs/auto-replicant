@@ -38,15 +38,18 @@ const needed = (p, s, now, k = null) => pushes(p).filter(x => x !== k && active(
 // Propulsors on the print list that no other asteroid needs and that are not meant for the reserve
 const surplus = (p, s, k, now) => Math.max(0, p.prints.filter(t => t === T).length - Math.max(0, needed(p, s, now, k) + ((p.reserve || {}).n || 0) - pool(p, s)));
 
-// Reserve (p.reserve.n): the user has Propulsors built that wait at the base. The next asteroid takes from them, and they are not built again after that.
+// Reserve (p.reserve.n): the user has Propulsors built that wait at the base. The next asteroid takes from them. With “auto reserve” on, those that are lost get printed again, otherwise the reserve shrinks.
 export function parseReserve(text) {
   const t = String(text).trim().toLowerCase().replace(/[.!]+$/, ''), kind = /\bpropul(?:sor|sion|ser)s?\b/; if (/^(?:cancel|drop|stop|end)\s+(?:the\s+|my\s+)?(?:propul\w+\s+)?reserve\b/.test(t)) return { off: true };
   if (!kind.test(t) || /\b(?:divert|asteroids?|vessel|ship|next|first|now|before|deliver|transport)\b|-obj-/.test(t)) return null; const m = t.match(/^(?:please\s+)?(?:print|build|make|produce|order|add|reserve|keep|stockpile)\s+(?:me\s+|another\s+)?(\d{1,3})\s+(?:more\s+|spare\s+|additional\s+|extra\s+)*propul/); return m && Number(m[1]) ? { n: Number(m[1]) } : null;
 }
 // How many on the print list are for the reserve: an asteroid may take what is printed, but what it lacks beyond that gets printed on top
 const kept = (p, s, now) => Math.min(p.prints.filter(t => t === T).length, Math.max(0, ((p.reserve || {}).n || 0) - Math.max(0, pool(p, s) - needed(p, s, now))));
-// What the snapshot and the messages show: how many of them are there already
-export const reserveView = (p, s, now) => p.reserve ? { n: p.reserve.n, ready: Math.min(p.reserve.n, Math.max(0, propulsors(s).filter(d => !belongs(p, d) && loose(d) && d.location === (p.place || s.here)).length - needed(p, s, now))) } : null;
+// Propulsors that will be back at the base: all but the one that stays at each asteroid, those that still have to fly there included, as long as there is time to fetch them (nextDivert), and those a carrier brings home
+const homing = (p, s, now) => { const home = p.place || s.here, l = propulsors(s).map(d => belongs(p, d)).filter(Boolean); return l.filter(o => !/-OBJ-\d+$/.test(o) && M.starOf(o) === M.starOf(home)).length + pushes(p).filter(k => k.eta - now > 2 * HOUR).reduce((n, k) => n + Math.max(0, Math.max(l.filter(o => o === k.object).length, active(k, now) ? k.count : 0) - 1), 0); };
+const refills = p => !!(p.auto || {}).reserve;
+// What the snapshot and the messages show: how many of them are there already, and how many come back from an asteroid
+export const reserveView = (p, s, now) => p.reserve ? { n: p.reserve.n, ...(refills(p) ? { back: homing(p, s, now) } : {}), ready: Math.min(p.reserve.n, Math.max(0, propulsors(s).filter(d => !belongs(p, d) && loose(d) && d.location === (p.place || s.here)).length - needed(p, s, now))) } : null;
 // Those that came home from an asteroid count too, otherwise they would be taken for the new ones and nothing would get printed
 export async function addReserve(planner, n, s) { const p = planner.p, free = pool(p, s) - needed(p, s, planner.sp.now()); for (let i = 0; i < n; i++) await planner.addPrint(T); p.reserve = { n: Math.max((p.reserve || {}).n || 0, free) + n, low: null }; planner.sp.save(); }
 export function dropReserve(planner, s) { const p = planner.p; if (!p.reserve) return null; const n = p.reserve.n; p.reserve = null; clear(p, surplus(p, s, null, planner.sp.now())); planner.sp.save(); return n; }
@@ -55,10 +58,15 @@ const clear = (p, extra) => { for (let i = p.prints.length - 1; i >= 0 && extra 
 export function arrange(planner, s, now) {
   const p = planner.p, who = assignment(p, s.printer, now), rest = p.prints.filter((t, i) => !who[i]), there = pool(p, s) + who.filter((c, i) => c && p.prints[i] === T).length, need = needed(p, s, now), all = rest.filter(t => t === T).length;
   if (p.reserve) { // An asteroid has taken some once they are missing for longer than it takes the server to list a new one
-    const have = there + all - need; if (have >= p.reserve.n) p.reserve.low = null; else if (now - (p.reserve.low ??= now) > 3 * MIN) { const taken = p.reserve.n - Math.max(0, have); planner.decision(piece(taken) + ' of the reserve ' + (taken === 1 ? 'is' : 'are') + ' used, ' + (have > 0 ? have : 'none') + ' left', need ? 'The asteroids come first' : 'They are no longer at the base'); p.reserve = have > 0 ? { n: have, low: null } : null; save(planner); }
+    const have = there + all - need + (refills(p) ? homing(p, s, now) : 0); if (have >= p.reserve.n) p.reserve.low = null; else if (now - (p.reserve.low ??= now) > 3 * MIN && refills(p)) refill(planner, s, p.reserve.n - have); else if (now - p.reserve.low > 3 * MIN) { const taken = p.reserve.n - Math.max(0, have); planner.decision(piece(taken) + ' of the reserve ' + (taken === 1 ? 'is' : 'are') + ' used, ' + (have > 0 ? have : 'none') + ' left', need ? 'The asteroids come first' : 'They are no longer at the base'); p.reserve = have > 0 ? { n: have, low: null } : null; save(planner); }
   }
   const front = pushes(p).length ? Math.min(all, Math.max(0, need - there)) : 0, last = Math.min(all - front, Math.max(0, ((p.reserve || {}).n || 0) - Math.max(0, there - need))); if (!front && !last) return;
   let seen = 0; const middle = rest.filter(t => t !== T || (++seen > front && seen <= all - last)), next = [...Array(front).fill(T), ...middle, ...Array(last).fill(T)]; if (next.join() === rest.join()) return; let i = 0; p.prints = p.prints.map((t, j) => who[j] ? t : next[i++]); save(planner);
+}
+// What is missing in the reserve goes to the end of the print list, but only what the stock pays for after everything else on it, so that nothing waits for material because of the reserve
+function refill(planner, s, missing) {
+  const p = planner.p, cost = s.costs[T]; if (!cost) return; const left = r => (s.stock[r] || 0) - p.prints.reduce((n, t) => n + ((s.costs[t] || {})[r] || 0), 0), paid = Math.min(...M.RES.filter(r => cost[r] > 0).map(r => Math.floor(left(r) / cost[r]))), n = Math.min(missing, paid); if (n < Math.min(missing, 3)) return;
+  p.prints.push(...Array(n).fill(T)); p.reserve.low = null; planner.decision(piece(n) + ' more for the reserve', 'Asteroids have used some, and it refills itself to ' + p.reserve.n, 'auto reserve'); save(planner);
 }
 const save = planner => planner.sp.save();
 
