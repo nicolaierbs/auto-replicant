@@ -1,7 +1,7 @@
 // Tests for the order that brings devices to a megastructure (contribute.js)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needs, offers, nextStep, contribute, contributeCommand, callOff, setsOut } from '../contribute.js';
+import { needs, offers, progressOf, contribute, contributeCommand, callOff, setsOut } from '../contribute.js';
 
 const HOME = 'HOME-BELT-1', SITE = 'BOOP-OBJ-1', ME = '11111111', FOUR = '44444444', SHIP = 'CCCCCCCC', CORE = { conductive: 35, silicates: 55, rares: 15, structural: 8, carbon: 2 };
 const fail = (status, text) => { throw Object.assign(new Error(text), { status }); };
@@ -10,7 +10,7 @@ const fail = (status, text) => { throw Object.assign(new Error(text), { status }
 function world({ printed = 0, need = 40, lose = 0, refuse = false } = {}) {
   const w = { t: 1e12, post: [], at: HOME, flight: null, taken: [], prints: [], n: 0, need }, core = (x = {}) => ({ device_code: 'AAAA' + String(++w.n).padStart(4, '0'), device_type: 'compute_core', replicant_code: ME, status: 'idle', location: HOME, stowed_in_device_code: null, ...x });
   w.dev = Array.from({ length: printed }, () => core()); w.ship = { device_code: SHIP, device_type: 'cargo_vessel', status: 'idle', stow_capacity: 50, stow_used: 1, cargo_used: 0 };
-  const place = () => ({ location: SITE, location_type: 'megastructure', megastructure: { name: 'Exodus Gate', progress: 0.42, requirements: { compute_core: { required: 60, current: 60 - w.need, remaining: w.need, complete: !w.need }, harmonic_lens: { needed: 3, contributed: 1 } } } });
+  const place = () => ({ location: SITE, location_type: 'megastructure', megastructure: { title: 'Exodus Gate', progress_percentage: 42.3, your_total_value: w.taken.length * 115, requirements: w.odd || { compute_core: { required: 60, current: 60 - w.need, remaining: w.need, complete: !w.need }, harmonic_lens: { needed: 3, contributed: 1 } } } });
   const sp = { d: { responses: {} }, now: () => w.t, save() {}, expire() {}, get: async p => p === '/locations/' + SITE ? place() : {}, act: async (method, path, b) => {
     const c = path.split('/')[2], d = w.dev.find(x => x.device_code === c); w.post.push((b.command || path.split('/')[3]) + (b.destination ? ' ' + b.destination : ''));
     if (b.command === 'change_owner') d.replicant_code = b.target; else if (b.command === 'stow') { assert.equal(b.target, SHIP); assert.equal(d.replicant_code, FOUR); assert.equal(w.at, d.location); Object.assign(d, { stowed_in_device_code: SHIP, location: null, status: 'stowed' }); }
@@ -27,6 +27,7 @@ function world({ printed = 0, need = 40, lose = 0, refuse = false } = {}) {
 
 test('reads what a site still takes, in both spellings', () => {
   assert.deepEqual(needs({ megastructure: { requirements: { surge_plate: { needed: 12, contributed: 5 }, autofactory: { required: 4, current: 4, remaining: 0, complete: true } } } }), { surge_plate: 7 }); assert.deepEqual(needs({ megastructure: { requirements: [{ device_type: 'hull_plate', required: 9, current: 2 }] } }), { hull_plate: 7 }); assert.equal(needs({ location_type: 'planet' }), null);
+  assert.equal(progressOf({ megastructure: { progress_percentage: 82.7 } }), 83); assert.equal(progressOf({ megastructure: { progress_percentage: 0.4 } }), 0); assert.equal(progressOf({ megastructure: { progress: 0.42 } }), 42); assert.equal(progressOf({}), null);
 });
 
 test('prints, loads, flies there, hands over and comes home', async () => {
@@ -45,6 +46,7 @@ test('a lost reply hands nothing over twice, and what the site no longer takes c
 
 test('takes only what is needed there and known here, and can be called off', async () => {
   const { w, planner, tell, run, state } = world({ printed: 4, need: 3 }); assert.match((await tell('contribute 9 compute cores to BOOP-OBJ-1')).text, /brings 3 Compute Cores/); assert.match((await tell('contribute 9 harmonic lenses to BOOP-OBJ-1')).text, /I don’t know that device. Exodus Gate takes Compute Core/); assert.equal(await tell('print compute core'), null); assert.equal(offers({ megastructure: { requirements: {} } }, state()).length, 0);
+  w.odd = { harmonic_lens: { required: 40, current: 0, remaining: 40, complete: false } }; const none = (await tell('megastructure BOOP-OBJ-1')).text; assert.match(none, /blueprint unknown\nYou can print none of it/); assert.match((await tell('contribute 2 compute cores to BOOP-OBJ-1')).text, /takes no Compute Core, but 40 Harmonic Lens/); w.odd = null;
   await tell('contribute 3 compute cores to BOOP-OBJ-1', true); await run(() => w.dev.some(d => d.stowed_in_device_code)); assert.match((await tell('cancel contribution')).text, /gets unloaded/); await run(() => !planner.p.gift); assert.ok(w.dev.every(d => d.location === HOME)); assert.equal(w.taken.length, 0); assert.ok(!w.post.some(x => /travel/.test(x)));
   await tell('contribute 3 compute cores to BOOP-OBJ-1', true); assert.match(callOff(planner.p), /called off/); assert.equal(planner.p.gift, null);
 });
