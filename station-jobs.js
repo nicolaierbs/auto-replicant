@@ -3,6 +3,7 @@
 // So nothing is accepted that can't be finished in good time, and what the plan doesn't understand stays on the board.
 // A Racing Vessel carries no materials. A Cargo Freighter of its own brings a mixed load from the base and later exactly what a job lacks: resources to hand over, and what the vessel prints there, first of all a Survey Drone.
 // The freighter leaves without waiting for the replicant and keeps its owner: with shared devices each replicant may steer the others' where it is (guide). Until one is there it can't be reached.
+import { studies } from './study.js';
 import * as M from './dashboard/model.js';
 import { amount, amounts } from './transport.js';
 import { ventures } from './pilots.js';
@@ -55,7 +56,7 @@ const reached = u => !!u.stats && (u.goal ? (u.done || []).length >= u.goal : (u
 
 // What the replicant does next: { text } with act: [path, body, message], or ask, look, accept, complete, expired, finished, mark
 export function nextStep(p, s, now) {
-  const u = p.jobs, e = s.all.find(x => x.code === u.who); if (!e) return { text: 'waits until its replicant reports again' }; const who = e.rep.name, j = u.job, star = M.starOf(u.place), fleet = [...s.devices, ...s.remote], ship = e.rep.hosted_device_code, flight = e.rep.travel, at = flight ? null : e.rep.location, there = !!at && M.starOf(at) === star, f = u.freight ? fleet.find(d => code(d) === u.freight) : null;
+  const u = p.jobs, e = s.all.find(x => x.code === u.who); if (!e) return { text: 'waits until its replicant reports again' }; if (studies(p, u.who)) return { text: 'goes on once ' + e.rep.name + ' is back from its research' }; const who = e.rep.name, j = u.job, star = M.starOf(u.place), fleet = [...s.devices, ...s.remote], ship = e.rep.hosted_device_code, flight = e.rep.travel, at = flight ? null : e.rep.location, there = !!at && M.starOf(at) === star, f = u.freight ? fleet.find(d => code(d) === u.freight) : null;
   const out = !!f && starAt(f) === star; if (!j && (u.ending || reached(u))) { // only somebody on site can send the freighter home
     if (out) return there ? { text: 'sends its Cargo Freighter home', ending: true } : waitsForSim(p) ? { text: who + ' fetches its Cargo Freighter from ' + u.station + ' once its simulations are over' } : flight ? { text: who + ' is on its way to ' + goal(e.rep), until: due(flight) } : { text: 'next: ' + who + ' flies to ' + u.place, act: ['/replicants/' + u.who + '/travel', { destination: u.place }, who + ' flies to ' + u.place + ' to send its freighter home'], key: u.who };
     return f && f.cargo_used > 0 && !f.travel ? { text: 'its Cargo Freighter is unloaded again' } : { text: 'is done', finished: true };

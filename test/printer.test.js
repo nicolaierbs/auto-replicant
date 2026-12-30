@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { Store, summaryText } from '../store.js';
 import { Planner, forecast } from '../planner.js';
 import { runCommand } from '../commands.js';
+import { HUMANS } from '../terraform-player.js';
 
 const S = 'TESTA', B = S + '-BELT-1', ME = 'AAAA0001', SHIP = '5A1B0001', AF = 'AF000001', D1 = 'D0000001', iso = t => new Date(t).toISOString();
-const BLUEPRINTS = { mining_drone: [600, { structural: 100, conductive: 50 }], survey_drone: [300, { structural: 60, rares: 5 }], autofactory: [2400, { structural: 200, conductive: 100 }], heaven_vessel: [28800, { structural: 500, conductive: 300 }], empty_replicant_matrix: [14400, { structural: 50, conductive: 100 }] };
+const BLUEPRINTS = { bio_seeder: [933, { structural: 750, carbon: 200 }], mining_drone: [600, { structural: 100, conductive: 50 }], survey_drone: [300, { structural: 60, rares: 5 }], autofactory: [2400, { structural: 200, conductive: 100 }], heaven_vessel: [28800, { structural: 500, conductive: 300 }], empty_replicant_matrix: [14400, { structural: 50, conductive: 100 }] };
 const PLENTY = { structural: 5000, conductive: 5000, silicates: 5000, carbon: 5000, volatiles: 5000, rares: 5000 };
 
 // Small game server with two printers: starts the first job of the queue once the material is enough, deducts it and reports the end
@@ -53,6 +54,10 @@ test('Autofactory first, the vessel helps with short prints, long ones wait for 
   await run(31); assert.deepEqual(orders().slice(2), ['Vessel mining_drone'], 'after the first short print the vessel takes the next short one, not the long one');
   await run(40); assert.equal(isPrinting(AF), 'heaven_vessel'); assert.deepEqual(planner.p.prints, []); await run(30, 1000000);
   assert.deepEqual(w.finished.map(x => x[1]).sort(), ['heaven_vessel', 'mining_drone', 'mining_drone', 'survey_drone'], 'everything exactly once'); assert.equal(orders().length, 4);
+});
+test('terraforming devices only go to an Autofactory, and the snapshot shows an order for a planet and a research trip', async () => {
+  const { planner, sp, tell, run, orders } = world(); for (const t of ['bio seeder', 'bio seeder', 'survey drone']) await tell('print ' + t); await run(3); assert.deepEqual(orders(), ['Factory bio_seeder', 'Vessel survey_drone']); assert.deepEqual(planner.p.prints, ['bio_seeder']); await run(40); assert.deepEqual(orders().slice(2), [], 'the vessel is free and leaves it alone');
+  Object.assign(planner.p, { world: { who: ME, name: 'T-1', body: 'DORA-3', star: 'DORA', home: B, range: HUMANS, kit: { bio_seeder: 1 }, codes: [], parts: [], lifts: [], drone: null, x: null, since: 0 }, study: { who: ME, name: 'T-1', back: B, over: true, q: { star: 'LAB' } } }); const b = await planner.snapshot(); assert.equal(b.world.body, 'DORA-3'); assert.match(b.world.text, /to print/); assert.equal(b.study.text, 'comes back to ' + B); assert.match((await tell('plan')).text, /Research at LAB: T-1 comes back.*\n?Terraforming of DORA-3: /); assert.ok(sp);
 });
 test('an Autofactory is being built: long prints wait for it, even if it shows up late', async () => {
   const u = world({ factory: false }), { w, planner, tell, run, orders, dev } = u; await tell('print autofactory'); await run(3); await tell('print heaven vessel'); await tell('print survey drone');

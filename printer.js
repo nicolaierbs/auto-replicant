@@ -9,6 +9,8 @@ import { plugged, mayPrint } from './simulate.js';
 import { setsOut as offToStation } from './station-jobs.js';
 import { setsOut as offToSite } from './contribute.js';
 import { setsOut as offExploring } from './expedition.js';
+import { factoryOnly } from './terraform.js';
+import { studies } from './study.js';
 
 const MIN = 60000, LONG = 3600; // seconds: longer prints would tie up the vessel for too long, it can neither fly nor do anything else meanwhile
 const types = l => (l || []).map(q => typeof q === 'string' ? q : q.device_type);
@@ -22,7 +24,7 @@ export function printer(devices, rep, here, present, crew = []) {
 // What a printer may start: null for anything, otherwise only these. Before leaving for a foothold a vessel prints only what goes along, and whoever is about to leave prints nothing.
 export function limits(p, s, d) {
   if (d.factory) return null; const own = d.unit ? ventures(p).find(k => k.who === d.unit) : mainFoothold(p), kit = () => stillToPrint(focus(p, own, s.devices), view(s, own));
-  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] || setsOut(p, d.unit) || offToStation(p, d.unit) || offToSite(p, d.unit) || offExploring(p, d.unit) || helping(p, s, d.unit) ? [] : plugged(p, d.unit) ? mayPrint(p, d.unit) : own ? kit() : null;
+  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] || setsOut(p, d.unit) || offToStation(p, d.unit) || offToSite(p, d.unit) || offExploring(p, d.unit) || studies(p, d.unit) || helping(p, s, d.unit) ? [] : plugged(p, d.unit) ? mayPrint(p, d.unit) : own ? kit() : null;
   return p.departure || (s.E && helping(p, s, s.E.code)) || mainOnly(p.scouting) || (p.sol && p.sol.ready) || setsOff(p, s) ? [] : own ? kit() : null;
 }
 export const ship = rep => ({ code: rep.hosted_device_code, factory: false, printJob: rep.printing || null, waitingPrints: types(rep.print_queue) });
@@ -75,7 +77,7 @@ export async function runPrinters(planner, s, now) {
   // The order is the priority: what is further up keeps its material. Only the first one that has to wait is ordered ahead.
   let waiting = false;
   for (const [i, type] of [...p.prints].entries()) {
-    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => !only.get(x) || only.get(x).includes(type)), s.duration[type] || 0) : null;
+    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => (x.factory || !factoryOnly(type)) && (!only.get(x) || only.get(x).includes(type))), s.duration[type] || 0) : null;
     for (const r of M.RES) supplies[r] = (supplies[r] || 0) - (k[r] || 0);
     if (!d || missing) waiting = true; if (!d) continue;
     free.splice(free.indexOf(d), 1); const m = memo(p, d.code); m.sent = now; m.order = type;

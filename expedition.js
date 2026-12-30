@@ -36,7 +36,7 @@ export function nextStep(p, s, systems = {}, goals = []) {
     // Two freighters with materials and the drones first. The base keeps two freighters for itself.
     if (u.freight.length < LOADS.length) {
       const other = [(p.shop || {}).freight, (p.jobs || {}).freight], l = fleet.filter(d => d.device_type === FREIGHT && !other.includes(code(d)) && !joins(p, d)), free = l.filter(d => d.location === u.home && d.in_control_range !== false && loose(d) && !(d.cargo_used > 0) && !p.pinned[code(d)] && !d.busy), need = LOADS.length - u.freight.length, spare = l.length - SPARE;
-      if (spare > 0 && free.length) return { text: 'next: pick ' + name(free[0]), pick: { freight: [code(free[0])] } };
+      if (spare > 0 && free.length) { const l = free.slice(0, Math.min(need, spare)); return { text: 'next: pick ' + list(l.map(name)), pick: { freight: l.map(code) } }; } // all at once, otherwise a transport takes the next one
       const coming = p.prints.filter(t => t === FREIGHT).length + s.running.filter(x => x.type === FREIGHT).length + s.printer.reduce((a, x) => a + x.waitingPrints.filter(t => t === FREIGHT).length, 0), lack = need - Math.max(0, spare) - coming;
       return { text: 'waits until ' + (need === 1 ? 'a Cargo Freighter is' : need + ' Cargo Freighters are') + ' free at ' + u.home, ...(lack > 0 ? { print: { type: FREIGHT, n: lack } } : {}), seeks: spare > 0 };
     }

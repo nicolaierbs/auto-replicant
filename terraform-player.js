@@ -12,7 +12,7 @@ export const TOOLS = {
 };
 const REVERSIBLE = ['atmo_processor', 'gas_separator', 'aquifer_tap'], NAMES = { oxygen: 'oxygen', temperature: 'surface temperature|temperature', pressure: 'atmospheric pressure|pressure', toxicity: 'toxicity', hydrosphere: 'hydrosphere', tectonic: 'tectonic(?: activity| index)?', biosphere: 'biosphere(?: index)?' };
 export const HUMANS = { temperature: [270, 300], pressure: [.8, 1.2], oxygen: [18, 25], toxicity: [0, 5], hydrosphere: [40, 70], tectonic: [5, 30], biosphere: [30, 70] }; // GET /species on 2026-12-30
-const KEYS = Object.keys(ATTRIBUTES), INSIDE = .25, SOON = 1.5, code = d => d.device_code, round = (x, n = 3) => Math.round(x * 10 ** n) / 10 ** n;
+const KEYS = Object.keys(ATTRIBUTES), INSIDE = .25, SOON = 1.5, HOLD = 4, code = d => d.device_code, round = (x, n = 3) => Math.round(x * 10 ** n) / 10 ** n;
 export const isMonitor = d => /terraform\w*_monitor|^monitor/.test(d.device_type), isRegulator = d => /regulator/.test(d.device_type), isTool = d => d.device_type in TOOLS, isGear = d => isMonitor(d) || isRegulator(d) || isTool(d);
 
 // The goal as the scenario words it: ranges it names itself count, then the species it names, otherwise Humans
@@ -57,6 +57,8 @@ export function nextSettings(t, v) {
   // Small corrections (least) only once everything is right, because every one is a command.
   const ran = {}; for (const kind of Object.keys(count)) { const l = tools.filter(d => d.device_type === kind && on[code(d)]); ran[kind] = l.reduce((s, d) => s + ((set[code(d)] || [])[1] ?? 1) * ((set[code(d)] || [])[0] === 'decrease' ? -1 : 1), 0) * (l.length ? level(l.length) / l.length : 0); }
   const did = effect(ran, x), fine = inside(x, t.range), least = fine.length === KEYS.length ? .004 : .03; t.base ||= Object.fromEntries(KEYS.map(k => [k, 0])); for (const k of KEYS) { const d = (a[k] || {}).delta; if (Number.isFinite(d)) t.base[k] = d - did[k]; }
+  // Without a regulator to come (t.holds) the planet has to be held for long: nothing changes as long as everything stays well inside for some ticks
+  if (t.holds && !regulator && fine.length === KEYS.length && KEYS.every(k => { const [lo, hi] = t.range[k], y = x[k] + HOLD * ((a[k] || {}).delta || 0), edge = (hi - lo) * INSIDE / 2; return y > lo + edge && y < hi - edge; })) { t.text = t.body + ', tick ' + t.ticks + ': everything right'; return { text: t.text, acts }; }
   const want = {}; for (const k of KEYS) { const [lo, hi] = t.range[k], edge = (hi - lo) * INSIDE, goal = Math.max(lo + edge, Math.min(hi - edge, x[k])); want[k] = (goal - x[k]) / SOON; }
   const plan = balance(count, t.base, want, t.range, x);
   for (const kind of Object.keys(count)) {
