@@ -137,9 +137,10 @@ test('a scenario that is finished can be played once more, before the training',
   await tell('T-5: run Mining Rush', true); assert.deepEqual(planner.p.sim.list, ['hunter_gatherer', 'mining_rush', 'terraforming_training_1']); await run(() => !planner.p.sim); const played = w.post.filter(x => /^enter/.test(x)); assert.deepEqual(played.slice(0, 2), ['enter mining_rush', 'enter hunter_gatherer']); assert.equal(played.at(-1), 'enter terraforming_training_1');
 });
 
-test('empties the wrecks at the planets first, and tells apart what lies where', async () => {
+test('digs at a big wreck, but leaves a small one alone while the belt gives more', async () => {
   const WRECK = { name: 'Crashed Vessel', amounts: { structural: 250, conductive: 170, carbon: 80 } }, POOR = { density: 'moderate', resources: { structural: 'scarce', silicates: 'moderate', conductive: 'low', carbon: 'high', rares: 'scarce', volatiles: 'moderate' } }, time = async planets => { const { w, planner, tell, run } = world({ VIRTUA: { ...POOR, planets }, VIRTUB: null, VIRTUC: null }); w.shut = true; await tell('T-5: run Mining Rush', true); await run(() => planner.p.sim.run && planner.p.sim.run.camp); const v = w.sim; await run(() => !planner.p.sim, 9000); assert.ok(w.runs[0].score_seconds > 0); return { v, seconds: w.runs[0].score_seconds }; };
-  const [a, b] = [await time([WRECK, null, { ...WRECK, hidden: true }]), await time([null, null, null])]; assert.deepEqual(Object.values(a.v.sites['VIRTUA-1-SAL-1'].left).filter(Boolean), [], 'nothing stays behind'); assert.ok(a.seconds < b.seconds - 200, a.seconds + ' instead of ' + b.seconds); assert.ok(b.seconds < 5400, 'takes ' + b.seconds + ' s without any');
+  const [a, b] = [await time([WRECK, null, { ...WRECK, hidden: true }]), await time([null, null, null])]; assert.equal(a.v.sites['VIRTUA-1-SAL-1'].left.structural, 0); assert.ok(a.seconds < b.seconds - 100, a.seconds + ' instead of ' + b.seconds); assert.ok(b.seconds < 5400, 'takes ' + b.seconds + ' s without any');
+  const { w, planner, tell, run } = world({ VIRTUA: { ...DENSE, planets: [{ name: 'Orbital Debris Field', amounts: { structural: 120, conductive: 80 } }] }, VIRTUB: null, VIRTUC: null }); await tell('T-5: run Mining Rush', true); await run(() => planner.p.sim.run); const v = w.sim; await run(() => !planner.p.sim); assert.equal(v.sites['VIRTUA-1-SAL-1'].left.structural, 120);
 });
 
 test('a run remembers for the next one that no other star can be reached', async () => {

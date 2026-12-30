@@ -179,6 +179,9 @@ export async function playRound(planner) {
   const home = M.starOf(ship.location); if (!k.camp && home && k.maps[home] && !k.maps[home].belts.length && !(k.asked ||= {})[home]) { k.asked[home] = true; const b = ((await sp.peek('/locations/' + home + '-BELT-1').catch(() => null)) || {}).belt; if (b) k.maps[home].belts = [{ at: b.designation, density: b.density, resources: b.resources }]; } // a scan that named no belt: is there really none?
   // The planets around the camp: which are there, what lies on them, and how much is left where a drone digs
   if (k.camp && !k.bodies && k.kind !== 'pile') { const l = (k.planets || {})[M.starOf(k.camp)] || [], names = l.length ? l : Array.from({ length: 12 }, (x, i) => M.starOf(k.camp) + '-' + (i + 1)); k.bodies = {}; for (const at of names.slice(0, 20)) { const a = await sp.peek('/locations/' + at).catch(err => { if (!gone(err)) throw err; return null; }); if (a) k.bodies[at] = body(a, now); else if (!l.length) break; } }
+  for (const d of devices) if (d.mining && d.mining.quantity_mined > 0 && (k.bodies || {})[d.location]) { // what a cycle brought tells what a wreck held: a twentieth each
+    const n = Math.floor((now - Date.parse(d.mining.started_at)) / 40000), l = k.bodies[d.location].sites; if (n > 0 && l.length === 1 && !(k.totals[l[0].id] || {})[d.mining.resource_type]) (k.totals[l[0].id] ||= {})[d.mining.resource_type] = d.mining.quantity_mined / n * 20;
+  }
   for (const [at, b] of Object.entries(k.bodies || {})) {
     const there = devices.some(d => d.location === at && d.device_type === 'mining_drone'); if (!(news.includes(at) || (there && now - b.seen >= WRECK) || (b.left && !there))) continue;
     const [a, i] = await Promise.all([sp.peek('/locations/' + at), sp.peek('/inventory?location=' + at)]), l = M.inventory(i); k.bodies[at] = { ...body(a, now), scanned: b.scanned || news.includes(at) || !!(a.planet || a.moon || {}).scanned, left: there }; if (l[at]) k.stock[at] = l[at];

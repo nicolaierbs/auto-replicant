@@ -1,5 +1,5 @@
 // A small virtual star cluster for the mining scenarios: belts with sites that run dry, planets with salvage, everything three times as fast.
-// Measured in the game on 2026-12-26 to 30: cycle times and yields of belts, about 25 s per cycle and a tenth of what was there at salvage (from how long real sites lasted), a minute or so per planet scan.
+// Measured in the game on 2026-12-26 to 30: cycle times and yields of belts, 40 s per cycle and a twentieth of what was there at salvage, the same inside as outside, a minute or so per planet scan.
 import assert from 'node:assert/strict';
 import * as M from '../../dashboard/model.js';
 
@@ -15,7 +15,7 @@ export function cluster(w, scenario, { maps, target, kind }) {
   const site = (belt, n, size) => { const b = maps[star(belt)], id = belt + '-SITE-' + n; v.sites[id] = { belt, keeper: null, full: Object.fromEntries(M.RES.map(r => [r, Math.round(size * { structural: 160, silicates: 57, conductive: 43, carbon: 41, rares: 12, volatiles: 12 }[r] * YIELD[b.resources[r]])])) }; v.sites[id].left = { ...v.sites[id].full }; return id; };
   for (const [s, b] of Object.entries(maps)) if (b) site(s + '-BELT-1', 0, 1);
   for (const [s, b] of Object.entries(maps)) ((b || {}).planets || []).forEach((x, i) => { if (x && x.amounts) v.sites[s + '-' + (i + 1) + '-SAL-1'] = { belt: s + '-' + (i + 1), salvage: x.name, hidden: !!x.hidden, full: Object.fromEntries(M.RES.map(r => [r, x.amounts[r] || 0])), left: Object.fromEntries(M.RES.map(r => [r, x.amounts[r] || 0])) }; });
-  const body = o => { const [s, n, ...more] = String(o || '').split('-'); return !more.length && /^\d+$/.test(n || '') && ((maps[s] || {}).planets || [])[n - 1] !== undefined; }, gap = o => (body(o) ? 75 : CYCLE[maps[star(o)].density]) / 3 * 1000;
+  const body = o => { const [s, n, ...more] = String(o || '').split('-'); return !more.length && /^\d+$/.test(n || '') && ((maps[s] || {}).planets || [])[n - 1] !== undefined; }, gap = o => body(o) ? 40000 : CYCLE[maps[star(o)].density] / 3 * 1000;
   v.count = {}; v.open = belt => Object.entries(v.sites).filter(([, x]) => x.belt === belt && !x.closed && !x.hidden);
   v.step = () => { // one second
     for (const d of v.dev) {
@@ -25,7 +25,7 @@ export function cluster(w, scenario, { maps, target, kind }) {
       if (d.scan && Date.parse(d.scan.completes_at) <= w.t) { const n = v.count[d.location] = (v.count[d.location] || 0) + 1, id = site(d.location, n, Math.max(.1, 1 - n * .08)); v.sites[id].keeper = d.device_code; d.scan = null; d.status = 'tracking'; d.tracking_site = id; w.sp.applyEvent({ id: 'ev' + ++w.ev, event: 'search.completed', category: 'search', device_code: d.device_code, device_type: 'survey_drone', replicant_code: FIVE, star: star(d.location), location: d.location, payload: { report: { site: id, resources: v.sites[id].full } } }); }
       if (d.mining && w.t >= d.mining.next) {
         const b = maps[star(d.location)], r = d.mining.resource_type, x = v.open(d.location).find(([, x]) => x.left[r] > 0); if (!x) { d.mining = null; d.status = 'idle'; continue; }
-        const got = Math.min(x[1].salvage ? Math.ceil(x[1].full[r] / 10) : YIELD[b.resources[r]], x[1].left[r]); x[1].left[r] -= got; (v.stock[d.location] ||= {})[r] = (v.stock[d.location][r] || 0) + got; v.mined += got; d.mining.next += gap(d.location);
+        const got = Math.min(x[1].salvage ? Math.max(1, Math.round(x[1].full[r] / 20)) : YIELD[b.resources[r]], x[1].left[r]); x[1].left[r] -= got; (v.stock[d.location] ||= {})[r] = (v.stock[d.location][r] || 0) + got; v.mined += got; if (d.mining.started_at) d.mining.quantity_mined += got; d.mining.next += gap(d.location);
       }
     }
     v.peak = Math.max(v.peak, v.dev.filter(d => d.mining).length); const piles = Object.values(v.stock).map(M.total), all = piles.reduce((a, b) => a + b, 0), done = kind === 'pile' ? Math.max(0, ...piles) : kind === 'stock' ? all : v.mined;
@@ -40,7 +40,7 @@ export function cluster(w, scenario, { maps, target, kind }) {
     else if (b.command === 'travel') { if (d.mining || d.scan || d.tracking_site) fail(409, 'Device is busy'); if (!body(b.destination) && !maps[star(b.destination)]) fail(404, 'Unknown destination'); d.travel = { destination: b.destination, arrives_at: iso(w.t + 15000) }; d.status = 'travelling'; }
     else if (b.command === 'scan') { if (d.scan || d.tracking_site || !body(d.location)) fail(409, 'Cannot scan here'); d.scan = { body: d.location, completes_at: iso(w.t + 67000) }; d.status = 'scanning'; }
     else if (b.command === 'deactivate') { if (d.tracking_site) v.sites[d.tracking_site].closed = true; Object.assign(d, { mining: null, scan: null, tracking_site: undefined, status: 'idle' }); }
-    else if (b.command === 'start_mining' || b.command === 'retarget') { if (!/BELT/.test(d.location) && !body(d.location)) fail(400, 'Nothing to mine here'); if (!v.open(d.location).some(([, x]) => x.left[b.resource_type] > 0)) fail(409, 'Resource depleted or removed'); if ((b.command === 'retarget') !== !!d.mining) fail(409, 'Wrong command'); d.mining = { resource_type: b.resource_type, next: w.t + gap(d.location) }; d.status = 'mining (' + b.resource_type + ')'; }
+    else if (b.command === 'start_mining' || b.command === 'retarget') { if (!/BELT/.test(d.location) && !body(d.location)) fail(400, 'Nothing to mine here'); if (!v.open(d.location).some(([, x]) => x.left[b.resource_type] > 0)) fail(409, 'Resource depleted or removed'); if ((b.command === 'retarget') !== !!d.mining) fail(409, 'Wrong command'); d.mining = { resource_type: b.resource_type, started_at: iso(w.t), quantity_mined: 0, next: w.t + gap(d.location) }; d.status = 'mining (' + b.resource_type + ')'; }
     else if (b.command === 'search') { if (!/BELT/.test(d.location)) fail(400, 'No belt here'); if (v.open(d.location).length + v.dev.filter(x => x.scan && x.location === d.location).length >= 5) fail(409, 'Too many sites'); const n = v.count[d.location] || 0; d.scan = { completes_at: iso(w.t + (420 + n * 240) / 3 * 1000) }; d.status = 'searching'; }
     else fail(400, 'Unknown command ' + b.command);
     return {};
