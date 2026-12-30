@@ -38,7 +38,7 @@ function cluster(w, scenario, { maps, target, kind }) {
     v.peak = Math.max(v.peak, v.dev.filter(d => d.mining).length); const piles = Object.values(v.stock).map(M.total), all = piles.reduce((a, b) => a + b, 0), done = kind === 'pile' ? Math.max(0, ...piles) : kind === 'stock' ? all : v.mined;
     if (!v.ended && done >= target) v.ended = w.t;
   };
-  v.locate = p => { const belt = p.split('/')[2]; return { location: belt, belt: { designation: belt, ...maps[star(belt)] }, resource_sites: v.open(belt).map(([designation, x]) => ({ designation, resources_remaining_pct: Object.fromEntries(M.RES.map(r => [r, Math.ceil(x.left[r] / Math.max(1, x.full[r]) * 100)])) })) }; };
+  v.locate = p => { const belt = p.split('/')[2]; if (!maps[star(belt)]) fail(404, 'No belt at this location'); return { location: belt, belt: { designation: belt, ...maps[star(belt)] }, resource_sites: v.open(belt).map(([designation, x]) => ({ designation, resources_remaining_pct: Object.fromEntries(M.RES.map(r => [r, Math.ceil(x.left[r] / Math.max(1, x.full[r]) * 100)])) })) }; };
   v.command = (c, b) => {
     const d = v.dev.find(x => x.device_code === c) || fail(404, 'No device ' + c), aboard = !!d.stowed_in_device_code;
     if (b.command === 'deploy') { if (!aboard || v.ship.travel) fail(409, 'Cannot deploy'); d.stowed_in_device_code = null; d.location = v.ship.location; d.status = 'idle'; }
@@ -51,7 +51,7 @@ function cluster(w, scenario, { maps, target, kind }) {
     else fail(400, 'Unknown command ' + b.command);
     return {};
   };
-  v.fly = to => { const d = v.ship; if (d.printing) fail(409, 'Cannot cruise while autofactory is printing'); if (d.mining) fail(409, 'Busy mining'); if (d.travel) fail(409, 'Already travelling'); assert.ok(star(to) in maps, 'flies only to stars that exist: ' + to); if (star(to) !== star(d.location) && v.dev.some(x => x.location === d.location && x !== d && !x.mining && x.device_type === 'mining_drone') && v.dev.filter(x => x.stowed_in_device_code).length < 10) v.forgot = (v.forgot || 0) + 1; d.travel = { destination: to, arrives_at: iso(w.t + (star(to) === star(d.location) ? 40000 : 60000)) }; d.location = null; d.status = 'travelling'; return d.travel; };
+  v.fly = to => { const d = v.ship; if (w.shut && star(to) !== 'VIRTUA') fail(404, 'Unknown star designation'); if (d.printing) fail(409, 'Cannot cruise while autofactory is printing'); if (d.mining) fail(409, 'Busy mining'); if (d.travel) fail(409, 'Already travelling'); assert.ok(star(to) in maps, 'flies only to stars that exist: ' + to); if (star(to) !== star(d.location) && v.dev.some(x => x.location === d.location && x !== d && !x.mining && x.device_type === 'mining_drone') && v.dev.filter(x => x.stowed_in_device_code).length < 10) v.forgot = (v.forgot || 0) + 1; d.travel = { destination: to, arrives_at: iso(w.t + (star(to) === star(d.location) ? 40000 : 60000)) }; d.location = null; d.status = 'travelling'; return d.travel; };
   v.print = b => { const k = COSTS[b.device_type], s = v.stock[v.ship.location] || {}; if (v.ship.mining) fail(409, 'Busy mining'); assert.ok(!v.ship.printing && Object.entries(k).every(([r, n]) => s[r] >= n), 'prints only what it can pay'); for (const r in k) s[r] -= k[r]; v.ship.printing = { device_type: b.device_type, completes_at: iso(w.t + TIME[b.device_type] / 3 * 1000) }; v.ship.status = 'printing'; return {}; };
   return v;
 }
@@ -154,6 +154,11 @@ test('a scan that answers without belts and a history with other numbers do no h
   const { w, planner, tell, run, log } = world(); w.odd = true; await tell('T-5: run Mining Rush', true); await run(() => planner.p.sim && planner.p.sim.run); await run(() => !planner.p.sim); assert.ok(log().some(t => /finished “Mining Rush”/.test(t))); assert.deepEqual(w.sim.scans, ['VIRTUA']);
 });
 
+test('settles at the belt it has when no other star can be reached, and digs up what is worth it', async () => {
+  const POOR = { density: 'moderate', resources: { structural: 'scarce', silicates: 'moderate', conductive: 'low', carbon: 'high', rares: 'scarce', volatiles: 'moderate' } }, { w, planner, tell, run } = world({ VIRTUA: POOR, VIRTUB: DENSE, VIRTUC: DENSE }); w.shut = true;
+  await tell('T-5: run Mining Rush', true); await run(() => planner.p.sim.run && planner.p.sim.run.camp === 'VIRTUA-BELT-1'); assert.ok(w.t - w.sim.t0 < 120000, 'loses no time over it'); await run(() => !planner.p.sim, 9000); assert.ok(w.runs[0].score_seconds > 0, 'finishes');
+});
+
 test('an order it is out for already gets finished first', async () => {
   const { w, planner, tell } = world(); for (const x of w.dev) if (x.device_type === 'compute_core') { x.replicant_code = FIVE; x.stowed_in_device_code = FAST; x.location = null; }
   w.at = 'FAR-3'; planner.p.departures = { [FIVE]: B }; await tell('T-5: run the simulations', true); assert.match((await tell('simulations')).text, /comes after the other order of T-5/); assert.ok(!w.post.some(x => x === 'fly ' + PLACE));
@@ -161,7 +166,7 @@ test('an order it is out for already gets finished first', async () => {
 });
 
 test('a refused command rests for a while instead of being sent every few seconds', () => {
-  const k = { who: FIVE, ship: 'S', kind: 'mined', target: 3000, stars: [], maps: { VIRTUA: { belts: [{ at: 'VIRTUA-BELT-1', ...DENSE }] } }, used: [], camp: 'VIRTUA-BELT-1', stock: {}, totals: {}, spent: 0, turned: {}, dry: {}, no: { '/devices/M start_mining': { n: 3, until: 2000 } } };
+  const k = { who: FIVE, ship: 'S', kind: 'mined', target: 3000, stars: [], maps: { VIRTUA: { belts: [{ at: 'VIRTUA-BELT-1', ...DENSE }] } }, used: [], camp: 'VIRTUA-BELT-1', stock: {}, totals: {}, spent: 0, turned: {}, dry: {}, no: Object.fromEntries(M.RES.map(r => ['/devices/M start_mining ' + r, { n: 3, until: 2000 }])) };
   const v = t => ({ now: t, devices: [{ device_code: 'S', device_type: 'heaven_vessel', location: 'VIRTUA-BELT-1', status: 'idle' }, { device_code: 'M', device_type: 'mining_drone', location: 'VIRTUA-BELT-1', status: 'idle' }], sites: [{ designation: 'VIRTUA-BELT-1-SITE-0', resources_remaining_pct: Object.fromEntries(M.RES.map(r => [r, 100])) }], costs: COSTS, times: TIME });
   assert.ok(!nextMoves(k, v(1000)).acts.some(a => a.path === '/devices/M')); assert.ok(nextMoves(k, v(3000)).acts.some(a => a.path === '/devices/M'));
 });

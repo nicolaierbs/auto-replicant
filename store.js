@@ -63,7 +63,7 @@ export class Store {
   // While a replicant is plugged into a simulation (simulate.js), the server reports the virtual star cluster under its own paths. What was known before plugging in stands in for it, so that nothing from in there counts outside.
   simulation() { const u = (this.d.plan || {}).sim; return u ? u.run || u.entering || null : null; }
   frozen(path) { const k = this.simulation(); if (!k || ownerIn(path) !== k.who) return null; return path.startsWith('/devices?') ? { devices: k.real.devices, next_cursor: null } : k.real.rep; }
-  isVirtual(star) { const k = this.simulation(); return !!star && (/^VIRTU/.test(star) || (!!k && (star === k.star || k.stars.some(x => x.star === star)))); }
+  isVirtual(star) { const k = this.simulation(); return !!star && (/^VIRT/.test(star) || (!!k && (star === k.star || k.stars.some(x => x.star === star)))); }
   // An event from in there: whatever the plugged-in replicant does, except with a device of its own outside
   isInside(e) { const k = this.simulation(); return !!k && !/^simulation/.test(e.category || e.event || '') && (e.replicant_code === k.who || this.isVirtual(e.star)) && !k.real.devices.some(d => d.device_code === e.device_code); }
   // Asks past the memory, only for what a simulation needs

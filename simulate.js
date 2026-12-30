@@ -3,7 +3,7 @@
 // While it is plugged in, the server reports the virtual star cluster under the replicant's own paths. So store.js keeps what was known about it before (run.real), and nothing from in there gets into the stock, the star chart or the plan.
 // It cannot steer anything outside meanwhile, and nothing of its own is in range. That is why everything it owns at the base goes to another replicant there before it leaves.
 import * as M from './dashboard/model.js';
-import { kindOf, nextMoves, progress } from './simulation-player.js';
+import { kindOf, keyOf, nextMoves, progress } from './simulation-player.js';
 import { ventures } from './pilots.js';
 
 export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
@@ -123,6 +123,7 @@ export async function playRound(planner) {
   if (k.camp && !ship.travel && M.starOf(ship.location) === M.starOf(k.camp) && (fresh || !k.sites || k.sitesOf !== k.camp || now - k.seen >= PLACES)) {
     const [a, b] = await Promise.all([sp.peek('/locations/' + k.camp), sp.peek('/inventory?location=' + k.camp)]); k.sites = a.resource_sites || []; k.sitesOf = k.camp; k.seen = now; const l = M.inventory(b); if (l[k.camp]) k.stock[k.camp] = l[k.camp];
   }
+  const home = M.starOf(ship.location); if (!k.camp && home && k.maps[home] && !k.maps[home].belts.length && !(k.asked ||= {})[home]) { k.asked[home] = true; const b = ((await sp.peek('/locations/' + home + '-BELT-1').catch(() => null)) || {}).belt; if (b) k.maps[home].belts = [{ at: b.designation, density: b.density, resources: b.resources }]; } // a scan that named no belt: is there really none?
   const n = nextMoves(k, { now, devices, sites: k.sitesOf === k.camp ? k.sites : null, costs: planner.sp.costsNow(), times: planner.sp.costsNow('print_time') }); k.text = n.text;
   if (!k.log.length || now - k.log[0][0] * 1000 - k.since >= MIN) k.log.unshift([Math.round((now - k.since) / 1000), Math.floor(progress(k)), devices.filter(d => d.device_type === 'mining_drone').length, devices.filter(d => d.device_type === 'survey_drone').length, k.used.length, n.text]);
   for (const a of n.acts) {
@@ -131,7 +132,7 @@ export async function playRound(planner) {
       if (a.scan) { const m = r && r.asteroid_belt ? r : await sp.peek('/locations/' + a.scan); if (m && (m.asteroid_belt || m.system_scanned)) k.maps[a.scan] = { belts: ((m.asteroid_belt || {}).belts || []).map(b => ({ at: b.designation, density: b.density, resources: b.resources })) }; }
       if (a.print) { k.printed++; const c = sp.costsNow()[a.print] || {}; k.spent += Object.values(c).reduce((x, y) => x + y, 0); if (k.stock[k.camp]) for (const r in c) k.stock[k.camp][r] = Math.max(0, (k.stock[k.camp][r] || 0) - c[r]); k.seen = 0; }
     } catch (err) {
-      if (!gone(err)) throw err; if (a.body.resource_type && k.camp) k.dry[k.camp + ' ' + a.body.resource_type] = now + MIN; const what = a.path + ' ' + (a.body.command || a.body.resource_type || a.body.device_type || ''), x = k.no[what] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + a.text + '”: ' + short(err.message, 200)); } // three times in a row is worth a rest and a note
+      if (!gone(err)) throw err; if (a.body.resource_type && k.camp) k.dry[k.camp + ' ' + a.body.resource_type] = now + MIN; if (a.body.destination && /unknown star/i.test(err.message)) { (k.lost ||= []).push(a.body.destination); continue; } const what = a.path + ' ' + keyOf(a.body), x = k.no[what] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + a.text + '”: ' + short(err.message, 200)); } // three times in a row is worth a rest and a note
     }
   }
   sp.save();
