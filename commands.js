@@ -5,6 +5,7 @@ import { sum, amounts, richestSite, base, unassigned, demand } from './planner.j
 import { AUTO } from './automation.js';
 import { active as onTrail, underway, trailCommand } from './trail.js';
 import { projectCommand } from './megastructure.js';
+import { contributeCommand } from './contribute.js';
 import { frontIndex, assignment, crossOff } from './printer.js';
 import { waitsFor, available, into, COPY_INTO, wantedHost, hostName, original } from './replicate.js';
 import { others, settlers, racer, flies, mainOnly, unitOf, view, vessel, upper, atBase, ventures, keepVentures, dropVenture, mainFoothold, venturesText } from './pilots.js';
@@ -46,6 +47,7 @@ export const HELP = [
   'Shopping: shop at Sol (another replicant flies to Riker’s shop, buys one of each device you can’t print yet, and the Autofactory takes them apart to learn the blueprints), NAME: shop at Sol, cancel shopping',
   'Simulations: run the simulations (another replicant flies to the datacentre at MIRFAKA-OBJ-1 with Compute Cores and plays the timed scenarios for the leaderboards: four about mining, then Terraforming Training, which unlocks terraforming), NAME: run Mining Rush (also once more, for a better time), run Terraforming Training, simulations (how far it is), scenarios (what the interface offers), simulation log, go on with the simulations (after one without a score), cancel simulations',
   'Station jobs: do station jobs at Thalassa (another replicant flies to that colony station, takes one contract after another off its job board and hands them in, until it leads the station’s list; a Cargo Freighter brings the materials), NAME: do 5 station jobs at Thalassa, station jobs (how far it is), go on with the station jobs, cancel station jobs (finishes the one it has taken), abandon the station job (costs reputation)',
+  'Megastructures: megastructure PLACE (what the site still takes, and what of it you can print), contribute 20 compute cores to PLACE (another replicant brings them, what is missing gets printed first, and the site keeps them), NAME: contribute …, contribution (how far it is), cancel contribution',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
   'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), observatory (where it has searched and what comes next), skip HALPLON and CERKEUS with the observatory, cancel observatory to LORRCRUSA, cancel observatory. If you have several, each gets a star of its own; move observatory C212370B to EELDUNYR names one',
   'Asteroids: divert HALPLON-OBJ-1 (Propulsors push it off its course; without their blueprint a vessel there scans the system first, which may unlock it), divert the asteroid with 6 propulsors, cancel divert, cancel divert HALPLON-OBJ-1. With auto asteroids on, every asteroid in reach is diverted by itself, before anything else. build 32 propulsors: they wait at your base for the next asteroid, and what asteroids use up is printed again (auto reserve off stops that), cancel reserve',
@@ -84,7 +86,7 @@ export function describe(text, all) {
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
 const grounds = e => e.rep.name + (e.host && e.host.device_type === 'cargo_vessel' ? ' lives in a Cargo Vessel, and that is kept for drones and materials.' : racer(e) ? ' lives in a Racing Vessel. It meets requests and scouts, but its hold is too small for this.' : ' lives in a device that can’t fly between stars.');
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.helps, p.noHelp, p.shop && [p.shop.who, p.shop.skip], p.sim && [p.sim.who, p.sim.list, !!p.sim.held], p.jobs && [p.jobs.who, p.jobs.slug, p.jobs.goal, !!p.jobs.ending, !!p.jobs.held], p.scouting && [p.scouting.open, p.scouting.who], ventures(p).map(k => [k.star, k.kit, k.who]), p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.solo, p.trail.over, !!p.trail.finished, (p.trail.stop || {}).star, !!(p.trail.stop || {}).sign], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], (p.observatories || []).map(u => [u.hub, u.goal, u.finished]), Object.keys(p.watched || {}), pushes(p).map(k => [k.object, k.count]), p.noDivert, p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.helps, p.noHelp, p.shop && [p.shop.who, p.shop.skip], p.sim && [p.sim.who, p.sim.list, !!p.sim.held], p.jobs && [p.jobs.who, p.jobs.slug, p.jobs.goal, !!p.jobs.ending, !!p.jobs.held], p.gift && [p.gift.who, p.gift.site, p.gift.type, p.gift.n, !!p.gift.over], p.scouting && [p.scouting.open, p.scouting.who], ventures(p).map(k => [k.star, k.kit, k.who]), p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.solo, p.trail.over, !!p.trail.finished, (p.trail.stop || {}).star, !!(p.trail.stop || {}).sign], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], (p.observatories || []).map(u => [u.hub, u.goal, u.finished]), Object.keys(p.watched || {}), pushes(p).map(k => [k.object, k.count]), p.noDivert, p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
@@ -100,6 +102,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
   const flier = (l = others(s), free = scout) => { const e = named.who; if (e && e !== E && !l.includes(e)) return { text: flies(e) && !shares(s) ? e.rep.name + ' may not use the devices of ' + E.rep.name + '. Type “share devices” first.' : grounds(e) }; return e || free(p, s) || l[0] || E; };
   const act = (code, b) => sp.act('POST', '/devices/' + code, b), name = d => M.typeName(d.device_type) + ' ' + d.device_code;
   const project = named.who && named.who !== E ? null : await projectCommand(named.who ? text : input.replace(/^please\s+/i, ''), { sp, planner, s, ok, pausedNote }); if (project) return project; // before the check of the codes, because a beacon is no device of ours
+  const gifts = await contributeCommand(text, { sp, planner, s, who, ok, findType, pausedNote }); if (gifts) return gifts;
   if (foreign) return { text: 'You have no device ' + foreign + '. Type “devices” to see them all.' };
   if (far && !/^why\b|decision/.test(k)) return { text: name(device(far)) + ' is out of control range. One of your replicants has to be in its system, or connected to it through FTL relays.' };
   let m;
@@ -564,6 +567,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     for (const q of b.footholdQueue || []) z.push('Foothold at ' + q.star + ': ' + q.text);
     if (b.nextFoothold) z.push('Next foothold: ' + b.nextFoothold);
     if (b.sol) z.push('Trip to Sol: ' + b.sol.text);
+    if (b.gift) z.push('Contribution to a megastructure: ' + b.gift.text + (b.gift.until ? ' until ' + clock(b.gift.until) : ''));
     if (b.shop) z.push('Shopping at Sol: ' + b.shop.text + (b.shop.until ? ' until ' + clock(b.shop.until) : ''));
     if (b.sim) z.push('Simulations: ' + b.sim.text + (b.sim.until ? ' until ' + clock(b.sim.until) : ''));
     if (b.trail) z.push('Trail “The Long Way Home”: ' + b.trail.text + (b.trail.until ? ' until ' + clock(b.trail.until) : ''));

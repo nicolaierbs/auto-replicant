@@ -545,6 +545,7 @@ function drawJobs() {
     ${p.nextFoothold ? order('Next foothold', p.nextFoothold, 'cancel next foothold', 'Cancel') : ''}
     ${p.sol ? order('Trip to Sol', p.sol.text, p.sol.stay ? 'come back from Sol' : 'cancel trip to Sol', p.sol.stay ? 'Come back' : p.sol.away ? 'Stay there' : 'Cancel') : ''}
     ${p.shop ? order('Shopping at Sol', html`${p.shop.text}${p.shop.until ? html` until ${when(p.shop.until)}` : ''}`, 'cancel shopping', 'Cancel') : ''}
+    ${p.gift ? order(p.gift.what + ' for ' + p.gift.title, html`${p.gift.text}${p.gift.until ? html` until ${when(p.gift.until)}` : ''}`, 'cancel contribution', 'Cancel') : ''}
     ${p.sim ? order('Simulations', html`${p.sim.text}${p.sim.until ? html` until ${when(p.sim.until)}` : ''}`, p.sim.held ? 'go on with the simulations' : 'cancel simulations', p.sim.held ? 'Go on' : p.sim.running ? 'Give up' : 'Cancel') : ''}
     ${p.jobs ? order('Jobs at ' + p.jobs.station + (p.jobs.done ? ', ' + p.jobs.done + ' done' : ''), html`${p.jobs.text}${p.jobs.until ? html` until ${when(p.jobs.until)}` : ''}${p.jobs.freight ? html`; ${p.jobs.freight}${p.jobs.freightUntil ? html` until ${when(p.jobs.freightUntil)}` : ''}` : ''}`, p.jobs.held ? 'go on with the station jobs' : 'cancel station jobs', p.jobs.held ? 'Go on' : 'Cancel') : ''}
     ${p.trail ? order('Trail “The Long Way Home”', html`${p.trail.text}${p.trail.until ? html` until ${when(p.trail.until)}` : ''}`, 'cancel trail', p.trail.started ? 'Come home' : 'Cancel') : ''}

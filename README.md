@@ -70,6 +70,7 @@ Everything works in the prompt box of the dashboard, and in the terminal with `n
 | `scout` | Your vessel visits all unexplored stars and returns |
 | `foothold SYSTEM` | Takes an FTL Relay and drones there and sets them up |
 | `run the simulations` | Another replicant flies to the datacentre with Compute Cores and plays the timed scenarios for the leaderboards: four about mining, then Terraforming Training |
+| `contribute 20 compute cores to PLACE` | Prints what is missing, then another replicant flies the devices to a megastructure and hands them over |
 | `do station jobs at Thalassa` | Another replicant flies to that colony station and takes one contract after another off its job board, until it leads the list of helpers there |
 | `next foothold` | Finds the next system itself, scouting new stars if needed, and sets one up |
 | `deliver 3 survey drones to SYSTEM` | Prints them at the base and flies them over |

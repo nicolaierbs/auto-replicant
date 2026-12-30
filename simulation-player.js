@@ -12,8 +12,8 @@ const SIZE = { structural: 160, silicates: 57, conductive: 43, carbon: 41, rares
 // What wrecks hold on average, by name (106 real ones, until 2026-12-30), until a report says more. CUT: seconds per cycle there, PART: into how many cycles a resource is split.
 export const WRECKS = { 'Orbital Debris Field': { conductive: 99, structural: 149 }, 'Abandoned Habitat Module': { carbon: 121, structural: 243, volatiles: 97 }, 'Mineral Deposit': { silicates: 127, structural: 191 }, 'Crashed Vessel': { carbon: 84, conductive: 168, structural: 253 }, 'Signal Beacon Cluster': { carbon: 20, conductive: 50, rares: 140, volatiles: 70 }, 'Ejected Instrument Package': { rares: 145, silicates: 30, volatiles: 80 }, 'Dormant Relay Station': { conductive: 60, rares: 135, structural: 30, volatiles: 70 }, 'Alien Artifact': { rares: 315, silicates: 236 }, 'Crashed Survey Probe': { conductive: 40, rares: 150, volatiles: 75 }, 'Derelict Survey Probe': { conductive: 199, rares: 60, silicates: 149 }, 'Abandoned Research Station': { conductive: 341, rares: 136, silicates: 272 }, 'Power Core Remnant': { conductive: 258, rares: 137, volatiles: 103 } };
 const CUT = 40, PART = 20, HOP = 15, VIEW = 160;
-// FINE: which resources of a belt count as good, as a share of its best one. BETTER: how much more a wreck must bring than the belt before a drone leaves for it. FIRM: seconds a decision for a print holds. ENOUGH: below that no planet gets scanned any more.
-const FINE = .6, BETTER = 1.5, FIRM = 600, ENOUGH = 300;
+// STAY: cycles a drone stays with what it digs, because each change costs the one it has started. FINE: which resources of a belt count as good, as a share of its best one. BETTER: how much more a wreck must bring than the belt before a drone leaves for it. FIRM: seconds a decision for a print holds. ENOUGH: below that no planet gets scanned any more.
+const STAY = 4, FINE = .6, BETTER = 1.5, FIRM = 600, ENOUGH = 300;
 const GOOD = 0.075, LOOK = 3, SITES = 5, FOUND = 900, SEARCHERS = 4, MOVE = 200, AHEAD = 300, PAUSE = 45000, code = d => d.device_code, sum = o => Object.values(o).reduce((a, b) => a + b, 0);
 
 // What a scenario asks for. mined: everything ever mined counts, also what gets printed away. stock: what lies around everywhere. pile: what lies at the best single place.
@@ -76,7 +76,7 @@ export function nextMoves(k, v) {
 
   for (const d of aboard) tell(d, { command: 'deploy' }, 'is set down at ' + k.camp);
   const at = loose.filter(d => d.location === k.camp && !d.travel && !d.sent), miners = at.filter(d => d.device_type === 'mining_drone').map(d => ({ d, r: d.mining ? d.mining.resource_type : null })), surveys = at.filter(d => d.device_type === 'survey_drone'), sites = v.sites || [];
-  const cycle = (CYCLE[belt.density] || 100) / SPEED, y = r => YIELD[(belt.resources || {})[r]] || 0, on = r => miners.filter(m => m.r === r).length + (digs && dug === r ? 1 : 0), dry = r => (k.dry[k.camp + ' ' + r] || 0) > now;
+  const cycle = (CYCLE[belt.density] || 100) / SPEED, stay = Math.max(PAUSE, STAY * cycle * 1000), y = r => YIELD[(belt.resources || {})[r]] || 0, on = r => miners.filter(m => m.r === r).length + (digs && dug === r ? 1 : 0), dry = r => (k.dry[k.camp + ' ' + r] || 0) > now;
   const rest = left(belt, sites, k.totals); for (const r of M.RES) if (dry(r)) rest[r] = 0; const fine = Math.max(3, FINE * Math.max(...M.RES.map(y))), plenty = sum(Object.fromEntries(M.RES.map(r => [r, y(r) >= 3 ? rest[r] : 0]))), prime = sum(Object.fromEntries(M.RES.map(r => [r, y(r) >= fine ? rest[r] : 0]))), stock = k.stock[k.camp] || {};
   const done = progress(k), miss = Math.max(0, k.target - done), speed = Math.max(.05, sum(Object.fromEntries(miners.map((m, i) => [i, (m.r ? y(m.r) : 5) / cycle]))) + away.length * .2), eta = miss / speed, searching = surveys.filter(d => /^search/.test(d.status || '')), tracking = surveys.filter(d => d.tracking_site);
   // What the vessel prints next: a Survey Drone if the sites won't last until it has found another one, otherwise a Mining Drone, both only while they still pay off
@@ -87,7 +87,7 @@ export function nextMoves(k, v) {
   const pays = t => { const x = costs[t] && dig(t); if (!x) return false; return t === 'survey_drone' ? eta > long(t) + x.time + 240 : best * (soonest - long(t) - x.time) > x.lost + (k.kind === 'mined' ? 2 * top : price(t) * 1.2); };
   const pick = () => [all < Math.min(SEARCHERS, 1 + Math.ceil(miss / 1500)) && lasts < miss * 1.1 && prime + FOUND * searching.length < speed * (long('survey_drone') + (dig('survey_drone') || { time: 0 }).time + AHEAD) && pays('survey_drone') ? 'survey_drone' : null, pays('mining_drone') ? 'mining_drone' : null].find(Boolean) || null;
   // A decision for a print holds for a while: changing one's mind every few seconds sent the drones back and forth, and each time a started cycle was lost
-  const had = k.next && now - k.next.t < (k.next.type ? FIRM : 60) * 1000 && (!k.next.type || dig(k.next.type)) ? k.next : null, type = had ? had.type : pick(); if (!had) k.next = { type, t: now };
+  const had = k.next && now - k.next.t < (k.next.type ? FIRM : 60) * 1000 && (!k.next.type || dig(k.next.type)) ? k.next : null, lost = !had && k.next && k.next.type && now - k.next.t < FIRM * 1000, type = had ? had.type : lost ? null : pick(); if (!had) k.next = { type, t: now }; // lost: something for it can't be dug up any more, so nothing gets printed for a minute
   const need = type ? M.shortfall(costs[type], stock) : {};
   // Mining Drones: first what the next print lacks, so that everything for it is there at the same time, then whatever gives most and lasts. Work is counted in cycles of one drone.
   const work = r => rest[r] > 0 && y(r) ? Math.ceil((need[r] || 0) / y(r)) : 0, hands = miners.length + (printing ? 0 : 1), ends = printing ? Date.parse((ship.printing || {}).completes_at) - now || 0 : 0, share = Math.max(1, sum(Object.fromEntries(M.RES.map(r => [r, work(r)]))) / Math.max(1, hands), ends / 1000 / cycle), short = (r, n = on(r)) => work(r) - n * share; // whole cycles, so that a single missing unit gets a drone too
@@ -95,9 +95,9 @@ export function nextMoves(k, v) {
     const open = M.RES.filter(r => y(r) > 0 && rest[r] > on(r) * y(r)); if (!open.length) return null;
     return open.filter(r => short(r) > .3).sort((a, b) => short(b) - short(a))[0] || open.sort((a, b) => y(b) * Math.min(1, rest[b] / ((on(b) + 1) * y(b) * 6)) - y(a) * Math.min(1, rest[a] / ((on(a) + 1) * y(a) * 6)))[0];
   };
-  for (const m of miners) if (!m.r && idle(m.d)) { const r = choose(); if (r && tell(m.d, { command: 'start_mining', resource_type: r }, 'mines ' + M.RES_NAME[r])) m.r = r; }
+  for (const m of miners) if (!m.r && idle(m.d)) { const r = choose(); if (r && tell(m.d, { command: 'start_mining', resource_type: r }, 'mines ' + M.RES_NAME[r])) { m.r = r; k.turned[code(m.d)] = now; } }
   for (const m of miners) { // one that digs up little moves on to more, and one that isn’t needed where it is goes for what the next print still lacks
-    if (!m.d.mining || now - (k.turned[code(m.d)] || 0) < PAUSE) continue; const r = choose(), spare = short(m.r, on(m.r) - 1) <= .3, lacks = r && short(r) > .3 && spare, more = r && y(r) >= 2 * y(m.r) && spare && rest[r] > 6 * y(r); if (!r || r === m.r || !(lacks || more)) continue;
+    if (!m.d.mining || now - (k.turned[code(m.d)] || 0) < stay) continue; const r = choose(), spare = short(m.r, on(m.r) - 1) <= .3, lacks = r && short(r) > .3 && spare, more = r && y(r) >= 2 * y(m.r) && spare && rest[r] > 6 * y(r); if (!r || r === m.r || !(lacks || more)) continue;
     if (tell(m.d, { command: 'retarget', resource_type: r }, 'now mines ' + M.RES_NAME[r])) { k.turned[code(m.d)] = now; m.r = r; }
   }
   // Drones at the belt leave for a wreck that was found meanwhile, if it brings clearly more and nothing for the next print depends on them
@@ -117,7 +117,7 @@ export function nextMoves(k, v) {
   if (over) { if (printing) return { text: k.camp + ' is mined out, one more print, then on to the next belt', acts }; k.used.push(k.camp); k.camp = null; return { text: 'moves on, ' + base + ' is mined out', acts }; }
   if (!printing) {
     if (type && !Object.keys(M.shortfall(costs[type], stock)).length) { if (digs) add(rep + '/mine', {}, 'the vessel stops mining', { method: 'DELETE' }); add(rep + '/print', { device_type: type }, 'prints a ' + M.typeName(type), { print: type }); k.next = null; }
-    else { const r = choose(); if (digs && r && r !== dug && now - (k.turned.ship || 0) >= PAUSE && short(dug, on(dug) - 1) <= .3 && (short(r) > .3 || y(r) >= 2 * y(dug))) { k.turned.ship = now; add(rep + '/mine', {}, 'the vessel stops mining', { method: 'DELETE' }); } // it starts again with the next round
+    else { const r = choose(); if (digs && r && r !== dug && now - (k.turned.ship || 0) >= stay && short(dug, on(dug) - 1) <= .3 && (short(r) > .3 || y(r) >= 2 * y(dug))) { k.turned.ship = now; add(rep + '/mine', {}, 'the vessel stops mining', { method: 'DELETE' }); } // it starts again with the next round
       else if (!digs && r && add(rep + '/mine', { resource_type: r }, 'the vessel mines ' + M.RES_NAME[r])) { k.dug = r; k.turned.ship = now; } }
   }
   return { text: Math.floor(done).toLocaleString('en-US') + ' of ' + k.target.toLocaleString('en-US') + ' with ' + crew.length + (crew.length === 1 ? ' Mining Drone' : ' Mining Drones') + ' at ' + k.camp + (away.length ? ', ' + away.length + ' of them at salvage' : ''), acts };
