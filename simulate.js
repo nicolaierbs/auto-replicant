@@ -6,6 +6,7 @@ import * as M from './dashboard/model.js';
 import { kindOf, keyOf, nextMoves, progress } from './simulation-player.js';
 import { conditions, effort, goalOf, inside, isGear, isTool, nextSettings } from './terraform-player.js';
 import { ventures } from './pilots.js';
+import { contracted } from './station-jobs.js';
 
 export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
 export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2], terraforming_training_1: ['Terraforming Training', 0] }; // entry cost in Compute Cores (guide), the short ones first, and the training last. What the interface asks for counts.
@@ -27,7 +28,7 @@ export function nextStep(p, s, now) {
   const fly = to => ({ text: 'next: ' + who + ' flies to ' + to, act: ['/replicants/' + u.who + '/travel', { destination: to }, who + ' flies to ' + to + ' for the simulations'], key: u.who }), order = (d, b, text) => ({ text: 'next: ' + text, act: ['/devices/' + code(d), b, upper(text)], key: code(d) });
 
   // An order it is out for already gets finished first, also the way home
-  const other = (p.helps || {})[u.who] || (p.departures || {})[u.who] || [...ventures(p), p.scouting].some(o => o && o.who === u.who) || (p.shop || {}).who === u.who;
+  const other = (p.helps || {})[u.who] || (p.departures || {})[u.who] || [...ventures(p), p.scouting].some(o => o && o.who === u.who) || (p.shop || {}).who === u.who || contracted(p, u.who);
   // What it owns at the base goes to another replicant there, best to the one in the System Hub, which never leaves
   const handOver = () => {
     const home = M.starOf(u.home), near = s.all.filter(x => x.code !== u.who && !x.rep.travel && M.starOf(x.rep.location) === home), keeper = near.find(x => x.host && x.host.device_type === 'system_hub') || near[0], d = keeper && s.devices.find(d => d.replicant_code === u.who && code(d) !== ship && M.starOf(d.location) === home && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !(u.kept || []).includes(code(d)));

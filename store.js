@@ -42,6 +42,7 @@ export class Store {
     if (p === '/blueprints') return ['blueprints', 24 * HOUR];
     if (/^\/tutorials/.test(p)) return ((this.d.responses['/tutorials'] || {}).data || {}).graduated ? ['graduated', 24 * HOUR] : ['tutorial', 10 * MIN]; // nothing changes there any more
     if (p === '/messages') return ['messages', 15 * MIN];
+    if (/^\/stations\/\w+\/jobs$/.test(p)) return ['other', 0]; // station-jobs.js asks for the board only when it wants to take a job
     if (/^\/(leaderboards|stations)(\/|$)/.test(p) || p === '/accounts/simulations') return ['boards', 6 * HOUR];
     if (/^\/locations\/[^/-]+$/.test(p)) { const a = this.d.responses[path]; return ['system', a && a.data.system_scanned === false ? 10 * MIN : 7 * 24 * HOUR]; }
     if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 10 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
@@ -115,7 +116,7 @@ export class Store {
   // The lists of one replicant or, without a name, of all of them
   outdate(kind, owner) { for (const [p, a] of Object.entries(this.d.responses)) if (a.kind === kind && (!owner || ownerIn(p) === owner)) a.t = 0; }
   afterCommand(path, body) {
-    const [, where, code] = path.split('/'), c = (body || {}).command; if (!this.live || !['devices', 'replicants'].includes(where)) return this.expire();
+    const [, where, code] = path.split('/'), c = (body || {}).command; if (where === 'jobs') return this.expire(['supplies', 'devices', 'account', 'boards']); if (!this.live || !['devices', 'replicants'].includes(where)) return this.expire();
     const d = this.devices().find(d => d.device_code === code), drone = d && /_drone$/.test(d.device_type), a = drone && d.device_type === 'survey_drone' && this.d.responses['/locations/' + d.location];
     if (a && a.kind === 'place') a.t = 0; if (drone && d.replicant_code && SMALL.includes(c)) return this.outdate('devices', d.replicant_code);
     this.expire(['devices', 'supplies']); if (!d || HOSTS.test(d.device_type) || !NO_REPLICANT.includes(c)) this.outdate('replicant');
