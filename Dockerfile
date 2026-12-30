@@ -12,7 +12,7 @@ RUN mkdir /tmp/duckdb && tar -xzf /tmp/duckdb.tar.gz -C /tmp/duckdb && install -
 FROM base
 COPY --from=duckdb /usr/local/bin/duckdb /usr/local/bin/duckdb
 WORKDIR /app
-COPY package.json *.js ./
+COPY LICENSE package.json *.js ./
 COPY dashboard ./dashboard
 # /data belongs to this app alone and is part of its backups. Only the address of Home Assistant's login gets in.
 # The memory is saved once a minute instead of every few seconds, which is kinder to an SD card.

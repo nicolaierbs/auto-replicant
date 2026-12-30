@@ -72,7 +72,7 @@ test('a login that has run out is not taken for a wrong key, and the live events
   } finally { globalThis.fetch = real; }
 });
 test('the app holds every file the service needs, and nothing private', () => {
-  const docker = readFileSync('Dockerfile', 'utf8'), ignore = readFileSync('.dockerignore', 'utf8').trim().split('\n'), config = readFileSync('config.yaml', 'utf8'); assert.equal(ignore[0], '*'); for (const x of ignore.slice(1)) assert.match(x, /^!(\*\.js|package\.json|dashboard)$/);
+  const docker = readFileSync('Dockerfile', 'utf8'), ignore = readFileSync('.dockerignore', 'utf8').trim().split('\n'), config = readFileSync('config.yaml', 'utf8'); assert.equal(ignore[0], '*'); for (const x of ignore.slice(1)) assert.match(x, /^!(\*\.js|LICENSE|package\.json|dashboard)$/);
   assert.match(docker, new RegExp('CONTROL_ROOM_INGRESS=' + INGRESS.replaceAll('.', '\\.') + ' ')); assert.equal((docker.match(/CONTROL_ROOM_PORT=(\d+)/) || [])[1], (config.match(/ingress_port: (\d+)/) || [])[1]); assert.doesNotMatch(config, /^(ports|host_network|full_access|privileged|hassio_api):/m);
   for (const f of readdirSync('.').filter(f => f.endsWith('.js'))) for (const [, x] of readFileSync(f, 'utf8').matchAll(/from '\.\/([^']+)'/g)) assert.ok(statSync(x).isFile() && /^(dashboard\/)?[\w-]+\.js$/.test(x), f + ' needs ' + x);
 });

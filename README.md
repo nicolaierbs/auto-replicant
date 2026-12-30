@@ -100,3 +100,14 @@ node --test
 ```
 
 The tests play against simulated servers, so they need neither a key nor a connection. [CLAUDE.md](CLAUDE.md) describes the structure of the code, the commands in detail and what was learned about the rules of the game. `spinoff/engine.js` is a separate small rules engine that the Control Room does not use.
+
+## Acknowledgements
+
+- [replicant.space](https://replicant.space/) is the game all of this is made for. Thank you for a universe that is played through an API, and for documentation that makes projects like this one possible. The Control Room is a project by a player and not part of the game.
+- [Sk3yNet/Replicant.Space-frontend](https://github.com/Sk3yNet/Replicant.Space-frontend/), another dashboard for the game, inspired the tabs, the Defense tab and the 3D star map. No code was taken from it.
+
+## Licence
+
+Copyright (C) 2026 Nicolai Erbs
+
+The Control Room is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. The full text is in [LICENSE](LICENSE).

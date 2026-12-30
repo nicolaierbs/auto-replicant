@@ -78,6 +78,9 @@ Commands that cannot be undone or are visible to others need `--yes` and the use
 - Everything is English: visible texts (dashboard, status report, messages), names of files, variables and functions, comments, tests and this guide (the user's wish, no German). Visible texts use the terms of the game, such as “Mining Drone” and “Structural”.
 - Tests: `node --test`
 
+## Licence
+GPL-3.0-or-later since 2026-12-30 (the user's wish, `LICENSE`). Only code that may be passed on under it comes in here. Sk3yNet/Replicant.Space-frontend had no licence on that day, so nothing is copied from it, only ideas, and the README thanks it and replicant.space.
+
 ## Git
 Every finished change to the code is committed and pushed at once (the user's wish), after green tests and with a message that says what changes for the user. Work happens on `main`, and `git push` sends it to the public copy https://github.com/nicolaierbs/auto-replicant. `.env` and `state/` stay out, and because anyone can read the copy, so do keys and private data.
 
