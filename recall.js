@@ -3,6 +3,7 @@
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { orders, carriers, capacity, aboard, mightCarry, toGoText } from './delivery.js';
+import { ventures } from './pilots.js';
 import { pickDrones, chosen, isQuiet, minimumAt, minimumText, QUIET } from './foothold.js';
 import { route } from './scout.js';
 
@@ -14,7 +15,7 @@ const reach = s => new Set(s.devices.filter(d => /^(ftl_relay|system_hub)$/.test
 export const openStars = (p, devices) => new Set([...devices.filter(d => d.mining || d.tracking_site).map(d => M.starOf(place(d))), ...Object.values(p.finds || {}).filter(f => !f.empty).map(f => M.starOf(f.place))]);
 // Remembers since when nothing has been open in a system (p.quiet). While a system is out of reach its time goes on, but nothing is fetched.
 export function watchQuiet(p, s, now) {
-  const q = p.quiet ||= {}, open = openStars(p, [...s.devices, ...s.remote]), out = x => open.has(x) || x === M.starOf(p.place) || x === (p.foothold || {}).star;
+  const q = p.quiet ||= {}, open = openStars(p, [...s.devices, ...s.remote]), out = x => open.has(x) || x === M.starOf(p.place) || ventures(p).some(k => k.star === x);
   for (const x in q) if (out(x)) delete q[x]; p.quietNow = (p.quietNow || []).filter(x => x in q); for (const x of reach(s)) if (!out(x)) q[x] ??= now;
 }
 // “bring the spare drones home”: does not wait for the three hours, except where a Survey Drone is searching or scanning right now, because that can open a site any minute

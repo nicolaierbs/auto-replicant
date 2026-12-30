@@ -29,7 +29,7 @@ export const AUTO = [
   ['help', 'auto help', 'Everyone who asks for help gets it: the materials a request names are brought there, devices are printed and delivered too, and a free vessel hands everything over and comes back'],
   ['observatory', 'auto observatory', 'Whenever a Galactic Observatory has nothing to do, a Surge Plate takes it to the foothold with the emptiest sky, and it looks for new stars there. Each star can only be searched from once, so several go to different ones'],
   ['vessels', 'auto vessels', 'When a request, a foothold or a delivery has waited an hour for a free vessel, and your base has the materials twice over, another one is printed: a HEAVEN Vessel with a new replicant, and every third one a Cargo Vessel'],
-  ['footholds', 'auto footholds', 'Your vessel sets up one foothold after the other, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessel has other orders']
+  ['footholds', 'auto footholds', 'Your vessels set up one foothold after the other, two at once if a second one is free and the materials last, wherever your relays reach: first where there is a belt, then it scouts unexplored stars, then the systems without a belt. It waits while your vessels have other orders']
 ];
 const BELT = /-BELT-\d+$/, LOW = 10, MAX_SITES = 5; // the server allows no more open sites per belt
 export const openSites = placeInfo => ((placeInfo && placeInfo.resource_sites) || []).filter(x => x.site_type !== 'salvage').length;

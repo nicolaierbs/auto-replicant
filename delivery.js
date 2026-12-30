@@ -3,6 +3,7 @@
 import * as M from './dashboard/model.js';
 import { isTransporter, largeLoad } from './transport.js';
 import { pushes } from './divert.js';
+import { ventures } from './pilots.js';
 
 const code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, ...f) => f.every(x => (d.features || []).includes(x));
 const piece = (t, n) => n + ' ' + M.typeName(t) + (n === 1 ? '' : 's');
@@ -31,8 +32,14 @@ export const carriers = (p, devices, beacon = false) => devices.filter(d => can(
 // Several orders share one carrier: p.delivery is being worked on, p.deliveries wait. Result: device code and the place it is meant for.
 export const orders = p => [p.delivery, ...(p.deliveries || [])].filter(Boolean);
 // Prints that go along with the vessel to a foothold: the first ones of a kind since that order, as many as it counts on. So a delivery and a foothold never wait for the same drone.
-export const forFoothold = (p, devices, t) => { const k = p.foothold, n = (k && k.print && k.print[t]) || 0; return n ? devices.filter(d => d.device_type === t && Date.parse(d.created_at) >= k.since).sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at)).slice(0, n) : []; };
-export const footholdWaits = (p, devices, t) => ((p.foothold && p.foothold.print) || {})[t] ? p.foothold.print[t] - forFoothold(p, devices, t).length : 0;
+// Of several footholds the one ordered first gets the first print. What stands in another system by now went along with an earlier trip. p can be the view of one foothold (focus in foothold.js), then only its own count.
+const printedFor = (p, devices, t) => {
+  const taken = new Set(), out = new Map(), born = d => Date.parse(d.created_at); for (const k of ventures(p.whole || p)) {
+    const n = (k.print || {})[t] || 0, l = n ? devices.filter(d => d.device_type === t && !taken.has(code(d)) && born(d) >= k.since && (!d.location || !k.home || [M.starOf(k.home), k.star].includes(M.starOf(d.location)))).sort((x, y) => born(x) - born(y)).slice(0, n) : []; for (const d of l) taken.add(code(d)); out.set(k, l);
+  } return out;
+};
+export const forFoothold = (p, devices, t) => { const l = printedFor(p, devices, t); return ventures(p).flatMap(k => l.get(k)); };
+export const footholdWaits = (p, devices, t) => { const l = printedFor(p, devices, t); return ventures(p).reduce((n, k) => n + ((k.print || {})[t] || 0) - l.get(k).length, 0); };
 // Prints of a kind that the deliveries still wait for: without what is assigned, picked or hanging on a carrier already
 export const owed = (p, devices, t) => orders(p).reduce((n, a) => n + Math.max(0, (a.open[t] || 0) - new Set([...Object.keys(a.fetch || {}).filter(c => a.fetch[c] === t), ...devices.filter(d => d.device_type === t && (d.delivery === a.star || aboard(d, a.carrier))).map(code)]).size), 0);
 export function assignedDevices(p, devices) {
@@ -53,7 +60,7 @@ export const boards = (p, devices, d, star) => d.device_type !== 'mining_drone' 
 export const busySearcher = d => d.device_type === 'survey_drone' && (/^search/.test(d.status) || !!d.tracking_site);
 export function interruptible(p, devices, count, min = p.minimum || {}) {
   const present = devices.filter(d => d.device_type === 'survey_drone' && d.location && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code), started = d => Date.parse((d.scan || d.search || {}).started_at) || 0;
-  return present.filter(d => busySearcher(d) && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !((p.foothold || {}).fetch || []).includes(code(d))).sort((x, y) => !!x.tracking_site - !!y.tracking_site || started(y) - started(x)).slice(0, Math.max(0, Math.min(count, present.length - (min.survey_drone || 0))));
+  return present.filter(d => busySearcher(d) && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !ventures(p).some(k => (k.fetch || []).includes(code(d)))).sort((x, y) => !!x.tracking_site - !!y.tracking_site || started(y) - started(x)).slice(0, Math.max(0, Math.min(count, present.length - (min.survey_drone || 0))));
 }
 
 // What comes next: { text, act: [device, command, message] }, or only { text } while waiting

@@ -6,6 +6,7 @@ import * as M from './dashboard/model.js';
 import { pushes, awaited } from './divert.js';
 import { amount, amounts, largeLoad } from './transport.js';
 import { orders } from './delivery.js';
+import { ventures } from './pilots.js';
 
 export const PLACE = 'SOL-3-1', LOAD = { structural: 100, volatiles: 100, silicates: 300 }; // what a Belt Surveyor costs, and three times what the other devices did on 2026-12-27
 const STAR = 'SOL', KEEPER = 'B3DDEDE7', FIRST = 'belt_surveyor', PATIENCE = 2 * 60000, LATE = 15 * 60000, PLACES = 4, LIFT = 'surge_platform', TRIES = 3, code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), plain = t => /^[\w-]{1,60}$/.test(t || '');
@@ -47,7 +48,7 @@ export function nextStep(p, s, now) {
     }
     if (lifting) return lifting;
     if (flight) return { text: 'waits until ' + who + ' has arrived at ' + goal(e.rep) };
-    if ((p.helps || {})[u.who] || (p.departures || {})[u.who] || [p.foothold, p.scouting].some(o => o && o.who === u.who)) return { text: 'comes after the other order of ' + who };
+    if ((p.helps || {})[u.who] || (p.departures || {})[u.who] || [...ventures(p), p.scouting].some(o => o && o.who === u.who)) return { text: 'comes after the other order of ' + who };
     if (pushFirst(p)) return { text: who + ' leaves once the Propulsors for ' + awaited(p, s).object + ' are printed, the payment is on its way' };
     if (e.rep.printing || (e.rep.print_queue || []).length) return { text: who + ' leaves once its vessel has finished printing, the payment is on its way' };
     return fly(PLACE);

@@ -2,6 +2,7 @@
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { orders, owed, carriers, footholdWaits } from './delivery.js';
+import { ventures } from './pilots.js';
 import { assignment } from './printer.js';
 import { landing } from './miners.js';
 import { ALONE } from './wear.js';
@@ -11,7 +12,7 @@ const T = 'maintenance_drone', MIN = 60000, LONG = 3600, code = d => d.device_co
 // Systems in reach where none is, none is flying to and none is ordered. What the user called off (noGuard) stays off until the next order or until the automation is switched on again.
 const lacking = (p, s, fits) => {
   const count = {}; for (const d of [...s.devices, ...s.remote]) if (onDuty(d) && place(d)) (count[M.starOf(place(d))] ||= []).push(d); const network = s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)).map(d => M.starOf(d.location));
-  return [...new Set([M.starOf(s.here), ...network])].filter(x => fits(count[x] || []) && x !== (p.foothold || {}).star && !(p.noGuard || []).includes(x) && !orders(p).some(a => a.star === x && (a.open[T] > 0 || (a.patrol || []).length)));
+  return [...new Set([M.starOf(s.here), ...network])].filter(x => fits(count[x] || []) && !ventures(p).some(k => k.star === x) && !(p.noGuard || []).includes(x) && !orders(p).some(a => a.star === x && (a.open[T] > 0 || (a.patrol || []).length)));
 };
 export const unguarded = (p, s) => lacking(p, s, l => !l.length);
 // Where the only one is worn itself. None repairs itself, but two keep each other in shape: at the base both have been at 100% for days.

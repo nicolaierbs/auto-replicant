@@ -1,7 +1,7 @@
 // Transports between places and requests by other species. Acts through the planner, only with devices that carry cargo.
 import * as M from './dashboard/model.js';
 import { taken, holds, grounded, onlyPrints } from './delivery.js';
-import { others, flies } from './pilots.js';
+import { others, flies, ventures } from './pilots.js';
 
 const LOW = 10; // less is not worth a flight
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
@@ -152,16 +152,16 @@ export const GO_COMPLETE = /^(?:please\s+)?(?:fly|travel|go|head)\s+to\s+(\S+(?:
 export const canHelp = flies;
 export function helping(p, s, c) {
   const h = p.helpRequests[(p.helps || {})[c]], e = s.all.find(x => x.code === c); if (!h || h.settled || !e || !allThere(h, s)) return false;
-  const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [p.foothold, p.scouting].some(o => o && (o.who || s.E.code) === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first
+  const at = M.starOf(e.rep.location || (e.rep.travel || {}).final_destination || (e.rep.travel || {}).destination), away = [...ventures(p), p.scouting].some(o => o && (o.who || s.E.code) === c); return !away || [M.starOf(p.place || s.here), M.starOf(h.place)].includes(at); // what it has left for already comes first
 }
 export function helpStatus(p, s, c) {
   const h = p.helpRequests[p.helps[c]], { rep } = s.all.find(x => x.code === c), f = lacksText(h, s); if (f) return 'once ' + f + ' more ' + (/^1 [^,]*$/.test(f) && !/ and /.test(f) ? 'is' : 'are') + ' there';
-  if (!helping(p, s, c)) return 'once it is back from ' + (p.foothold && (p.foothold.who || s.E.code) === c ? p.foothold.star : 'its tour');
+  if (!helping(p, s, c)) return 'once it is back from ' + ((ventures(p).find(k => (k.who || s.E.code) === c) || {}).star || 'its tour');
   if (rep.travel) return (rep.travel.final_destination || rep.travel.destination) === h.place ? 'on its way there' : 'once it has arrived at ' + (rep.travel.final_destination || rep.travel.destination);
   return rep.printing ? 'once the ' + M.typeName(rep.printing.device_type) + ' on its vessel is printed' : rep.location === h.place ? 'next: hand the materials over' : 'next: fly to ' + h.place;
 }
 export async function helpOut(planner, s, now, gone = false) {
-  const p = planner.p, sp = planner.sp, home = (c, h) => { if (p.place && p.place !== h.place && ![p.foothold, p.scouting].some(o => o && (o.who || s.E.code) === c)) (p.departures ??= {})[c] = p.place; };
+  const p = planner.p, sp = planner.sp, home = (c, h) => { if (p.place && p.place !== h.place && ![...ventures(p), p.scouting].some(o => o && (o.who || s.E.code) === c)) (p.departures ??= {})[c] = p.place; };
   for (const [c, id] of Object.entries(p.helps || {})) {
     const h = p.helpRequests[id], e = s.all.find(x => x.code === c), fly = async (goal, why) => { try { await sp.act('POST', '/replicants/' + c + '/travel', { destination: goal }, why); } finally { sp.expire(['replicant', 'devices']); } };
     if (h && h.settled && e && e.rep.location === h.place) home(c, h); // completed, only the reply was lost

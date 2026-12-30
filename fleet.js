@@ -5,10 +5,10 @@ import { demand } from './planner.js';
 import { amount, amounts, allThere, helping } from './transport.js';
 import { nextDelivery } from './delivery.js';
 import { handled, helper, openRequests } from './requests.js';
-import { candidates, due, pilot } from './next-foothold.js';
+import { candidates, due, pilot, room } from './next-foothold.js';
 import { available } from './replicate.js';
 import { needsVessel } from './divert.js';
-import { shares } from './pilots.js';
+import { shares, ventures } from './pilots.js';
 import { away } from './sol.js';
 
 const HOUR = 3600000, MATRIX = 'empty_replicant_matrix'; export const HEAVEN = 'heaven_vessel', CARGO = 'cargo_vessel';
@@ -23,8 +23,8 @@ export function waiting(p, s, sp) {
     const who = Object.keys(p.helps || {}).find(c => p.helps[c] === id); if (!allThere(h, s) || p.assist === id || !(who || handled(p, id))) continue;
     if (who ? !helping(p, s, who) : !helper(p, s)) out.push({ key: 'request ' + id, what: '“' + h.title + '” at ' + h.place });
   }
-  if (!p.foothold && !needsVessel(p, s) && !pilot(p, s)) { // one foothold at a time, so one that comes after another does not lack a vessel
-    const [q] = due(p, s), k = p.nextFoothold, x = q ? q.star : k ? (candidates(p, s, sp, !!k.auto).find(c => c.inReach) || {}).name : null; if (x) out.push({ key: 'foothold', what: 'The foothold at ' + x });
+  if (room(p, s) && !needsVessel(p, s) && !pilot(p, s)) { // more than two at once are never set up, so a third one does not lack a vessel
+    const [q] = due(p, s), k = p.nextFoothold || (ventures(p).length && p.auto.footholds ? { auto: true } : null), x = q ? q.star : k ? (candidates(p, s, sp, !!k.auto).find(c => c.inReach) || {}).name : null; if (x) out.push({ key: 'foothold', what: 'The foothold at ' + x });
   }
   const a = p.delivery; if (a && !a.recall && nextDelivery(p, s).busy) out.push({ key: 'delivery ' + a.star, what: 'The delivery to ' + a.star, cargo: true }); return out;
 }

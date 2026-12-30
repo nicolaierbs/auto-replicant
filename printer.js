@@ -1,7 +1,7 @@
 // Printers: every Autofactory and vessel at the base, also those of other replicants. Splits the print list between them and remembers what was ordered where.
 import * as M from './dashboard/model.js';
-import { stillToPrint } from './foothold.js';
-import { mainOnly, view } from './pilots.js';
+import { stillToPrint, focus } from './foothold.js';
+import { mainOnly, view, ventures, mainFoothold } from './pilots.js';
 import { setsOff } from './trail.js';
 import { setsOut } from './shop.js';
 import { helping } from './transport.js';
@@ -17,9 +17,9 @@ export function printer(devices, rep, here, present, crew = []) {
 }
 // What a printer may start: null for anything, otherwise only these. Before leaving for a foothold a vessel prints only what goes along, and whoever is about to leave prints nothing.
 export function limits(p, s, d) {
-  if (d.factory) return null;
-  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] || setsOut(p, d.unit) || helping(p, s, d.unit) ? [] : (p.foothold || {}).who === d.unit ? stillToPrint(p, view(s, p.foothold)) : null;
-  return p.departure || (s.E && helping(p, s, s.E.code)) || mainOnly(p.scouting) || (p.sol && p.sol.ready) || setsOff(p, s) ? [] : mainOnly(p.foothold) ? stillToPrint(p, s) : null;
+  if (d.factory) return null; const own = d.unit ? ventures(p).find(k => k.who === d.unit) : mainFoothold(p), kit = () => stillToPrint(focus(p, own, s.devices), view(s, own));
+  if (d.unit) return (p.scouting || {}).who === d.unit || (p.departures || {})[d.unit] || setsOut(p, d.unit) || helping(p, s, d.unit) ? [] : own ? kit() : null;
+  return p.departure || (s.E && helping(p, s, s.E.code)) || mainOnly(p.scouting) || (p.sol && p.sol.ready) || setsOff(p, s) ? [] : own ? kit() : null;
 }
 export const ship = rep => ({ code: rep.hosted_device_code, factory: false, printJob: rep.printing || null, waitingPrints: types(rep.print_queue) });
 // Everything being printed right now, wherever. It is paid for since the start.
@@ -46,15 +46,20 @@ export const alreadyThere = (p, all) => { for (const d of all) if (d.printJob) m
 // Position for “next”: at the front, unless every suitable printer is booked further ahead. What only waits for material in an Autofactory can be overtaken. What a printer has only just received is paid for.
 export function frontIndex(p, all, duration, now) { const w = assignment(p, all, now); if (choose(all, all.filter(d => !d.waitingPrints.length || (d.factory && !d.printJob)), duration)) return 0; let i = 0; while (w[i]) i++; return i; }
 
-// One step: take started prints off the list, then serve free printers in order
-export async function runPrinters(planner, s, now) {
-  const p = planner.p, all = s.printer, withNew = s.soon ? [...all, { factory: true }] : all, own = d => d.factory ? ' with Autofactory ' + d.code : d.unit ? ' on ' + d.name : '';
+const own = d => d.factory ? ' with Autofactory ' + d.code : d.unit ? ' on ' + d.name : '';
+// Take started prints off the list. Before every order, because it counts what is on the list and what is running, and a print that has just started would count twice.
+export function crossOff(planner, s, now) {
+  const p = planner.p, all = s.printer; if (!p.on || !s.present) return;
   for (const d of all) {
     const m = memo(p, d.code), key = time(d.printJob); if (!key || key === m.stamp) continue;
     m.stamp = key; const type = d.printJob.device_type, who = assignment(p, all, now), open = p.prints.map((_, i) => i).filter(i => !who[i] || who[i] === d.code);
     const i = m.order === type ? open.find(j => p.prints[j] === type) : p.prints[open[0]] === type ? open[0] : undefined; if (i === undefined) continue;
     p.prints.splice(i, 1); m.sent = 0; m.order = null; planner.note('Printing ' + M.typeName(type) + own(d));
   }
+}
+// One step: serve free printers in order
+export async function runPrinters(planner, s, now) {
+  crossOff(planner, s, now); const p = planner.p, all = s.printer, withNew = s.soon ? [...all, { factory: true }] : all;
   // If something in an Autofactory only waits for material, it makes way for a print further up that has everything and finds no other free printer
   for (const d of all) {
     const lying = assignment(p, all, now), i = lying.indexOf(d.code); if (!d.factory || d.printJob || d.waitingPrints.length !== 1 || i < 1 || now < (planner.lock['Autofactory ' + d.code] || 0)) continue;

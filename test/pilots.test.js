@@ -16,11 +16,13 @@ import { setsOut, nextStep, hired } from '../shop.js';
 import { largeLoad, learnRequest, wanted } from '../transport.js';
 import { bringHome } from '../automation.js';
 import { nextType, waiting } from '../fleet.js';
+import { ventures } from '../pilots.js';
+import { footholdWaits, forFoothold } from '../delivery.js';
 
 const ONE = 'AAAAAAAA', TWO = 'BBBB0002', SHIP = { [ONE]: '5A000001', [TWO]: '5A000002' }, AF = 'AF000001', B = 'HOME-BELT-1', Z = 'BERTA', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const FEATURES = { colony_shuttle: ['cruise', 'surge', 'modular'], aperture_shard: ['construction'], small_box: ['cruise', 'stow'] }; // as seen at Riker's shop on 2026-12-28, the box is made up
 const MADE = { surge_platform: { features: ['surge', 'cruise', 'attach'], attach_capacity: 4 } };
-const POS = { HOME: 0, BERTA: 7, DORA: 9, FAR: 900, SOL: 281 }, COST = { ftl_relay: [800, 120], survey_drone: [300, 30], mining_drone: [600, 50], maintenance_drone: [500, 80], heaven_vessel: [28800, 300], surge_platform: [2400, 120], habitat_module: [100, 40], empty_replicant_matrix: [14400, 100], cargo_vessel: [28800, 500] };
+const POS = { HOME: 0, BERTA: 7, EMIL: -6, DORA: 9, FAR: 900, SOL: 281 }, COST = { ftl_relay: [800, 120], survey_drone: [300, 30], mining_drone: [600, 50], maintenance_drone: [500, 80], heaven_vessel: [28800, 300], surge_platform: [2400, 120], habitat_module: [100, 40], empty_replicant_matrix: [14400, 100], cargo_vessel: [28800, 500] };
 function world({ dev = [], shared = true, two = B } = {}) {
   let nr = 0; const w = { t: Date.parse('2026-01-01T10:00:00Z'), post: [], prints: [], supplies: {}, store: {}, loads: [], done: [], refused: null, stars: [], scanned: new Set(['HOME', 'BERTA']), conductive: 5000, shared, unit: { [ONE]: { name: 'T-1', place: B, flight: null }, [TWO]: { name: 'T-2', place: two, flight: null } } };
   const device = (device_type, location, more = {}) => ({ device_code: (0xC0000000 + ++nr).toString(16).toUpperCase(), device_type, status: device_type === 'ftl_relay' ? 'inactive' : 'idle', location, stowed_in_device_code: null, attached_to_device_code: null, controller_device_code: null, operational_capacity: 100, replicant_code: ONE, features: [], created_at: iso(w.t - 9e8), ...more });
@@ -335,7 +337,7 @@ test('auto vessels: what counts as waiting: a foothold in reach without a pilot,
   const u = world({ two: 'FAR-2-L4' }); u.trail(); u.w.unit[ONE].place = 'FAR-2-L4'; await u.know(Z); await u.tell('auto footholds on'); await u.run(3); const s = await u.planner.state(); assert.deepEqual(waiting(u.planner.p, s, u.sp).map(x => x.what), ['The foothold at BERTA']);
   const d = { star: Z, goal: 'BERTA-BELT-1', home: B, open: { survey_drone: 1 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: 0 }, one = { ...s, devices: [...s.devices, { device_code: 'D', device_type: 'survey_drone', status: 'idle', location: B, delivery: Z }] };
   assert.deepEqual(waiting({ ...u.planner.p, delivery: d }, one, u.sp).map(x => [x.what, !!x.cargo]), [['The foothold at BERTA', false], ['The delivery to BERTA', true]]); assert.equal(waiting({ ...u.planner.p, delivery: { ...d, recall: true } }, one, u.sp).length, 1, 'spare drones are in no hurry');
-  assert.deepEqual(waiting({ ...u.planner.p, foothold: { star: 'DORA', who: TWO } }, s, u.sp), [], 'one foothold at a time');
+  const f = { star: 'DORA', who: TWO }; assert.deepEqual(waiting({ ...u.planner.p, foothold: f }, s, u.sp).map(x => x.what), ['The foothold at BERTA'], 'a second one could be set up already'); assert.deepEqual(waiting({ ...u.planner.p, foothold: f, footholds: [{ star: 'FAR' }] }, s, u.sp), [], 'two at once are the most');
 });
 test('a Racing Vessel meets requests and scouts before anyone else, but flies no foothold and does no shopping', async () => {
   const racing = o => { const u = world(o); u.w.dev.find(d => d.device_code === SHIP[TWO]).device_type = 'racing_vessel'; return u; };
@@ -343,4 +345,43 @@ test('a Racing Vessel meets requests and scouts before anyone else, but flies no
   await know(Z); assert.match((await tell('T-2: foothold BERTA')).text, /^T-2 lives in a Racing Vessel\. It meets requests and scouts, but its hold is too small/); assert.match((await tell('shop at Sol')).text, /needs another replicant with a HEAVEN Vessel/); assert.match((await tell('T-2: shop at Sol')).text, /lives in a Racing Vessel/); await tell('foothold BERTA', true); assert.equal(planner.p.foothold.who, undefined, 'the vessel of the plan flies'); calm(u);
   const v = racing(); v.w.stars = ['DORA']; await v.know('HOME'); await v.tell('auto footholds on'); await v.run(3); assert.equal(v.planner.p.scouting.who, TWO); assert.deepEqual(v.flights('T-2'), ['DORA']); assert.deepEqual(v.flights('T-1'), []); await v.run(20); assert.ok(v.w.scanned.has('DORA'));
   const x = racing(); x.trail(); x.w.unit[ONE].place = 'FAR-2-L4'; await x.know(Z); await x.tell('auto footholds on'); await x.run(5); assert.equal(x.planner.p.foothold || null, null); assert.deepEqual(x.flights('T-2'), []); assert.match((await x.tell('plan')).text, /comes after the trail/); calm(x);
+});
+
+test('two footholds at once: each vessel takes its own kit, and nothing is printed or carried twice', async () => {
+  const u = world({ dev: KIT }), { w, planner, tell, run, flights, there, know } = u, p = planner.p; w.scanned.add('EMIL'); await know(Z, 'EMIL'); const KITS = ' with 2 survey drones and 1 mining drone';
+  await tell('foothold BERTA' + KITS, true); const a = await tell('foothold EMIL' + KITS); assert.match(a.text, /^Your vessel takes 1 FTL Relay, 2 Survey Drones, 1 Maintenance Drone, 1 Mining Drone to EMIL.* First it prints 1 FTL Relay and 2 Survey Drones and 1 Maintenance Drone and 1 Mining Drone/, 'what waits for BERTA does not count'); assert.equal(a.question, 'Set it up');
+  await tell('foothold EMIL' + KITS, true); assert.deepEqual(ventures(p).map(k => [k.star, k.who]), [[Z, TWO], ['EMIL', undefined]]); assert.deepEqual((await planner.snapshot()).ventures.map(k => [k.star, k.by]), [[Z, 'T-2'], ['EMIL', null]]); assert.match((await tell('plan')).text, /Foothold at BERTA, set up by T-2: [^]*Foothold at EMIL: /);
+  let both = 0; for (let i = 0; i < 400 && p.foothold; i++) { await run(1); if (ventures(p).length > 1 && w.unit[ONE].place !== B && w.unit[TWO].place !== B) both++; } await run(5);
+  const FULL = ['ftl_relay', 'maintenance_drone', 'mining_drone', 'survey_drone', 'survey_drone'], types = s => there(s).map(x => x.split(' ')[0]); assert.deepEqual(types(Z), FULL); assert.deepEqual(types('EMIL'), FULL); assert.deepEqual(w.prints.map(x => x[1]).sort(), [...FULL, 'maintenance_drone'].sort(), 'one kit was there except for its Maintenance Drone, because the base keeps its own'); assert.deepEqual([w.unit[ONE].place, w.unit[TWO].place], [B, B]);
+  assert.deepEqual(flights('T-1'), ['EMIL-2-L4', 'EMIL-BELT-1', B]); assert.deepEqual(flights('T-2'), ['BERTA-2-L4', 'BERTA-BELT-1', B]); assert.deepEqual([p.foothold, p.footholds, p.prints], [null, [], []]); calm(u);
+});
+test('two footholds at once: both kits printed, whichever vessel is done first, and they are under way together', async () => {
+  const u = world(), { w, planner, tell, run, there, know } = u, p = planner.p; w.scanned.add('EMIL'); await know(Z, 'EMIL'); await tell('foothold BERTA with 1 survey drone and 1 mining drone', true); await run(3); await tell('foothold EMIL with 1 survey drone and 1 mining drone', true); assert.equal(ventures(p).length, 2);
+  let both = 0; for (let i = 0; i < 600 && p.foothold; i++) { await run(1); if (ventures(p).length > 1) both++; } assert.ok(both > 20); await run(5); const FULL = ['ftl_relay', 'maintenance_drone', 'mining_drone', 'survey_drone'];
+  for (const s of [Z, 'EMIL']) assert.deepEqual(there(s).map(x => x.split(' ')[0]), FULL, s); assert.deepEqual(w.prints.map(x => x[1]).sort(), [...FULL, ...FULL].sort()); calm(u);
+});
+test('two footholds at once: the automation uses a second vessel as soon as it is free, never for the same star', async () => {
+  const u = world(), { w, planner, tell, run, there, know } = u, p = planner.p; w.scanned.add('EMIL'); await know(Z, 'EMIL'); await tell('auto footholds on'); await run(3); assert.deepEqual(ventures(p).map(k => [k.star, k.auto, k.who]), [['EMIL', true, TWO], [Z, true, undefined]]); assert.equal(p.nextFoothold, null);
+  await run(700); for (const s of [Z, 'EMIL']) assert.equal(there(s).filter(x => /relay/.test(x)).length, 1, s); assert.ok(p.nextFoothold, 'and it looks on'); calm(u);
+  const v = world({ two: 'FAR-2-L4' }); v.w.scanned.add('EMIL'); await v.know(Z, 'EMIL'); await v.tell('auto footholds on'); await v.run(3); assert.equal(ventures(v.planner.p).length, 1, 'one vessel, one foothold'); assert.equal(v.planner.p.nextFoothold, null); assert.deepEqual(waiting(v.planner.p, await v.planner.state(), v.sp).map(x => x.what), ['The foothold at BERTA'], 'EMIL is under way, so another vessel would help');
+});
+test('two footholds at once: one that needs the relay of the first waits for it, and so does one without the materials', async () => {
+  const u = world({ dev: KIT }), { w, planner, tell, run, there, know } = u, p = planner.p; w.scanned.add('DORA'); await know(Z, 'DORA'); await tell('foothold BERTA with 2 survey drones and 1 mining drone', true); assert.match((await tell('foothold DORA with 1 survey drone and 1 mining drone')).text, /^After the foothold at BERTA/); await tell('foothold DORA with 1 survey drone and 1 mining drone', true); assert.equal(ventures(p).length, 1); assert.equal(p.footholdQueue.length, 1); await run(3); assert.equal(ventures(p).length, 1);
+  for (let i = 0; i < 700 && (p.foothold || p.footholdQueue.length); i++) await run(1); assert.equal(there('DORA').length, 4); calm(u);
+  const v = world({ dev: KIT }); v.w.conductive = 300; v.w.scanned.add('EMIL'); await v.know(Z, 'EMIL'); await v.tell('foothold BERTA with 2 survey drones and 1 mining drone', true); await v.tell('foothold EMIL', true); await v.run(3); assert.deepEqual(ventures(v.planner.p).map(k => k.star), [Z]); assert.match((await v.planner.snapshot()).footholdQueue[0].text, /^comes after the foothold at BERTA/); v.w.conductive = 5000; await v.run(3); assert.deepEqual(ventures(v.planner.p).map(k => k.star), [Z, 'EMIL'], 'with the materials it starts');
+});
+test('two footholds at once: called off by name, and steering one vessel leaves the other alone', async () => {
+  const two = async () => { const u = world({ dev: KIT }); u.w.scanned.add('EMIL'); await u.know(Z, 'EMIL'); await u.tell('foothold BERTA', true); await u.tell('foothold EMIL', true); return u; }, stars = u => ventures(u.planner.p).map(k => k.star);
+  const u = await two(); assert.match((await u.tell('cancel foothold')).text, /^Footholds at BERTA and EMIL are being set up\. Name the one/); assert.deepEqual(stars(u), [Z, 'EMIL']); assert.match((await u.tell('cancel foothold BERTA')).text, /^The foothold at BERTA is called off/); assert.deepEqual(stars(u), ['EMIL']); assert.match((await u.tell('cancel foothold')).text, /^The foothold at EMIL is called off/); assert.deepEqual(stars(u), []);
+  const v = await two(); v.planner.manual('/replicants/' + ONE + '/travel', { destination: B }); assert.deepEqual(stars(v), [Z]); const x = await two(); x.planner.manual('/replicants/' + TWO + '/travel', { destination: B }); assert.deepEqual(stars(x), ['EMIL']); const y = await two(); await y.tell('stay'); assert.deepEqual(stars(y), []);
+  const s = structuredClone((await two()).planner.p); assert.equal(s.footholds.length, 1, 'both are kept in the memory');
+});
+test('two footholds at once: who gets which print', () => {
+  const T = 'survey_drone', d = (n, location = B) => ({ device_code: 'D' + n, device_type: T, location, created_at: iso(1000 * n) }), p = { foothold: { star: Z, home: B, since: 0, print: { [T]: 2 } }, footholds: [{ star: 'EMIL', home: B, since: 1500, print: { [T]: 2 } }] }, codes = q => forFoothold(q, [d(4), d(1), d(2), d(3)], T).map(x => x.device_code);
+  assert.deepEqual(codes(p), ['D1', 'D2', 'D3', 'D4']); assert.equal(footholdWaits(p, [d(1), d(2), d(3)], T), 1); const [a, b] = ventures(p), only = k => ({ ...p, whole: p, foothold: k, footholds: [] }); assert.deepEqual(codes(only(a)), ['D1', 'D2']); assert.deepEqual(codes(only(b)), ['D3', 'D4']);
+  assert.equal(footholdWaits({ foothold: b, footholds: [] }, [d(2, 'BERTA-BELT-1'), d(3)], T), 1, 'what the first one has set down by now is none of the second');
+});
+test('an order given right after a print has started does not count it twice', async () => {
+  const u = world(), { w, planner, tell, run } = u, p = planner.p; await tell('print 2 survey drones'); await run(1); assert.ok(w.prints.length >= 1); const started = w.prints.length; await tell('plan'); assert.equal(p.prints.length, 2 - started, 'off the list as soon as it runs'); await run(1); assert.equal(p.prints.length, 2 - Math.min(2, w.prints.length)); calm(u);
+  const v = world(); await v.tell('print 1 survey drone'); await v.tell('pause'); const n = v.planner.p.prints.length; await v.tell('plan'); assert.equal(v.planner.p.prints.length, n, 'nothing changes while the plan is paused');
 });
