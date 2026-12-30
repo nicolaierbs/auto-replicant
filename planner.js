@@ -151,10 +151,10 @@ export class Planner {
     catch (e) { if (isDown()) return; if (++this.p.failures >= (away(this.p) ? 60 : 5)) this.halt('the game server refused several times: ' + e.message); else if (this.p.failures === 1) this.note('Will try again: ' + e.message); }
     finally { this.occupied = false; }
   }
-  // The server accepts a specific site only with start_mining, and that only while the drone stands still
+  // The server accepts a specific site only with start_mining, and that only while the drone stands still. A site that ran out in the same second leaves nothing to stop, and that is fine
   async startMining(code, soFar, r, target, reason = null) {
     const act = x => this.sp.act('POST', '/devices/' + code, x, reason); if (!target) return act({ command: soFar ? 'retarget' : 'start_mining', resource_type: r });
-    if (soFar) await act({ command: 'deactivate' }); return act({ command: 'start_mining', resource_type: r, target });
+    if (soFar) await act({ command: 'deactivate' }).catch(e => { if (!/nothing to deactivate/i.test(e.message)) throw e; }); return act({ command: 'start_mining', resource_type: r, target });
   }
   // Side jobs do not hold up the plan: after an error only they rest for a while
   async attempt(what, pause, act, automation = null) { const t = this.sp.now(); if (t < (this.lock[what] || 0)) return; try { await runAs(automation ? { source: 'automation', automation } : {}, act); } catch (e) { this.lock[what] = t + pause; if (this.complaints[what] !== e.message) this.decision(what + ' had a problem and tries again in ' + pause / MIN + ' min: ' + e.message); this.complaints[what] = e.message; } }

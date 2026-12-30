@@ -34,6 +34,11 @@ function world() {
   return { w, sp, planner, tell, advance };
 }
 
+test('a site that ran out in the same second leaves nothing to stop: the drone starts on the next one, any other refusal still counts', async () => {
+  const { planner } = world(), sent = []; let answer = 'Nothing to deactivate'; planner.sp = { act: async (m, p, b) => { sent.push(b.command); if (b.command === 'deactivate') throw new Error(answer); return {}; } };
+  await planner.startMining(D1, true, 'rares', B + '-SITE-2'); assert.deepEqual(sent, ['deactivate', 'start_mining']);
+  answer = 'Device is travelling'; await assert.rejects(planner.startMining(D1, true, 'rares', B + '-SITE-2'), /travelling/); assert.equal(sent.length, 3, 'nothing started after that');
+});
 test('without an order the planner touches nothing', async () => { const { w, advance } = world(); await advance(10000); await advance(60000); assert.equal(w.post.length, 0); });
 test('print list: one job after the other, none twice', async () => {
   const { w, planner, tell, advance } = world(); assert.match((await tell('print survey drone')).text, /added/); await tell('Please print 2 mining drones.');
