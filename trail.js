@@ -3,12 +3,14 @@
 // Everything in a log was written by others: only names of star systems the server knows are taken from it, nothing else.
 import * as M from './dashboard/model.js';
 import { mainOnly, mainFoothold } from './pilots.js';
-import { nextStudy, study, place as centre, ORDER, PLAIN, CANCEL, HOME } from './study.js';
+import { nextStudy, study, place as lab, ORDER, PLAIN, CANCEL, HOME } from './study.js';
+import { nextLook, atBeacons, place as beacons } from './megastructure.js';
 
 export const TITLE = 'The Long Way Home';
 // Both ends of the wormhole. The server never routes through a gate by itself, it wants the star and then the gate as waypoints (seen on 2026-12-27).
 const GATES = [['TWAFFY', 'TWAFFY-OBJ-1'], ['DELTA', 'DELTA-OBJ-2']], HOUR = 3600, LONG = 4 * HOUR, DAY = 24 * HOUR, LOOKS = 3;
 
+const centre = q => (q.beacons ? beacons : lab)(q); // a stop is for research (study.js) or for project beacons (megastructure.js)
 export const active = p => !!(p.trail && !p.trail.finished);
 export const underway = p => active(p) && !!p.trail.started; // from the first flight on the vessel is away, and no other order may use it
 const isLog = x => /NEXT LOG|LONG WAY HOME|\bTully\b|Reasonable Doubt/i.test((x || {}).message || '');
@@ -58,7 +60,7 @@ export function nextStep(p, s) {
   if (s.rep.printing || (s.rep.print_queue || []).length || (p.onsite && p.onsite.list.length && p.onsite.place === s.place)) return { text: count + 'leaves once your vessel has finished printing' };
   if (k.over && s.place !== k.home && k.far && !k.anyway) return { text: count + k.home + ' is ' + k.far + ' away, even through the wormhole. Type “cancel trail” again to fly home anyway', wait: true };
   if (k.over) return s.place === k.home ? { text: 'is done', done: true } : { text: count + 'next: fly home to ' + k.home, go: k.home };
-  const n = k.stop && nextStudy(k.stop, here, s.place); // every path goes through DELTA, so the stop need not wait for a choice
+  const n = k.stop && (!k.stop.beacons ? nextStudy(k.stop, here, s.place) : here === k.next && !k.missing ? null : nextLook(k.stop, here, s.place)); // every path goes through DELTA, so the stop need not wait for a choice. Before a stop at beacons the log here is read first
   if (n && !(k.far && !k.anyway)) return { ...n, text: count + n.text };
   if (n) return { text: count + centre(k.stop) + ' is ' + k.far + ' away, even through the wormhole. Type “follow the trail” to fly there anyway, or “cancel the stop” to go on without it', wait: true };
   if (k.choice) return { text: count + 'the log at ' + (k.logs.at(-1) || {}).star + ' leaves you a choice. Type “trail” to read it, then ' + either(k.choice), wait: true };
@@ -69,7 +71,7 @@ export function nextStep(p, s) {
 }
 
 // About to leave, at the latest after the running print, or already at work on the trail: then the vessel takes no new print
-export const setsOff = (p, s) => { if (!active(p)) return false; const n = nextStep(p, { ...s, rep: { ...s.rep, printing: null, print_queue: [] } }); return !!(n.go || n.scan || n.find || n.study); };
+export const setsOff = (p, s) => { if (!active(p)) return false; const n = nextStep(p, { ...s, rep: { ...s.rep, printing: null, print_queue: [] } }); return !!(n.go || n.scan || n.find || n.study || n.look || n.sign); };
 
 const refused = e => { if (e.status >= 400 && e.status < 500 && e.status !== 429) return null; throw e; }; // an outage is no answer
 // The fastest way: straight, or through the wormhole if that takes long. Behind the gate the server accepts a place only with its star in between (seen 2026-12-27).
@@ -85,7 +87,8 @@ export async function followTrail(planner, s, now) {
   if (!k.started && towards(k, s)) { k.started = now; sp.save(); } // the service stopped before it could note the start
   choose(planner, k, now); const n = nextStep(p, s), here = M.starOf(s.place), me = s.E.code;
   if (n.done) { k.finished = now; sp.save(); planner.decision('The trail “' + TITLE + '” is done, your vessel is back at ' + k.home, k.logs.length + ' logs were found. Type “trail” to read them'); return; }
-  if (!(n.go || n.scan || n.find || n.study) || now - (planner.movedAt[me] || 0) < 9000) return; planner.movedAt[me] = now;
+  if (!(n.go || n.scan || n.find || n.study || n.look || n.sign) || now - (planner.movedAt[me] || 0) < 9000) return; planner.movedAt[me] = now;
+  if (n.look || n.sign) { try { if (await atBeacons(planner, s, k.stop, n)) k.stop = null; } finally { sp.save(); } return; }
   if (n.find || n.study) { try { if (await study(planner, me, k.stop, n)) k.stop = null; } finally { sp.save(); } return; }
   if (n.go) {
     // With “try all paths” a goal the server refuses three times counts as tried
@@ -138,6 +141,7 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
   const u = String(text).trim().replace(/['’]s\b/g, '').replace(/[“”"']/g, '').replace(/[.!?]+$/, ''); // “DELTA’s research centre”
   if ((m = u.match(ORDER) || u.match(PLAIN))) {
     const star = (m[1] || m[2] || HOME).toUpperCase(); if (!k || (k.finished && k.ended && !paths(k).length)) return say('The stop belongs to the trail “' + TITLE + '”, and ' + (k ? 'that is done.' : 'no trail is being followed. Type “follow the trail” first.'));
+    if (k.stop && k.stop.beacons) return say('Your vessel already makes a stop in ' + k.stop.star + ' to read beacons. Type “cancel the stop” first.');
     if (k.stop && k.stop.star === star) return say('The stop at ' + centre(k.stop) + ' is ordered already.'); if (star !== HOME && !await sp.get('/replicants/' + s.E.code + '/stars/' + star).catch(refused)) return say('I don’t know the star ' + star + '.');
     k.stop = { star, since: sp.now() }; sp.save(); const go = [...(k.choice || [])].map(x => '“take the path to ' + x.star + '”');
     return say('Your vessel stops at ' + centre(k.stop) + ' ' + (active(p) && !k.over ? 'next' : 'first when it goes on with the trail') + ', studies every topic that is open there and then follows the trail again.' + (active(p) && !k.over ? ' Now: ' + status() + '.' : ' To set off, type “follow the trail”' + (go.length ? ' or ' + go.join(' or ') : '') + '.') + ' Type “cancel the stop” to leave it out.' + pausedNote);
@@ -145,7 +149,7 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
   if (/^(?:please\s+)?(?:follow|start|continue|resume|complete|finish|do|solve)\s+(?:the\s+)?(?:(?:mission|story|quest)\s+)?(?:the\s+)?(?:trail|mission|logs|long way home)$/i.test(t)) {
     if (k && !k.finished && !k.over) { if (k.missing || k.far) { Object.assign(k, { missing: false, anyway: !!k.far }); sp.save(); return say('Your vessel tries again.' + pausedNote); } return say('Your vessel follows the trail already: ' + status() + '.'); }
     const l = k ? null : firstLog(sp); if (!k && !l) return say('No log of the trail is known yet. The first one is at Sol, type “travel to Sol”.');
-    const names = k ? [] : namesIn(l.text, l.star), next = k ? k.next : names.length === 1 ? names[0].star : null, what = 'Your vessel follows the trail “' + TITLE + '”' + (k && k.stop ? ', stops at ' + centre(k.stop) + ' and studies there, then goes on' : '') + (next ? ' to ' + next : '') + ', scans there, reads the next log and goes on. ' + (k && k.solo ? 'It tries the paths one after another until one leads home.' : 'Where a log leaves a choice, you decide.') + ' It takes the wormhole gate at TWAFFY if that is faster, asks before any flight of more than a day and comes home at the end. Footholds and prints on your vessel wait meanwhile.';
+    const names = k ? [] : namesIn(l.text, l.star), next = k ? k.next : names.length === 1 ? names[0].star : null, what = 'Your vessel follows the trail “' + TITLE + '”' + (k && k.stop ? ', stops at ' + centre(k.stop) + (k.stop.beacons ? ' to read them' : ' and studies there') + ', then goes on' : '') + (next ? ' to ' + next : '') + ', scans there, reads the next log and goes on. ' + (k && k.solo ? 'It tries the paths one after another until one leads home.' : 'Where a log leaves a choice, you decide.') + ' It takes the wormhole gate at TWAFFY if that is faster, asks before any flight of more than a day and comes home at the end. Footholds and prints on your vessel wait meanwhile.';
     if (!ok) return { text: what, question: 'Follow it' };
     if (k) Object.assign(k, { finished: null, over: false, missing: false, far: null, anyway: false, ...again() }); else p.trail = { home: p.place || s.place, since: sp.now(), started: null, logs: [{ star: l.star, code: l.code, text: l.text, t: l.t }], next, choice: next ? null : names, open: [], ended: null, over: false, finished: null };
     if (k && k.ended && !paths(k).length) { k.finished = sp.now(); sp.save(); return say('The trail is done already. Type “trail” to read the logs.'); }
