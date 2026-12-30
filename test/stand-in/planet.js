@@ -5,12 +5,13 @@ const KEYS = Object.keys(ATTRIBUTES), fail = (status, text) => { throw Object.as
 export const random = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 2 ** 32; };
 const LOADOUT = { terraform_monitor: 1, atmospheric_regulator: 1, orbital_mirror: 3, orbital_shade: 3, cryo_disperser: 2, thermal_lance: 2, atmo_processor: 3, gas_separator: 3, filtration_array: 3, aquifer_tap: 3, bio_seeder: 2, harmonic_dampener: 1 };
 
-export function planet(w, { who, seed = 1, tick = 20, gain = 1, hold = 1, strict = false, aboard = true, body = 'VIRTUA-3', silent = false, start = null, loadout = LOADOUT } = {}) {
+export function planet(w, { who, seed = 1, tick = 20, gain = 1, hold = 1, strict = false, aboard = true, body = 'VIRTUA-3', silent = false, active = false, start = null, loadout = LOADOUT } = {}) {
   const r = random(seed), at = (lo, hi) => lo + r() * (hi - lo), hot = r() < .5, x = { temperature: hot ? at(320, 365) : at(215, 255), pressure: at(.3, 2), oxygen: at(6, 32), toxicity: at(10, 45), hydrosphere: at(12, 60), tectonic: at(8, 28), biosphere: at(31, 45), ...start };
   const v = { t0: w.t, scenario: 'terraforming_training_1', x, balance: { ...x }, pull: Object.fromEntries(KEYS.map(a => [a, at(.001, .003)])), body, dev: [], n: 0, mined: 0, printed: 0, stock: {}, maps: { VIRTUA: null }, scans: [], ticks: 0, right: 0, lockedAt: null, ended: null, next: w.t + tick * 1000, sent: 0, peak: 0, trace: [] };
   const dev = (type, more = {}) => { const d = { device_code: 'SIM' + String(++v.n).padStart(5, '0'), device_type: type, replicant_code: who, status: 'idle', location: body, stowed_in_device_code: null, features: [], ...more }; v.dev.push(d); return d; };
   v.ship = dev('heaven_vessel', { location: aboard ? body + '-L4' : body, stow_capacity: 40, hosting_replicant: { name: 'T-5', replicant_code: who }, print_queue: [] });
   for (const [type, n] of Object.entries(loadout)) for (let i = 0; i < n; i++) dev(type, { features: ['stow'], ...(aboard ? { stowed_in_device_code: v.ship.device_code, location: null, status: 'stowed' } : {}) });
+  if (active) Object.assign(v.dev.find(d => d.device_type === 'terraform_monitor'), { on: true });
   const on = type => v.dev.filter(d => d.device_type === type && d.on), seeds = () => x.temperature > 200 && x.temperature < 350 && x.pressure > .3 && x.oxygen > 10 && x.toxicity < 20 && x.hydrosphere > 10;
   v.turn = () => {
     const d = Object.fromEntries(KEYS.map(a => [a, (v.balance[a] - x[a]) * v.pull[a] + (r() - .5) * .004 * (HUMANS[a][1] - HUMANS[a][0])])), devices = {};

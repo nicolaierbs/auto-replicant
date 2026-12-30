@@ -40,6 +40,11 @@ test('makes planets of all kinds fit, also where the devices work otherwise than
 
 test('goes on without reports of the monitor, by what the map says', async () => { const { v, minutes } = await play({ seed: 1, silent: true }, 12); assert.ok(minutes, JSON.stringify(v.x)); });
 
+test('a server that refuses everything gets few commands, and what is on already counts as on', async () => {
+  const { w, v, minutes } = await play({ seed: 1, refuse: () => Object.assign(new Error('Not allowed'), { status: 403 }) }, 2); assert.equal(minutes, null); assert.ok(w.commands < 200, w.commands + ' commands in two hours'); assert.equal(v.patches, undefined);
+  const on = await play({ seed: 1, aboard: false, active: true }); assert.ok(on.minutes, 'the monitor was on from the start'); assert.ok(!on.w.log.some(t => /refused/.test(t)));
+});
+
 test('a refused command is tried again and noted', async () => {
   let n = 0; const { w, minutes } = await play({ seed: 1, refuse: (p, b) => b.command === 'activate' && ++n <= 40 ? Object.assign(new Error('Device is warming up'), { status: 409 }) : null }); assert.ok(minutes); assert.ok(w.log.some(t => /refused “switches on [\w ]+”: Device is warming up/.test(t)), w.log.join('\n'));
 });
