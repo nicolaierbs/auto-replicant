@@ -22,7 +22,7 @@ import { interruptible, parseDelivery, parseBeacons, toGoText, starName, orders,
 import { amount, isTransporter, free, parseTransport, missing, canReach, interstellar, handOver, GO_COMPLETE, canHelp, helpStatus, missingDevices, devicesText, needsText } from './transport.js';
 import { openRequests, leaveRequests, handled } from './requests.js';
 import { nextStep as nextShopStep, callOff, PLACE, LOAD } from './shop.js';
-import { nextStep as nextSimStep, callOff as giveUpSimulations, title as simTitle, SCENARIOS, PLACE as SIMULATOR } from './simulate.js';
+import { nextStep as nextSimStep, callOff as giveUpSimulations, title as simTitle, scenarios, journal, SCENARIOS, PLACE as SIMULATOR } from './simulate.js';
 
 export const HELP = [
   'Goals: goal autofactory, then heaven vessel (materials are collected for them in this order)',
@@ -42,7 +42,7 @@ export const HELP = [
   'Trail: follow the trail (your vessel follows the logs of “The Long Way Home” from system to system), trail (reads the last log), trail SOL (an earlier one), take the path to STAR (where a log leaves you a choice), try all paths (your vessel chooses by itself until one leads home), let me choose the path, stop at the research centre in DELTA (your replicant studies there on the way, which unlocks blueprints), cancel the stop, cancel trail (your vessel comes home)',
   'Sol: travel to Sol (teleports there, scans it, has the slingshot there repaired if it is worn, and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
   'Shopping: shop at Sol (another replicant flies to Riker’s shop, buys one of each device you can’t print yet, and the Autofactory takes them apart to learn the blueprints), NAME: shop at Sol, cancel shopping',
-  'Simulations: run the simulations (another replicant flies to the datacentre at MIRFAKA-OBJ-1 with Compute Cores and plays the timed mining scenarios for the leaderboards), NAME: run Mining Rush, simulations (how far it is), go on with the simulations (after one without a score), cancel simulations',
+  'Simulations: run the simulations (another replicant flies to the datacentre at MIRFAKA-OBJ-1 with Compute Cores and plays the timed mining scenarios for the leaderboards), NAME: run Mining Rush, simulations (how far it is), scenarios (what the interface offers), simulation log, go on with the simulations (after one without a score), cancel simulations',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
   'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), observatory (where it has searched and what comes next), skip HALPLON and CERKEUS with the observatory, cancel observatory to LORRCRUSA, cancel observatory. If you have several, each gets a star of its own; move observatory C212370B to EELDUNYR names one',
   'Asteroids: divert HALPLON-OBJ-1 (Propulsors push it off its course; without their blueprint a vessel there scans the system first, which may unlock it), divert the asteroid with 6 propulsors, cancel divert, cancel divert HALPLON-OBJ-1. With auto asteroids on, every asteroid in reach is diverted by itself, before anything else. build 32 propulsors: they wait at your base for the next asteroid, and what asteroids use up is printed again (auto reserve off stops that), cancel reserve',
@@ -342,6 +342,8 @@ export async function execute(raw, { sp, planner, ok = false }) {
     return { text: await giveUpSimulations(planner) };
   }
   if (/^(?:go on|continue|resume)(?: with)?(?: the)? simulations?$/.test(k)) { if (!p.sim) return { text: 'No simulation is ordered. Type “run the simulations” for that.' }; p.sim.held = null; sp.save(); return { text: 'The simulations go on: ' + nextSimStep(p, s, sp.now()).text.replace(/^next: /, 'next, ') + '.' }; }
+  if (/^(?:show |list )?(?:the )?(?:simulation )?scenarios$/.test(k)) return { text: await scenarios(planner) };
+  if (/^(?:show )?(?:the )?simulations? log$/.test(k)) return { text: journal(planner) };
   if (/^(?:the )?simulations?$/.test(k)) {
     const u = p.sim, runs = ((await sp.get('/accounts/simulations').catch(() => null)) || {}).simulations || []; const l = runs.filter(x => x.score_seconds > 0).slice(0, 8).map(x => (x.scenario_name || M.typeName(x.scenario_code)) + ': ' + duration(x.score_seconds) + ', ' + x.resources_mined + ' mined');
     return { text: [u ? nextSimStep(p, s, sp.now()).text.replace(/^next: /, 'Next, ') + (u.list.length > 1 || !u.run ? '. Still to play: ' + u.list.map(c => simTitle(u, c)).join(', ') : '') : 'No simulation is ordered. Type “run the simulations” for that.', ...l].join('\n') };

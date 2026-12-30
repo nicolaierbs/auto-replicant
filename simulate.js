@@ -67,6 +67,18 @@ function begin(planner, u, r, now) {
   u.entering = null; planner.sp.simEvents = []; planner.sp.save(); planner.decision(real.rep.name + ' entered “' + title(u, scenario) + '”: ' + short(o.description, 160), 'You ordered the simulations');
 }
 
+const readOffers = r => (r.scenarios || []).filter(x => plain(x.code)).map(x => ({ code: x.code, name: short(x.name || M.typeName(x.code), 40), description: short(x.description, 300), long: short(x.long_description, 4000), goal: short(x.objective_type, 60), target: Number(x.objective_target) || 0, type: (x.entry_cost || {}).device_type || null, n: Number((x.entry_cost || {}).quantity) || 0, hours: Number(x.timeout_hours) || 8 }));
+// “scenarios”: what the interface offers, in full, also while a run is under way. “simulation log”: how the runs went, minute by minute.
+export async function scenarios(planner) {
+  const u = planner.p.sim; if (!u || !u.site) return 'The scenarios can only be read once a replicant has found the interface at ' + PLACE + '.';
+  const l = readOffers(await planner.sp.peek('/devices/' + u.site + '/simulate')); if (l.length) { u.offers = l; planner.sp.save(); }
+  return (u.offers || []).map(o => o.name + ' (' + o.code + '): ' + o.n + ' × ' + (o.type ? M.typeName(o.type) : 'nothing') + ', ' + o.hours + ' h, goal ' + (o.goal ? o.goal + ' ' : '') + o.target + '\n' + (o.long || o.description)).join('\n\n') || 'The interface offers nothing.';
+}
+export function journal(planner) {
+  const u = planner.p.sim; if (!u) return 'No simulation is ordered.'; const lines = l => (l || []).map(x => clock(x[0]) + ': ' + x[1] + ', ' + x[2] + ' mining, ' + x[3] + ' searching, belt ' + (x[4] + 1) + ', ' + x[5]).join('\n');
+  return [...(u.run ? [title(u, u.run.scenario) + ', under way\n' + lines(u.run.log)] : []), ...(u.logs || []).map(x => title(u, x.code) + ', ' + (x.failed || 'finished in ' + clock(x.seconds)) + '\n' + lines(x.log))].join('\n\n') || 'Nothing has been played yet.';
+}
+
 export async function runSimulations(planner, s, now) {
   const p = planner.p, u = p.sim, sp = planner.sp; if (!u || u.run) return; const n = nextStep(p, s, now), e = s.all.find(x => x.code === u.who); if (e) u.name = e.rep.name;
   if (n.ready) { u.ready = true; sp.save(); return; }
@@ -80,7 +92,7 @@ export async function runSimulations(planner, s, now) {
     if ((u.looks = (u.looks || 0) + 1) >= TRIES) { p.sim = null; planner.decision('No replicant interface is to be found at ' + PLACE + ', the simulations are off', 'Without one there are none'); } return;
   }
   if (n.offers) {
-    const r = await sp.get('/devices/' + u.site + '/simulate'); u.offers = (r.scenarios || []).filter(x => plain(x.code)).map(x => ({ code: x.code, name: short(x.name || M.typeName(x.code), 40), description: short(x.description, 300), target: Number(x.objective_target) || 0, type: (x.entry_cost || {}).device_type || null, n: Number((x.entry_cost || {}).quantity) || 0, hours: Number(x.timeout_hours) || 8 })); sp.save();
+    const r = await sp.get('/devices/' + u.site + '/simulate'); u.offers = readOffers(r); sp.save();
     planner.decision('The interface at ' + PLACE + ' offers ' + u.offers.map(o => o.name + ' (' + o.n + ' × ' + M.typeName(o.type) + ', ' + o.hours + ' h)').join(', '), 'You ordered the simulations'); return;
   }
   if (n.check) { const r = own((await sp.peek('/devices/' + u.site + '/simulate/active')).simulations, u); if (r && r.scenario_code === u.entering.scenario) return begin(planner, u, r, now); u.entering = null; sp.save(); return; } // the reply got lost: is it in?

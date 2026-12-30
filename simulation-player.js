@@ -29,7 +29,7 @@ const belts = k => Object.entries(k.maps).flatMap(([star, m]) => m.belts.map(b =
 export function nextMoves(k, v) {
   const { now, devices, costs, times } = v, acts = [], ship = devices.find(d => code(d) === k.ship); if (!ship) return { text: 'waits for the vessel', acts };
   const rep = '/replicants/' + k.who, refused = (c, what) => ((k.no || {})[c + ' ' + what] || {}).until > now, add = (path, body, text, more = {}) => { if (refused(path, keyOf(body))) return false; acts.push({ path, body, text, ...more }); return true; }, tell = (d, body, text) => add('/devices/' + code(d), body, text);
-  const here = ship.travel ? null : ship.location, star = M.starOf(here), printing = !!ship.printing || (ship.print_queue || []).length > 0, digs = !!ship.mining || /^mining/.test(ship.status || '');
+  const here = ship.travel ? null : ship.location, star = M.starOf(here), printing = !!ship.printing || (ship.print_queue || []).length > 0, digs = !!ship.mining || /^mining/.test(ship.status || ''), dug = (ship.mining || {}).resource_type || (/\((\w+)\)/.exec(ship.status || '') || [])[1] || (digs ? k.dug : null);
   const drones = devices.filter(d => /^(mining|survey)_drone$/.test(d.device_type)), aboard = drones.filter(d => d.stowed_in_device_code), loose = drones.filter(d => !d.stowed_in_device_code), idle = d => !d.travel && !d.mining && !d.tracking_site && !d.scan && !d.search && /^(idle|deployed|stationary)?$/.test(d.status || '');
   const fly = (to, text) => { if (digs) add(rep + '/mine', {}, 'the vessel stops mining', { method: 'DELETE' }); add(rep + '/travel', { destination: to }, text); };
   // Everything in this system comes aboard before the vessel leaves for another one. What finds no room keeps mining here.
@@ -53,14 +53,15 @@ export function nextMoves(k, v) {
 
   for (const d of aboard) tell(d, { command: 'deploy' }, 'is set down at ' + k.camp);
   const at = loose.filter(d => d.location === k.camp && !d.travel), miners = at.filter(d => d.device_type === 'mining_drone').map(d => ({ d, r: d.mining ? d.mining.resource_type : null })), surveys = at.filter(d => d.device_type === 'survey_drone'), sites = v.sites || [];
-  const cycle = (CYCLE[belt.density] || 100) / SPEED, y = r => YIELD[(belt.resources || {})[r]] || 0, on = r => miners.filter(m => m.r === r).length + (digs && (ship.mining || {}).resource_type === r ? 1 : 0), dry = r => (k.dry[k.camp + ' ' + r] || 0) > now;
+  const cycle = (CYCLE[belt.density] || 100) / SPEED, y = r => YIELD[(belt.resources || {})[r]] || 0, on = r => miners.filter(m => m.r === r).length + (digs && dug === r ? 1 : 0), dry = r => (k.dry[k.camp + ' ' + r] || 0) > now;
   const rest = left(belt, sites, k.totals); for (const r of M.RES) if (dry(r)) rest[r] = 0; const plenty = sum(Object.fromEntries(M.RES.map(r => [r, y(r) >= 3 ? rest[r] : 0]))), stock = k.stock[k.camp] || {};
   const done = progress(k), miss = Math.max(0, k.target - done), speed = Math.max(.05, sum(Object.fromEntries(miners.map((m, i) => [i, (m.r ? y(m.r) : 5) / cycle])))), eta = miss / speed, searching = surveys.filter(d => /^search/.test(d.status || '')), tracking = surveys.filter(d => d.tracking_site);
   // What the vessel prints next: a Survey Drone if the sites won't last until it has found another one, otherwise a Mining Drone, both only while they still pay off
   const best = Math.max(...M.RES.map(r => rest[r] > 0 ? y(r) : 0), 3) / cycle, lasts = plenty + FOUND * searching.length, all = drones.filter(d => d.device_type === 'survey_drone').length, long = t => (times[t] || 600) / SPEED, price = t => sum(costs[t] || {});
   // Where a belt has little of what a print needs, digging that up costs more than the new drone brings
   const top = best * cycle, dig = t => { const l = M.shortfall(costs[t], stock), n = r => l[r] / y(r); return Object.keys(l).some(r => !y(r) || !rest[r]) ? null : { time: sum(Object.fromEntries(Object.keys(l).map(r => [r, n(r)]))) * cycle / (miners.length + 1), lost: sum(Object.fromEntries(Object.keys(l).map(r => [r, n(r) * Math.max(0, top - y(r))]))) }; };
-  const pays = t => { const x = costs[t] && dig(t); if (!x) return false; return t === 'survey_drone' ? eta > long(t) + x.time + 240 : best * (eta - long(t) - x.time) > x.lost + (k.kind === 'mined' ? 2 * top : price(t) * 1.2); };
+  const soonest = miss / Math.max(speed, .85 * best * (miners.length + 1)); // how long the rest takes at most if everyone digs up what gives most: digging slowly for a print must not make the print look worthwhile
+  const pays = t => { const x = costs[t] && dig(t); if (!x) return false; return t === 'survey_drone' ? eta > long(t) + x.time + 240 : best * (soonest - long(t) - x.time) > x.lost + (k.kind === 'mined' ? 2 * top : price(t) * 1.2); };
   const type = [all < Math.min(SEARCHERS, 1 + Math.ceil(miss / 1500)) && lasts < miss * 1.1 && plenty + FOUND * searching.length < speed * (long('survey_drone') + AHEAD) && pays('survey_drone') ? 'survey_drone' : null, pays('mining_drone') ? 'mining_drone' : null].find(Boolean) || null, need = type ? M.shortfall(costs[type], stock) : {};
   // Mining Drones: first what the next print lacks, so that everything for it is there at the same time, then whatever gives most and lasts. Work is counted in cycles of one drone.
   const work = r => rest[r] > 0 && y(r) ? Math.ceil((need[r] || 0) / y(r)) : 0, hands = miners.length + (printing ? 0 : 1), ends = printing ? Date.parse((ship.printing || {}).completes_at) - now || 0 : 0, share = Math.max(1, sum(Object.fromEntries(M.RES.map(r => [r, work(r)]))) / Math.max(1, hands), ends / 1000 / cycle), short = (r, n = on(r)) => work(r) - n * share; // whole cycles, so that a single missing unit gets a drone too
@@ -85,7 +86,8 @@ export function nextMoves(k, v) {
   if (over) { if (printing) return { text: k.camp + ' is mined out, one more print, then on to the next belt', acts }; k.used.push(k.camp); k.camp = null; return { text: 'moves on, ' + base + ' is mined out', acts }; }
   if (!printing) {
     if (type && !Object.keys(M.shortfall(costs[type], stock)).length) { if (digs) add(rep + '/mine', {}, 'the vessel stops mining', { method: 'DELETE' }); add(rep + '/print', { device_type: type }, 'prints a ' + M.typeName(type), { print: type }); }
-    else if (!digs) { const r = choose(); if (r) add(rep + '/mine', { resource_type: r }, 'the vessel mines ' + M.RES_NAME[r]); }
+    else { const r = choose(); if (digs && r && r !== dug && now - (k.turned.ship || 0) >= PAUSE && short(dug, on(dug) - 1) <= .3 && (short(r) > .3 || y(r) >= 2 * y(dug))) { k.turned.ship = now; add(rep + '/mine', {}, 'the vessel stops mining', { method: 'DELETE' }); } // it starts again with the next round
+      else if (!digs && r && add(rep + '/mine', { resource_type: r }, 'the vessel mines ' + M.RES_NAME[r])) { k.dug = r; k.turned.ship = now; } }
   }
   return { text: Math.floor(done).toLocaleString('en-US') + ' of ' + k.target.toLocaleString('en-US') + ' with ' + miners.length + (miners.length === 1 ? ' Mining Drone' : ' Mining Drones') + ' at ' + k.camp, acts };
 }
