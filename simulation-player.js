@@ -7,7 +7,7 @@ export const SPEED = 3;
 // What a refusal is remembered by: the command and, for a flight, where to
 export const keyOf = b => [b.command, b.resource_type || b.device_type || b.destination].filter(Boolean).join(' ');
 const YIELD = { scarce: 1, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }, CYCLE = { dense: 66, moderate: 86, sparse: 156 };
-const SIZE = { structural: 100, silicates: 35, conductive: 30, carbon: 25, rares: 8, volatiles: 8 }; // times the yield: about what a fresh site holds, until a report says more
+const SIZE = { structural: 160, silicates: 57, conductive: 43, carbon: 41, rares: 12, volatiles: 12 }; // times the yield: about what a fresh site holds, until a report says more
 const GOOD = 0.075, LOOK = 3, SITES = 5, FOUND = 900, SEARCHERS = 4, MOVE = 200, AHEAD = 400, PAUSE = 45000, code = d => d.device_code, sum = o => Object.values(o).reduce((a, b) => a + b, 0);
 
 // What a scenario asks for. mined: everything ever mined counts, also what gets printed away. stock: what lies around everywhere. pile: what lies at the best single place.

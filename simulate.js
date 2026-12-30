@@ -8,7 +8,7 @@ import { conditions, effort, goalOf, inside, isGear, isTool, nextSettings } from
 import { ventures } from './pilots.js';
 
 export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
-export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2], terraforming_training_1: ['Terraforming Training', 1] }; // entry cost in Compute Cores (guide), the short ones first, and the training last. What the interface asks for counts.
+export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2], terraforming_training_1: ['Terraforming Training', 0] }; // entry cost in Compute Cores (guide), the short ones first, and the training last. What the interface asks for counts.
 const TRIES = 3, MIN = 60000, PLACES = 12000, code = d => d.device_code, plain = t => /^[\w-]{1,60}$/.test(t || ''), short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n), upper = t => t.charAt(0).toUpperCase() + t.slice(1);
 const goal = x => (x.travel || {}).final_destination || (x.travel || {}).destination || x.location, cores = n => n + (n === 1 ? ' Compute Core' : ' Compute Cores'), gone = e => e.status >= 400 && e.status < 500 && e.status !== 429;
 export const title = (u, c) => (((u.offers || []).find(o => o.code === c) || {}).name) || (SCENARIOS[c] || [M.typeName(c)])[0];
@@ -34,14 +34,14 @@ export function nextStep(p, s, now) {
     return d ? order(d, { command: 'change_owner', target: keeper.code }, 'hand ' + M.typeName(d.device_type) + ' ' + code(d) + ' over to ' + keeper.rep.name + ', because ' + who + ' can’t steer it from there') : null;
   };
   if (at !== PLACE && M.starOf(at) === M.starOf(u.home)) {
-    const room = Math.max(0, (host.stow_capacity ?? 5) - (host.stow_used ?? 0)), want = Math.min(u.list.reduce((a, c) => a + price(u, c), 0), aboard.length + room), lacks = want - aboard.length;
+    const room = Math.max(0, (host.stow_capacity ?? 5) - (host.stow_used ?? 0)), need = u.list.reduce((a, c) => a + price(u, c), 0), want = Math.min(need, aboard.length + room), lacks = want - aboard.length;
     if (lacks > 0) {
       const d = mine.find(d => d.location === at && !d.travel && !d.stowed_in_device_code && !d.delivery && /^(idle|inactive|deployed)$/.test(d.status || 'idle'));
       if (d) return d.replicant_code !== u.who && !(u.kept || []).includes(code(d)) ? order(d, { command: 'change_owner', target: u.who }, 'hand a Compute Core over to ' + who) : order(d, { command: 'stow', target: ship }, 'take Compute Core ' + (aboard.length + 1) + ' of ' + want + ' aboard');
       const coming = p.prints.filter(t => t === CORE).length + s.running.filter(x => x.type === CORE).length + s.printer.reduce((a, x) => a + x.waitingPrints.filter(t => t === CORE).length, 0);
       return { text: 'waits until ' + cores(lacks) + (lacks === 1 ? ' is' : ' are') + ' printed', ...(coming < lacks ? { print: lacks - coming } : {}) };
     }
-    if (!want) return { text: 'finds no room for a Compute Core aboard', finished: true };
+    if (need && !want) return { text: 'finds no room for a Compute Core aboard', finished: true };
     if (!u.ready) return { text: 'has everything aboard', ready: true }; // from now on the vessel starts no print any more
     if (other) return { text: 'comes after the other order of ' + who };
     if (e.rep.printing || (e.rep.print_queue || []).length) return { text: who + ' leaves once its vessel has finished printing' };
@@ -74,7 +74,7 @@ export async function scenarios(planner) {
   const u = planner.p.sim; if (!u || !u.site) return 'The scenarios can only be read once a replicant has found the interface at ' + PLACE + '.';
   const l = await planner.sp.peek('/devices/' + u.site + '/simulate').then(readOffers).catch(() => []); // while it is plugged in the interface doesn’t answer, then what it said before counts
   if (l.length) { u.offers = l; planner.sp.save(); }
-  return (u.offers || []).map(o => o.name + ' (' + o.code + '): ' + o.n + ' × ' + (o.type ? M.typeName(o.type) : 'nothing') + ', ' + o.hours + ' h, goal ' + (o.goal ? o.goal + ' ' : '') + o.target + '\n' + (o.long || o.description)).join('\n\n') || 'The interface offers nothing.';
+  return (u.offers || []).map(o => o.name + ' (' + o.code + '): ' + (o.n ? o.n + ' × ' + M.typeName(o.type) : 'costs nothing') + ', ' + o.hours + ' h, goal ' + (o.goal ? o.goal + ' ' : '') + o.target + '\n' + (o.long || o.description)).join('\n\n') || 'The interface offers nothing.';
 }
 export function journal(planner) {
   const u = planner.p.sim; if (!u) return 'No simulation is ordered.'; const lines = l => (l || []).map(x => clock(x[0]) + ': ' + (x[1] === null ? x[5] : x[1] + ', ' + x[2] + ' mining, ' + x[3] + ' searching, belt ' + (x[4] + 1) + ', ' + x[5])).join('\n');
@@ -95,7 +95,7 @@ export async function runSimulations(planner, s, now) {
   }
   if (n.offers) {
     const r = await sp.get('/devices/' + u.site + '/simulate'); u.offers = readOffers(r); sp.save();
-    planner.decision('The interface at ' + PLACE + ' offers ' + u.offers.map(o => o.name + ' (' + o.n + ' × ' + M.typeName(o.type) + ', ' + o.hours + ' h)').join(', '), 'You ordered the simulations'); return;
+    planner.decision('The interface at ' + PLACE + ' offers ' + u.offers.map(o => o.name + ' (' + (o.n ? o.n + ' × ' + M.typeName(o.type) : 'costs nothing') + ', ' + o.hours + ' h)').join(', '), 'You ordered the simulations'); return;
   }
   if (n.check) { const r = own((await sp.peek('/devices/' + u.site + '/simulate/active')).simulations, u); if (r && r.scenario_code === u.entering.scenario) return begin(planner, u, r, now); u.entering = null; sp.save(); return; } // the reply got lost: is it in?
   if (n.enter) {
