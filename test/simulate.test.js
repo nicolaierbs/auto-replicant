@@ -12,52 +12,9 @@ import { SCENARIOS, PLACE } from '../simulate.js';
 import { kindOf, left, worth, nextMoves } from '../simulation-player.js';
 import { HUMANS } from '../terraform-player.js';
 import { planet } from './stand-in/planet.js';
+import { cluster, COSTS, TIME, fail } from './stand-in/cluster.js';
 
 const ME = 'AAAAAAAA', TWO = 'EEEEEEEE', FIVE = '55555555', SHIP = 'BBBBBBBB', HUB = 'CCCCCCCC', FAST = 'FA57FA57', FACTORY = 'FAC70001', B = 'HOME-BELT-1', RI = 'AB000001', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
-const COSTS = { mining_drone: { structural: 100, conductive: 50, silicates: 25, carbon: 25 }, survey_drone: { structural: 60, conductive: 30, silicates: 15, carbon: 10, rares: 5 }, compute_core: { conductive: 35, silicates: 55, rares: 15, structural: 8, carbon: 2 }, propulsor: { structural: 50 } }, TIME = { mining_drone: 600, survey_drone: 300, compute_core: 200, propulsor: 800 };
-const YIELD = { scarce: 1, low: 3, moderate: 5, high: 7, rich: 9 }, CYCLE = { dense: 66, moderate: 86, sparse: 156 };
-const fail = (status, text) => { throw Object.assign(new Error(text), { status }); };
-
-// The virtual side: three stars, belts with sites that run dry, everything three times as fast
-function cluster(w, scenario, { maps, target, kind }) {
-  const v = { t0: w.t, scenario, target, kind, stock: {}, mined: 0, printed: 0, dev: [], n: 0, scans: [], sites: {}, maps, ended: null, peak: 0 };
-  const dev = (type, x = {}) => { const d = { device_code: 'SIM' + String(++v.n).padStart(5, '0'), device_type: type, replicant_code: FIVE, status: 'idle', location: 'VIRTUA-3-L4', stowed_in_device_code: null, features: [], ...x }; v.dev.push(d); return d; };
-  v.ship = dev('heaven_vessel', { stow_capacity: 10, hosting_replicant: { name: 'T-5', replicant_code: FIVE }, print_queue: [] }); v.matrix = dev('replicant_matrix', { stowed_in_device_code: v.ship.device_code, location: null });
-  for (let i = 0; i < 3; i++) dev('mining_drone', { stowed_in_device_code: v.ship.device_code, location: null, status: 'stowed' }); dev('survey_drone', { stowed_in_device_code: v.ship.device_code, location: null, status: 'stowed' });
-  const site = (belt, n, size) => { const b = maps[star(belt)], id = belt + '-SITE-' + n; v.sites[id] = { belt, keeper: null, full: Object.fromEntries(M.RES.map(r => [r, Math.round(size * { structural: 160, silicates: 57, conductive: 43, carbon: 41, rares: 12, volatiles: 12 }[r] * YIELD[b.resources[r]])])) }; v.sites[id].left = { ...v.sites[id].full }; return id; };
-  for (const [s, b] of Object.entries(maps)) if (b) site(s + '-BELT-1', 0, 1);
-  v.count = {}; v.open = belt => Object.entries(v.sites).filter(([, x]) => x.belt === belt && !x.closed);
-  v.step = () => { // one second
-    for (const d of v.dev) {
-      if (d.travel && Date.parse(d.travel.arrives_at) <= w.t) { d.location = d.travel.destination.includes('-') ? d.travel.destination : d.travel.destination + '-3-L4'; d.travel = null; d.status = 'idle'; }
-      if (d.printing && Date.parse(d.printing.completes_at) <= w.t) { dev(d.printing.device_type, { location: d.location }); v.printed++; d.printing = null; d.status = 'idle'; }
-      if (d.scan && Date.parse(d.scan.completes_at) <= w.t) { const n = v.count[d.location] = (v.count[d.location] || 0) + 1, id = site(d.location, n, Math.max(.1, 1 - n * .08)); v.sites[id].keeper = d.device_code; d.scan = null; d.status = 'tracking'; d.tracking_site = id; w.sp.applyEvent({ id: 'ev' + ++w.ev, event: 'search.completed', category: 'search', device_code: d.device_code, device_type: 'survey_drone', replicant_code: FIVE, star: star(d.location), location: d.location, payload: { report: { site: id, resources: v.sites[id].full } } }); }
-      if (d.mining && w.t >= d.mining.next) {
-        const b = maps[star(d.location)], r = d.mining.resource_type, x = v.open(d.location).find(([, x]) => x.left[r] > 0); if (!x) { d.mining = null; d.status = 'idle'; continue; }
-        const got = Math.min(YIELD[b.resources[r]], x[1].left[r]); x[1].left[r] -= got; (v.stock[d.location] ||= {})[r] = (v.stock[d.location][r] || 0) + got; v.mined += got; d.mining.next += CYCLE[b.density] / 3 * 1000;
-      }
-    }
-    v.peak = Math.max(v.peak, v.dev.filter(d => d.mining).length); const piles = Object.values(v.stock).map(M.total), all = piles.reduce((a, b) => a + b, 0), done = kind === 'pile' ? Math.max(0, ...piles) : kind === 'stock' ? all : v.mined;
-    if (!v.ended && done >= target) v.ended = w.t;
-  };
-  v.locate = p => { const belt = p.split('/')[2]; if (!maps[star(belt)]) fail(404, 'No belt at this location'); return { location: belt, belt: { designation: belt, ...maps[star(belt)] }, resource_sites: v.open(belt).map(([designation, x]) => ({ designation, resources_remaining_pct: Object.fromEntries(M.RES.map(r => [r, Math.ceil(x.left[r] / Math.max(1, x.full[r]) * 100)])) })) }; };
-  v.command = (c, b) => {
-    const d = v.dev.find(x => x.device_code === c) || fail(404, 'No device ' + c), aboard = !!d.stowed_in_device_code;
-    if (b.command === 'deploy') { if (!aboard || v.ship.travel) fail(409, 'Cannot deploy'); d.stowed_in_device_code = null; d.location = v.ship.location; d.status = 'idle'; }
-    else if (aboard || d.travel) fail(409, d.device_type + ' is not available for ' + b.command);
-    else if (b.command === 'stow') { if (d.mining || d.scan || d.tracking_site) fail(409, 'Device is busy'); if (d.location !== v.ship.location) fail(409, 'Not at the same place'); if (v.dev.filter(x => x.stowed_in_device_code).length >= 10) fail(409, 'No room'); d.stowed_in_device_code = v.ship.device_code; d.location = null; d.status = 'stowed'; }
-    else if (b.command === 'travel') { d.travel = { destination: b.destination, arrives_at: iso(w.t + 40000) }; d.status = 'travelling'; }
-    else if (b.command === 'deactivate') { if (d.tracking_site) v.sites[d.tracking_site].closed = true; Object.assign(d, { mining: null, scan: null, tracking_site: undefined, status: 'idle' }); }
-    else if (b.command === 'start_mining' || b.command === 'retarget') { if (!/BELT/.test(d.location)) fail(400, 'Nothing to mine here'); if (!v.open(d.location).some(([, x]) => x.left[b.resource_type] > 0)) fail(409, 'Resource depleted or removed'); if ((b.command === 'retarget') !== !!d.mining) fail(409, 'Wrong command'); d.mining = { resource_type: b.resource_type, next: w.t + CYCLE[maps[star(d.location)].density] / 3 * 1000 }; d.status = 'mining (' + b.resource_type + ')'; }
-    else if (b.command === 'search') { if (v.open(d.location).length + v.dev.filter(x => x.scan && x.location === d.location).length >= 5) fail(409, 'Too many sites'); const n = v.count[d.location] || 0; d.scan = { completes_at: iso(w.t + (420 + n * 240) / 3 * 1000) }; d.status = 'searching'; }
-    else fail(400, 'Unknown command ' + b.command);
-    return {};
-  };
-  v.fly = to => { const d = v.ship; if (w.shut && star(to) !== 'VIRTUA') fail(404, 'Unknown star designation'); if (d.printing) fail(409, 'Cannot cruise while autofactory is printing'); if (d.mining) fail(409, 'Busy mining'); if (d.travel) fail(409, 'Already travelling'); assert.ok(star(to) in maps, 'flies only to stars that exist: ' + to); if (star(to) !== star(d.location) && v.dev.some(x => x.location === d.location && x !== d && !x.mining && x.device_type === 'mining_drone') && v.dev.filter(x => x.stowed_in_device_code).length < 10) v.forgot = (v.forgot || 0) + 1; d.travel = { destination: to, arrives_at: iso(w.t + (star(to) === star(d.location) ? 40000 : 60000)) }; d.location = null; d.status = 'travelling'; return d.travel; };
-  v.print = b => { const k = COSTS[b.device_type], s = v.stock[v.ship.location] || {}; if (v.ship.mining) fail(409, 'Busy mining'); assert.ok(!v.ship.printing && Object.entries(k).every(([r, n]) => s[r] >= n), 'prints only what it can pay'); for (const r in k) s[r] -= k[r]; v.ship.printing = { device_type: b.device_type, completes_at: iso(w.t + TIME[b.device_type] / 3 * 1000) }; v.ship.status = 'printing'; return {}; };
-  return v;
-}
-
 const DENSE = { density: 'dense', resources: { structural: 'high', silicates: 'high', conductive: 'moderate', carbon: 'moderate', rares: 'low', volatiles: 'low' } }, THIN = { density: 'sparse', resources: { structural: 'moderate', silicates: 'low', conductive: 'low', carbon: 'low', rares: 'scarce', volatiles: 'low' } };
 function world(maps = { VIRTUA: DENSE, VIRTUB: THIN, VIRTUC: DENSE }) {
   const w = { t: Date.parse('2026-01-01T10:00:00Z'), ev: 0, post: [], at: B, flight: null, print: null, sim: null, runs: [], reads: [], lose: false, refuse: null, odd: false, targets: { mining_rush: 3000, resource_hunter: 5000, hunter_gatherer: 3000, mining_sprint: 10000 } };
@@ -78,7 +35,7 @@ function world(maps = { VIRTUA: DENSE, VIRTUB: THIN, VIRTUC: DENSE }) {
     const c = (p.match(/^\/devices\?.*replicant_code=(\w+)/) || [])[1]; if (c) return { devices: structuredClone(c === FIVE && inside ? w.sim.dev : w.dev.filter(x => x.replicant_code === c).map(x => x.device_code === FAST ? { ...x, location: w.flight ? null : w.at, travel: w.flight, stow_used: w.dev.filter(y => y.stowed_in_device_code === FAST).length } : x)) };
     if (p === '/species') return { species: [{ species_key: 'humans', name: 'Humans', environment: HUMANS }] };
     if (p.startsWith('/locations/VIRTU') && inside && w.sim.patch) return w.sim.locate(p);
-    if (p.startsWith('/locations/VIRTU')) { assert.ok(inside, 'asks for a virtual place only while inside: ' + p); const s = p.split('/')[2]; return p.includes('BELT') ? w.sim.locate(p) : w.odd ? { system_scanned: w.sim.scans.includes(s), asteroid_belt: { belts: maps[s] ? [{ designation: s + '-BELT-1', ...maps[s] }] : [] } } : fail(404, 'Unknown'); }
+    if (p.startsWith('/locations/VIRTU')) { assert.ok(inside, 'asks for a virtual place only while inside: ' + p); const s = p.split('/')[2]; return s.includes('-') ? w.sim.locate(p) : w.odd ? { system_scanned: w.sim.scans.includes(s), asteroid_belt: { belts: maps[s] ? [{ designation: s + '-BELT-1', ...maps[s] }] : [] } } : fail(404, 'Unknown'); }
     const o = p.match(/^\/locations\/([^/-]+)$/); if (o) return sys(o[1]); if (p.startsWith('/locations/')) return { resource_sites: [] };
     if (p === '/replicants/' + TWO) return { name: 'T-2', location: 'HOME-2-L5', hosted_device_code: HUB };
     if (p === '/replicants/' + FIVE) return inside ? { name: 'T-5', location: 'VIRTUA-3-L4', hosted_device_code: w.sim.ship.device_code, printing: null, print_queue: [] } : { name: 'T-5', location: w.flight ? null : w.at, travel: flying(FIVE), hosted_device_code: FAST, printing: w.print, print_queue: [] };
@@ -172,6 +129,27 @@ test('an order it is out for already gets finished first', async () => {
 test('another scenario joins an order that is under way, and offers without the full text are read again', async () => {
   const { w, planner, tell, run } = world(); await tell('T-5: run Mining Rush', true); let r = await tell('T-5: run Terraforming Training'); assert.equal(r.question, 'Add it'); assert.deepEqual(planner.p.sim.list, ['mining_rush']); r = await tell('T-5: run Terraforming Training', true); assert.match(r.text, /T-5 plays Terraforming Training after the others. That costs nothing/); assert.deepEqual(planner.p.sim.list, ['mining_rush', 'terraforming_training_1']); assert.match((await tell('T-5: run Terraforming Training', true)).text, /ordered already/);
   await run(() => planner.p.sim.run); for (const o of planner.p.sim.offers) delete o.long; await run(() => planner.p.sim.run && planner.p.sim.run.kind === 'terraform'); assert.ok(planner.p.sim.offers.every(o => o.long !== undefined)); await run(() => planner.p.sim.run.log.length > 2); assert.match((await tell('simulation log')).text, /^Terraforming Training, under way\n\d+ min \d+ s: VIRTUA-3, tick \d+: /); assert.match((await tell('simulations')).text, /tick \d+/); await run(() => !planner.p.sim); assert.ok(w.runs.every(x => x.score_seconds > 0));
+});
+
+test('a scenario that is finished can be played once more, before the training', async () => {
+  const { w, planner, tell, run, log } = world(); await tell('T-5: run Mining Rush', true); await tell('T-5: run Terraforming Training', true); await tell('T-5: run Hunter Gatherer', true); assert.deepEqual(planner.p.sim.list, ['mining_rush', 'hunter_gatherer', 'terraforming_training_1']); assert.match((await tell('T-5: run Mining Rush', true)).text, /ordered already/);
+  await run(() => planner.p.sim.run && planner.p.sim.run.scenario === 'hunter_gatherer'); const r = await tell('T-5: run Mining Rush'); assert.equal(r.question, 'Add it'); assert.match(r.text, /T-5 plays Mining Rush once more after the others, as long as its Compute Cores last/);
+  await tell('T-5: run Mining Rush', true); assert.deepEqual(planner.p.sim.list, ['hunter_gatherer', 'mining_rush', 'terraforming_training_1']); await run(() => !planner.p.sim); const played = w.post.filter(x => /^enter/.test(x)); assert.deepEqual(played.slice(0, 2), ['enter mining_rush', 'enter hunter_gatherer']); assert.equal(played.at(-1), 'enter terraforming_training_1');
+});
+
+test('empties the wrecks at the planets first, and tells apart what lies where', async () => {
+  const WRECK = { name: 'Crashed Vessel', amounts: { structural: 250, conductive: 170, carbon: 80 } }, POOR = { density: 'moderate', resources: { structural: 'scarce', silicates: 'moderate', conductive: 'low', carbon: 'high', rares: 'scarce', volatiles: 'moderate' } }, time = async planets => { const { w, planner, tell, run } = world({ VIRTUA: { ...POOR, planets }, VIRTUB: null, VIRTUC: null }); w.shut = true; await tell('T-5: run Mining Rush', true); await run(() => planner.p.sim.run && planner.p.sim.run.camp); const v = w.sim; await run(() => !planner.p.sim, 9000); assert.ok(w.runs[0].score_seconds > 0); return { v, seconds: w.runs[0].score_seconds }; };
+  const [a, b] = [await time([WRECK, null, { ...WRECK, hidden: true }]), await time([null, null, null])]; assert.deepEqual(Object.values(a.v.sites['VIRTUA-1-SAL-1'].left).filter(Boolean), [], 'nothing stays behind'); assert.ok(a.seconds < b.seconds - 200, a.seconds + ' instead of ' + b.seconds); assert.ok(b.seconds < 5400, 'takes ' + b.seconds + ' s without any');
+});
+
+test('a run remembers for the next one that no other star can be reached', async () => {
+  const POOR = { density: 'moderate', resources: { structural: 'scarce', silicates: 'moderate', conductive: 'low', carbon: 'high', rares: 'scarce', volatiles: 'moderate' } }, { w, planner, tell, run } = world({ VIRTUA: POOR, VIRTUB: DENSE, VIRTUC: DENSE }); w.shut = true;
+  await tell('T-5: run Mining Rush', true); await tell('T-5: run Hunter Gatherer', true); await run(() => planner.p.sim.run && planner.p.sim.run.camp); assert.equal(planner.p.sim.local, true); await run(() => planner.p.sim.run && planner.p.sim.run.scenario === 'hunter_gatherer' && planner.p.sim.run.camp); assert.deepEqual(planner.p.sim.run.no, {}, 'does not try again');
+});
+
+test('sticks to a print it has decided on instead of sending the drones back and forth', async () => {
+  const POOR = { density: 'moderate', resources: { structural: 'scarce', silicates: 'moderate', conductive: 'low', carbon: 'high', rares: 'scarce', volatiles: 'moderate' } }, { w, planner, tell, run } = world({ VIRTUA: POOR, VIRTUB: null, VIRTUC: null }); w.shut = true; let turns = 0; await tell('T-5: run Mining Rush', true); await run(() => planner.p.sim.run); const act = planner.sp.act.bind(planner.sp); planner.sp.act = (m, p, b, ...x) => { if (b && b.command === 'retarget') turns++; return act(m, p, b, ...x); };
+  await run(() => !planner.p.sim, 9000); assert.ok(w.runs[0].score_seconds > 0); assert.ok(turns < 60, turns + ' times a drone changed what it digs');
 });
 
 test('the training alone needs no Compute Core', async () => {

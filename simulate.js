@@ -10,7 +10,8 @@ import { contracted } from './station-jobs.js';
 
 export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
 export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2], terraforming_training_1: ['Terraforming Training', 0] }; // entry cost in Compute Cores (guide), the short ones first, and the training last. What the interface asks for counts.
-const TRIES = 3, MIN = 60000, PLACES = 12000, code = d => d.device_code, plain = t => /^[\w-]{1,60}$/.test(t || ''), short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n), upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+const body = (a, now) => ({ scanned: !!(a.planet || a.moon || {}).scanned, seen: now, sites: (a.resource_sites || []).filter(x => x.site_type === 'salvage' || /-SAL-/.test(x.designation)).map(x => ({ id: x.designation, name: x.name, pct: x.resources_remaining_pct || {} })) });
+const TRIES = 3, MIN = 60000, PLACES = 12000, WRECK = 20000, code = d => d.device_code, plain = t => /^[\w-]{1,60}$/.test(t || ''), short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n), upper = t => t.charAt(0).toUpperCase() + t.slice(1);
 const goal = x => (x.travel || {}).final_destination || (x.travel || {}).destination || x.location, cores = n => n + (n === 1 ? ' Compute Core' : ' Compute Cores'), gone = e => e.status >= 400 && e.status < 500 && e.status !== 429;
 export const title = (u, c) => (((u.offers || []).find(o => o.code === c) || {}).name) || (SCENARIOS[c] || [M.typeName(c)])[0];
 const price = (u, c) => ((u.offers || []).find(o => o.code === c) || { n: (SCENARIOS[c] || [0, 1])[1] }).n, clock = s => s < 5400 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
@@ -167,23 +168,30 @@ export async function playRound(planner) {
   const devices = list.filter(d => !known.has(code(d)) && !(d.device_type === CORE)), ship = devices.find(d => code(d) === k.ship) || devices.find(d => d.hosting_replicant && d.hosting_replicant.replicant_code === k.who);
   if (ship) k.ship = code(ship); // the real vessel is back in the list once the run is over
   if (!ship || now > k.since + k.hours * 60 * MIN) { const end = await ending(sp, k); if (end) return finish(planner, u, end); if (!ship) { k.text = 'waits for the vessel'; return; } }
-  if (!k.stars.length) { const r = await sp.peek('/replicants/' + k.who + '/stars?per_page=50'); k.stars = (r.stars || []).filter(x => plain(x.designation) && x.position).map(x => ({ star: x.designation, pos: x.position })).slice(0, 50); }
+  if (!k.stars.length) { const r = await sp.peek('/replicants/' + k.who + '/stars?per_page=50'); k.stars = (r.stars || []).filter(x => plain(x.designation) && x.position).map(x => ({ star: x.designation, pos: x.position })).slice(0, 50); if (u.local) k.lost = k.stars.map(x => x.star); } // in an earlier run no other star could be reached, so this one loses no time over it
   if (k.kind === 'terraform') return trainRound(planner, u, k, devices, ship, now);
   for (const e of sp.simEvents || []) for (const b of [(e.payload || {}).report || {}]) { if (b.site && b.resources) k.totals[b.site] ??= b.resources; for (const x of (b.belt && b.belt.resource_sites) || []) k.totals[x.designation] ??= Object.fromEntries(Object.entries(x.resources || {}).map(([r, y]) => [r, y.original ?? y])); }
-  const fresh = (sp.simEvents || []).some(e => /search\.completed|depleted/.test(e.event)); sp.simEvents = [];
+  for (const e of sp.simEvents || []) { const b = e.payload || {}; for (const x of e.event === 'salvage.discovered' ? [b] : ((b.report || {}).salvage || [])) if (x.designation) k.totals[x.designation] ??= x.resources || x.resources_remaining || {}; }
+  const fresh = (sp.simEvents || []).some(e => /search\.completed|depleted/.test(e.event)); const news = (sp.simEvents || []).filter(e => /salvage|scan\.completed|depleted/.test(e.event)).flatMap(e => [e.location, (e.payload || {}).location, (e.payload || {}).scan_target]); sp.simEvents = [];
   if (k.camp && !ship.travel && M.starOf(ship.location) === M.starOf(k.camp) && (fresh || !k.sites || k.sitesOf !== k.camp || now - k.seen >= PLACES)) {
     const [a, b] = await Promise.all([sp.peek('/locations/' + k.camp), sp.peek('/inventory?location=' + k.camp)]); k.sites = a.resource_sites || []; k.sitesOf = k.camp; k.seen = now; const l = M.inventory(b); if (l[k.camp]) k.stock[k.camp] = l[k.camp];
   }
   const home = M.starOf(ship.location); if (!k.camp && home && k.maps[home] && !k.maps[home].belts.length && !(k.asked ||= {})[home]) { k.asked[home] = true; const b = ((await sp.peek('/locations/' + home + '-BELT-1').catch(() => null)) || {}).belt; if (b) k.maps[home].belts = [{ at: b.designation, density: b.density, resources: b.resources }]; } // a scan that named no belt: is there really none?
+  // The planets around the camp: which are there, what lies on them, and how much is left where a drone digs
+  if (k.camp && !k.bodies && k.kind !== 'pile') { const l = (k.planets || {})[M.starOf(k.camp)] || [], names = l.length ? l : Array.from({ length: 12 }, (x, i) => M.starOf(k.camp) + '-' + (i + 1)); k.bodies = {}; for (const at of names.slice(0, 20)) { const a = await sp.peek('/locations/' + at).catch(err => { if (!gone(err)) throw err; return null; }); if (a) k.bodies[at] = body(a, now); else if (!l.length) break; } }
+  for (const [at, b] of Object.entries(k.bodies || {})) {
+    const there = devices.some(d => d.location === at && d.device_type === 'mining_drone'); if (!(news.includes(at) || (there && now - b.seen >= WRECK) || (b.left && !there))) continue;
+    const [a, i] = await Promise.all([sp.peek('/locations/' + at), sp.peek('/inventory?location=' + at)]), l = M.inventory(i); k.bodies[at] = { ...body(a, now), scanned: b.scanned || news.includes(at) || !!(a.planet || a.moon || {}).scanned, left: there }; if (l[at]) k.stock[at] = l[at];
+  }
   const n = nextMoves(k, { now, devices, sites: k.sitesOf === k.camp ? k.sites : null, costs: planner.sp.costsNow(), times: planner.sp.costsNow('print_time') }); k.text = n.text;
   if (!k.log.length || now - k.log[0][0] * 1000 - k.since >= MIN) k.log.unshift([Math.round((now - k.since) / 1000), Math.floor(progress(k)), devices.filter(d => d.device_type === 'mining_drone').length, devices.filter(d => d.device_type === 'survey_drone').length, k.used.length, n.text]);
   for (const a of n.acts) {
     try {
       const r = await sp.act(a.method || 'POST', a.path, a.body, 'Simulation: ' + a.text, true);
-      if (a.scan) { const m = r && r.asteroid_belt ? r : await sp.peek('/locations/' + a.scan); if (m && (m.asteroid_belt || m.system_scanned)) k.maps[a.scan] = { belts: ((m.asteroid_belt || {}).belts || []).map(b => ({ at: b.designation, density: b.density, resources: b.resources })) }; }
+      if (a.scan) { const m = r && r.asteroid_belt ? r : await sp.peek('/locations/' + a.scan); if (m && (m.asteroid_belt || m.system_scanned)) { (k.planets ||= {})[a.scan] = [...((m || {}).planets || [])].flatMap(x => [x.designation, ...(Array.isArray(x.moons) ? x.moons.map(y => y.designation) : [])]).filter(x => /^[A-Z]+-\d+(-\d+)?$/.test(x || '')); k.maps[a.scan] = { belts: ((m.asteroid_belt || {}).belts || []).map(b => ({ at: b.designation, density: b.density, resources: b.resources })) }; } }
       if (a.print) { k.printed++; const c = sp.costsNow()[a.print] || {}; k.spent += Object.values(c).reduce((x, y) => x + y, 0); if (k.stock[k.camp]) for (const r in c) k.stock[k.camp][r] = Math.max(0, (k.stock[k.camp][r] || 0) - c[r]); k.seen = 0; }
     } catch (err) {
-      if (!gone(err)) throw err; if (a.body.resource_type && k.camp) k.dry[k.camp + ' ' + a.body.resource_type] = now + MIN; if (a.body.destination && /unknown star/i.test(err.message)) { (k.lost ||= []).push(a.body.destination); continue; } const what = a.path + ' ' + keyOf(a.body), x = k.no[what] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + a.text + '”: ' + short(err.message, 200)); } // three times in a row is worth a rest and a note
+      if (!gone(err)) throw err; if (a.body.resource_type && k.camp) k.dry[((devices.find(d => a.path === '/devices/' + code(d)) || {}).location || k.camp) + ' ' + a.body.resource_type] = now + MIN; if (a.body.destination && /unknown star/i.test(err.message)) { if ((k.lost ||= []).push(a.body.destination) > 1) { k.lost = k.stars.map(x => x.star); u.local = true; } continue; } const what = a.path + ' ' + keyOf(a.body), x = k.no[what] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + a.text + '”: ' + short(err.message, 200)); } // three times in a row is worth a rest and a note
     }
   }
   sp.save();

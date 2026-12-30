@@ -1,0 +1,51 @@
+// A small virtual star cluster for the mining scenarios: belts with sites that run dry, planets with salvage, everything three times as fast.
+// Measured in the game on 2026-12-26 to 30: cycle times and yields of belts, about 25 s per cycle and a tenth of what was there at salvage (from how long real sites lasted), a minute or so per planet scan.
+import assert from 'node:assert/strict';
+import * as M from '../../dashboard/model.js';
+
+export const COSTS = { mining_drone: { structural: 100, conductive: 50, silicates: 25, carbon: 25 }, survey_drone: { structural: 60, conductive: 30, silicates: 15, carbon: 10, rares: 5 }, compute_core: { conductive: 35, silicates: 55, rares: 15, structural: 8, carbon: 2 }, propulsor: { structural: 50 } }, TIME = { mining_drone: 600, survey_drone: 300, compute_core: 200, propulsor: 800 };
+const FIVE = '55555555', YIELD = { scarce: 1, low: 3, moderate: 5, high: 7, rich: 9 }, CYCLE = { dense: 66, moderate: 86, sparse: 156 }, iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
+export const fail = (status, text) => { throw Object.assign(new Error(text), { status }); };
+
+export function cluster(w, scenario, { maps, target, kind }) {
+  const v = { t0: w.t, scenario, target, kind, stock: {}, mined: 0, printed: 0, dev: [], n: 0, scans: [], sites: {}, maps, ended: null, peak: 0 };
+  const dev = (type, x = {}) => { const d = { device_code: 'SIM' + String(++v.n).padStart(5, '0'), device_type: type, replicant_code: FIVE, status: 'idle', location: 'VIRTUA-3-L4', stowed_in_device_code: null, features: [], ...x }; v.dev.push(d); return d; };
+  v.ship = dev('heaven_vessel', { stow_capacity: 10, hosting_replicant: { name: 'T-5', replicant_code: FIVE }, print_queue: [] }); v.matrix = dev('replicant_matrix', { stowed_in_device_code: v.ship.device_code, location: null });
+  for (let i = 0; i < 3; i++) dev('mining_drone', { stowed_in_device_code: v.ship.device_code, location: null, status: 'stowed' }); dev('survey_drone', { stowed_in_device_code: v.ship.device_code, location: null, status: 'stowed' });
+  const site = (belt, n, size) => { const b = maps[star(belt)], id = belt + '-SITE-' + n; v.sites[id] = { belt, keeper: null, full: Object.fromEntries(M.RES.map(r => [r, Math.round(size * { structural: 160, silicates: 57, conductive: 43, carbon: 41, rares: 12, volatiles: 12 }[r] * YIELD[b.resources[r]])])) }; v.sites[id].left = { ...v.sites[id].full }; return id; };
+  for (const [s, b] of Object.entries(maps)) if (b) site(s + '-BELT-1', 0, 1);
+  for (const [s, b] of Object.entries(maps)) ((b || {}).planets || []).forEach((x, i) => { if (x && x.amounts) v.sites[s + '-' + (i + 1) + '-SAL-1'] = { belt: s + '-' + (i + 1), salvage: x.name, hidden: !!x.hidden, full: Object.fromEntries(M.RES.map(r => [r, x.amounts[r] || 0])), left: Object.fromEntries(M.RES.map(r => [r, x.amounts[r] || 0])) }; });
+  const body = o => { const [s, n, ...more] = String(o || '').split('-'); return !more.length && /^\d+$/.test(n || '') && ((maps[s] || {}).planets || [])[n - 1] !== undefined; }, gap = o => (body(o) ? 75 : CYCLE[maps[star(o)].density]) / 3 * 1000;
+  v.count = {}; v.open = belt => Object.entries(v.sites).filter(([, x]) => x.belt === belt && !x.closed && !x.hidden);
+  v.step = () => { // one second
+    for (const d of v.dev) {
+      if (d.travel && Date.parse(d.travel.arrives_at) <= w.t) { d.location = d.travel.destination.includes('-') ? d.travel.destination : d.travel.destination + '-3-L4'; d.travel = null; d.status = 'idle'; }
+      if (d.printing && Date.parse(d.printing.completes_at) <= w.t) { dev(d.printing.device_type, { location: d.location }); v.printed++; d.printing = null; d.status = 'idle'; }
+      if (d.scan && d.scan.body && Date.parse(d.scan.completes_at) <= w.t) { const at = d.scan.body; d.scan = null; d.status = 'idle'; (v.seen ||= new Set()).add(at); w.sp.applyEvent({ id: 'ev' + ++w.ev, event: 'scan.completed', category: 'scan', device_code: d.device_code, device_type: 'survey_drone', replicant_code: FIVE, star: star(at), location: at, payload: { scan_target: at, scan_type: 'planet', report: { planet: { designation: at } } } }); for (const [id, x] of Object.entries(v.sites)) if (x.belt === at && x.hidden) { x.hidden = false; w.sp.applyEvent({ id: 'ev' + ++w.ev, event: 'salvage.discovered', category: 'salvage', replicant_code: FIVE, star: star(at), location: at, payload: { designation: id, location: at, name: x.salvage, resources: Object.fromEntries(Object.entries(x.full).filter(([, n]) => n)) } }); } }
+      if (d.scan && Date.parse(d.scan.completes_at) <= w.t) { const n = v.count[d.location] = (v.count[d.location] || 0) + 1, id = site(d.location, n, Math.max(.1, 1 - n * .08)); v.sites[id].keeper = d.device_code; d.scan = null; d.status = 'tracking'; d.tracking_site = id; w.sp.applyEvent({ id: 'ev' + ++w.ev, event: 'search.completed', category: 'search', device_code: d.device_code, device_type: 'survey_drone', replicant_code: FIVE, star: star(d.location), location: d.location, payload: { report: { site: id, resources: v.sites[id].full } } }); }
+      if (d.mining && w.t >= d.mining.next) {
+        const b = maps[star(d.location)], r = d.mining.resource_type, x = v.open(d.location).find(([, x]) => x.left[r] > 0); if (!x) { d.mining = null; d.status = 'idle'; continue; }
+        const got = Math.min(x[1].salvage ? Math.ceil(x[1].full[r] / 10) : YIELD[b.resources[r]], x[1].left[r]); x[1].left[r] -= got; (v.stock[d.location] ||= {})[r] = (v.stock[d.location][r] || 0) + got; v.mined += got; d.mining.next += gap(d.location);
+      }
+    }
+    v.peak = Math.max(v.peak, v.dev.filter(d => d.mining).length); const piles = Object.values(v.stock).map(M.total), all = piles.reduce((a, b) => a + b, 0), done = kind === 'pile' ? Math.max(0, ...piles) : kind === 'stock' ? all : v.mined;
+    if (!v.ended && done >= target) v.ended = w.t;
+  };
+  v.locate = p => { const belt = p.split('/')[2]; if (body(belt)) return { location: belt, location_type: 'planet', planet: { designation: belt, scanned: !!(v.seen && v.seen.has(belt)) }, resource_sites: v.open(belt).map(([designation, x]) => ({ designation, name: x.salvage, site_type: 'salvage', resources_remaining_pct: Object.fromEntries(M.RES.filter(r => x.full[r]).map(r => [r, Math.ceil(x.left[r] / x.full[r] * 100)])) })) }; if (/^\w+-\d+$/.test(belt)) fail(404, 'Planet not found'); if (!maps[star(belt)]) fail(404, 'No belt at this location'); return { location: belt, belt: { designation: belt, ...maps[star(belt)] }, resource_sites: v.open(belt).map(([designation, x]) => ({ designation, resources_remaining_pct: Object.fromEntries(M.RES.map(r => [r, Math.ceil(x.left[r] / Math.max(1, x.full[r]) * 100)])) })) }; };
+  v.command = (c, b) => {
+    const d = v.dev.find(x => x.device_code === c) || fail(404, 'No device ' + c), aboard = !!d.stowed_in_device_code;
+    if (b.command === 'deploy') { if (!aboard || v.ship.travel) fail(409, 'Cannot deploy'); d.stowed_in_device_code = null; d.location = v.ship.location; d.status = 'idle'; }
+    else if (aboard || d.travel) fail(409, d.device_type + ' is not available for ' + b.command);
+    else if (b.command === 'stow') { if (d.mining || d.scan || d.tracking_site) fail(409, 'Device is busy'); if (d.location !== v.ship.location) fail(409, 'Not at the same place'); if (v.dev.filter(x => x.stowed_in_device_code).length >= 10) fail(409, 'No room'); d.stowed_in_device_code = v.ship.device_code; d.location = null; d.status = 'stowed'; }
+    else if (b.command === 'travel') { if (d.mining || d.scan || d.tracking_site) fail(409, 'Device is busy'); if (!body(b.destination) && !maps[star(b.destination)]) fail(404, 'Unknown destination'); d.travel = { destination: b.destination, arrives_at: iso(w.t + 15000) }; d.status = 'travelling'; }
+    else if (b.command === 'scan') { if (d.scan || d.tracking_site || !body(d.location)) fail(409, 'Cannot scan here'); d.scan = { body: d.location, completes_at: iso(w.t + 67000) }; d.status = 'scanning'; }
+    else if (b.command === 'deactivate') { if (d.tracking_site) v.sites[d.tracking_site].closed = true; Object.assign(d, { mining: null, scan: null, tracking_site: undefined, status: 'idle' }); }
+    else if (b.command === 'start_mining' || b.command === 'retarget') { if (!/BELT/.test(d.location) && !body(d.location)) fail(400, 'Nothing to mine here'); if (!v.open(d.location).some(([, x]) => x.left[b.resource_type] > 0)) fail(409, 'Resource depleted or removed'); if ((b.command === 'retarget') !== !!d.mining) fail(409, 'Wrong command'); d.mining = { resource_type: b.resource_type, next: w.t + gap(d.location) }; d.status = 'mining (' + b.resource_type + ')'; }
+    else if (b.command === 'search') { if (!/BELT/.test(d.location)) fail(400, 'No belt here'); if (v.open(d.location).length + v.dev.filter(x => x.scan && x.location === d.location).length >= 5) fail(409, 'Too many sites'); const n = v.count[d.location] || 0; d.scan = { completes_at: iso(w.t + (420 + n * 240) / 3 * 1000) }; d.status = 'searching'; }
+    else fail(400, 'Unknown command ' + b.command);
+    return {};
+  };
+  v.fly = to => { const d = v.ship; if (w.shut && star(to) !== 'VIRTUA') fail(404, 'Unknown star designation'); if (d.printing) fail(409, 'Cannot cruise while autofactory is printing'); if (d.mining) fail(409, 'Busy mining'); if (d.travel) fail(409, 'Already travelling'); assert.ok(star(to) in maps, 'flies only to stars that exist: ' + to); if (star(to) !== star(d.location) && v.dev.some(x => x.location === d.location && x !== d && !x.mining && x.device_type === 'mining_drone') && v.dev.filter(x => x.stowed_in_device_code).length < 10) v.forgot = (v.forgot || 0) + 1; d.travel = { destination: to, arrives_at: iso(w.t + (star(to) === star(d.location) ? 15000 : 60000)) }; d.location = null; d.status = 'travelling'; return d.travel; };
+  v.print = b => { const k = COSTS[b.device_type], s = v.stock[v.ship.location] || {}; if (v.ship.mining) fail(409, 'Busy mining'); assert.ok(!v.ship.printing && Object.entries(k).every(([r, n]) => s[r] >= n), 'prints only what it can pay'); for (const r in k) s[r] -= k[r]; v.ship.printing = { device_type: b.device_type, completes_at: iso(w.t + TIME[b.device_type] / 3 * 1000) }; v.ship.status = 'printing'; return {}; };
+  return v;
+}
