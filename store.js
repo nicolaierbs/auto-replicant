@@ -65,7 +65,7 @@ export class Store {
   frozen(path) { const k = this.simulation(); if (!k || ownerIn(path) !== k.who) return null; return path.startsWith('/devices?') ? { devices: k.real.devices, next_cursor: null } : k.real.rep; }
   isVirtual(star) { const k = this.simulation(); return !!star && (/^VIRT/.test(star) || (!!k && (star === k.star || k.stars.some(x => x.star === star)))); }
   // An event from in there: whatever the plugged-in replicant does, except with a device of its own outside
-  isInside(e) { const k = this.simulation(); return !!k && !/^simulation/.test(e.category || e.event || '') && (e.replicant_code === k.who || this.isVirtual(e.star)) && !k.real.devices.some(d => d.device_code === e.device_code); }
+  isInside(e) { const k = this.simulation(); return !!k && !/^(simulation|blueprint|achievement)/.test(e.category || e.event || '') && (e.replicant_code === k.who || this.isVirtual(e.star)) && !k.real.devices.some(d => d.device_code === e.device_code); }
   // Asks past the memory, only for what a simulation needs
   async peek(path) { const o = this.outage(); if (o && o.wait > 0) throw Object.assign(new Error('The game server is not available'), { status: 503 }); this.tally('simulation'); return withoutMail(await this.source.get(path)); }
   // One field of all blueprints known so far: { mining_drone: … }

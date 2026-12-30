@@ -4,10 +4,11 @@
 // It cannot steer anything outside meanwhile, and nothing of its own is in range. That is why everything it owns at the base goes to another replicant there before it leaves.
 import * as M from './dashboard/model.js';
 import { kindOf, keyOf, nextMoves, progress } from './simulation-player.js';
+import { conditions, effort, goalOf, inside, isGear, isTool, nextSettings } from './terraform-player.js';
 import { ventures } from './pilots.js';
 
 export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
-export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2] }; // entry cost in Compute Cores (guide), the short ones first. What the interface asks for counts.
+export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2], terraforming_training_1: ['Terraforming Training', 1] }; // entry cost in Compute Cores (guide), the short ones first, and the training last. What the interface asks for counts.
 const TRIES = 3, MIN = 60000, PLACES = 12000, code = d => d.device_code, plain = t => /^[\w-]{1,60}$/.test(t || ''), short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n), upper = t => t.charAt(0).toUpperCase() + t.slice(1);
 const goal = x => (x.travel || {}).final_destination || (x.travel || {}).destination || x.location, cores = n => n + (n === 1 ? ' Compute Core' : ' Compute Cores'), gone = e => e.status >= 400 && e.status < 500 && e.status !== 429;
 export const title = (u, c) => (((u.offers || []).find(o => o.code === c) || {}).name) || (SCENARIOS[c] || [M.typeName(c)])[0];
@@ -48,8 +49,8 @@ export function nextStep(p, s, now) {
   }
   if (at !== PLACE) return other ? { text: 'comes after the other order of ' + who } : fly(PLACE);
   if (!u.site) return { text: who + ' looks for the replicant interface at ' + PLACE, find: true };
-  const left = handOver(); if (left) return left; if (!u.offers) return { text: who + ' looks at the scenarios', offers: true };
-  const loose = mine.filter(d => d.location === PLACE && !d.travel && !d.stowed_in_device_code), have = aboard.length + loose.length, next = u.list.find(c => u.offers.some(o => o.code === c && o.type === CORE && o.n <= have));
+  const left = handOver(); if (left) return left; if (!u.offers || u.offers.some(o => o.long === undefined)) return { text: who + ' looks at the scenarios', offers: true };
+  const loose = mine.filter(d => d.location === PLACE && !d.travel && !d.stowed_in_device_code), have = aboard.length + loose.length, next = u.list.find(c => u.offers.some(o => o.code === c && (o.type === CORE || !o.n) && o.n <= have));
   if (!next) return { text: 'is done', finished: true };
   if (loose.length < price(u, next)) return order(aboard[0], { command: 'deploy' }, 'set a Compute Core down at ' + PLACE + ' for “' + title(u, next) + '”');
   return { text: 'next: ' + who + ' enters “' + title(u, next) + '”', enter: next };
@@ -71,12 +72,13 @@ const readOffers = r => (r.scenarios || []).filter(x => plain(x.code)).map(x => 
 // “scenarios”: what the interface offers, in full, also while a run is under way. “simulation log”: how the runs went, minute by minute.
 export async function scenarios(planner) {
   const u = planner.p.sim; if (!u || !u.site) return 'The scenarios can only be read once a replicant has found the interface at ' + PLACE + '.';
-  const l = readOffers(await planner.sp.peek('/devices/' + u.site + '/simulate')); if (l.length) { u.offers = l; planner.sp.save(); }
+  const l = await planner.sp.peek('/devices/' + u.site + '/simulate').then(readOffers).catch(() => []); // while it is plugged in the interface doesn’t answer, then what it said before counts
+  if (l.length) { u.offers = l; planner.sp.save(); }
   return (u.offers || []).map(o => o.name + ' (' + o.code + '): ' + o.n + ' × ' + (o.type ? M.typeName(o.type) : 'nothing') + ', ' + o.hours + ' h, goal ' + (o.goal ? o.goal + ' ' : '') + o.target + '\n' + (o.long || o.description)).join('\n\n') || 'The interface offers nothing.';
 }
 export function journal(planner) {
-  const u = planner.p.sim; if (!u) return 'No simulation is ordered.'; const lines = l => (l || []).map(x => clock(x[0]) + ': ' + x[1] + ', ' + x[2] + ' mining, ' + x[3] + ' searching, belt ' + (x[4] + 1) + ', ' + x[5]).join('\n');
-  return [...(u.run ? [title(u, u.run.scenario) + ', under way\n' + lines(u.run.log)] : []), ...(u.logs || []).map(x => title(u, x.code) + ', ' + (x.failed || 'finished in ' + clock(x.seconds)) + '\n' + lines(x.log))].join('\n\n') || 'Nothing has been played yet.';
+  const u = planner.p.sim; if (!u) return 'No simulation is ordered.'; const lines = l => (l || []).map(x => clock(x[0]) + ': ' + (x[1] === null ? x[5] : x[1] + ', ' + x[2] + ' mining, ' + x[3] + ' searching, belt ' + (x[4] + 1) + ', ' + x[5])).join('\n');
+  return [...(u.run ? [title(u, u.run.scenario) + ', under way\n' + lines(u.run.log) + (u.run.kind === 'terraform' && u.first ? '\nFirst report: ' + u.first : '')] : []), ...(u.logs || []).map(x => title(u, x.code) + ', ' + (x.failed || 'finished in ' + clock(x.seconds)) + '\n' + lines(x.log))].join('\n\n') || 'Nothing has been played yet.';
 }
 
 export async function runSimulations(planner, s, now) {
@@ -116,10 +118,44 @@ async function ending(sp, k) {
   return x.score_seconds > 0 || x.completed_at ? { seconds: x.score_seconds, mined: x.resources_mined, printed: x.devices_printed } : x.abandoned_at ? { failed: 'was given up' } : x.timed_out_at ? { failed: 'ran out of time' } : null;
 }
 async function finish(planner, u, end) {
-  const sp = planner.sp, k = u.run, name = title(u, k.scenario); u.list = u.list.filter(c => c !== k.scenario); u.run = null; (u.logs ||= []).unshift({ code: k.scenario, ...end, log: k.log }); u.logs.length = Math.min(u.logs.length, 8); sp.expire(['replicant', 'devices', 'supplies', 'account', 'boards']); sp.save();
+  const sp = planner.sp, k = u.run, name = title(u, k.scenario); u.list = u.list.filter(c => c !== k.scenario); u.run = null; (u.logs ||= []).unshift({ code: k.scenario, ...end, log: k.log }); u.logs.length = Math.min(u.logs.length, 8); sp.expire(['replicant', 'devices', 'supplies', 'account', 'boards', ...(k.kind === 'terraform' ? ['blueprints'] : [])]); sp.save();
   if (end.failed) { u.held = '“' + name + '” ' + end.failed + ' at ' + (k.text || 'the start') + '.'; sp.save(); return planner.decision(u.held + ' The remaining Compute Cores stay aboard', 'An attempt without a score is worth a look before the next one'); }
   (u.done ||= []).push({ code: k.scenario, ...end }); sp.save(); const board = await sp.get('/leaderboards/simulations/' + k.scenario).catch(() => null), rank = ((board || {}).entries || []).find(x => x.replicant_code === u.who);
-  planner.decision(u.name + ' finished “' + name + '” in ' + clock(end.seconds) + (rank ? ', place ' + rank.rank + ' on the leaderboard' : '') + ': ' + end.mined + ' mined, ' + end.printed + ' printed', 'You ordered the simulations');
+  planner.decision(u.name + ' finished “' + name + '” in ' + clock(end.seconds) + (rank ? ', place ' + rank.rank + ' on the leaderboard' : '') + (k.kind === 'terraform' ? '. That unlocks the terraforming devices for real planets' : ': ' + end.mined + ' mined, ' + end.printed + ' printed'), 'You ordered the simulations');
+}
+
+// One round of the training: get the devices to the planet, then set them after every report of the monitor (terraform-player.js)
+const PLACED = /^[A-Z]+-\d+(-\d+)?$/, EVENT = 'terraform.status';
+async function findPlanet(sp, k, t, gear, ship) {
+  const o = (gear.find(d => PLACED.test(d.location || '')) || ship).location || '', here = PLACED.test(o) ? o : null, star = M.starOf(ship.location || k.star || ''); if (here && conditions(((await sp.peek('/locations/' + here)) || {}).planet)) return here;
+  const r = await sp.act('POST', '/replicants/' + k.who + '/scan', {}, 'Simulation: scans ' + star, true), map = r && r.planets ? r : await sp.peek('/locations/' + star), count = {}; for (const d of gear) count[d.device_type] = (count[d.device_type] || 0) + 1;
+  const names = (map.planets || []).flatMap(x => [x.designation, ...(Array.isArray(x.moons) ? x.moons.map(m => m.designation) : [])]).filter(n => PLACED.test(n || '')).slice(0, 30), list = []; for (const n of names) { const b = (await sp.peek('/locations/' + n).catch(() => null)) || {}, x = conditions(b.planet || b.moon); if (x) list.push({ n, cost: effort(x, t.range, count) }); }
+  return (list.sort((a, b) => a.cost - b.cost)[0] || {}).n || here || names[0] || null;
+}
+async function trainRound(planner, u, k, devices, ship, now) {
+  const sp = planner.sp, t = k.training ||= {}, gear = devices.filter(isGear), events = (sp.simEvents || []).filter(e => e.event === EVENT && (e.payload || {}).attributes); sp.simEvents = [];
+  const put = async (path, body, text, method = 'POST') => { try { await sp.act(method, path, body, 'Simulation: ' + text, true); return true; } catch (err) { if (!gone(err)) throw err; const x = k.no[path + ' ' + (body.command || method)] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + text + '”: ' + short(err.message, 200)); } return false; } };
+  const rests = (path, what) => ((k.no[path + ' ' + what] || {}).until || 0) > now, note = text => { k.text = text; if (!k.log.length || now - k.log[0][0] * 1000 - k.since >= MIN) k.log.unshift([Math.round((now - k.since) / 1000), null, 0, 0, 0, text]); sp.save(); };
+  if (!t.range) { const o = (u.offers || []).find(o => o.code === k.scenario) || {}, l = await sp.peek('/species').catch(() => null); Object.assign(t, goalOf([o.long, o.description].join(' '), (l || {}).species || [])); planner.decision('The planet is to suit ' + t.species + ': ' + Object.entries(t.range).map(([a, r]) => a + ' ' + r.join(' to ')).join(', '), 'That is what the scenario asks for'); }
+  if (!t.body) { t.body = ship.travel ? null : await findPlanet(sp, k, t, gear, ship); if (!t.body) return note('looks for the planet'); planner.decision('“' + title(u, k.scenario) + '” takes place at ' + t.body, 'The planet the devices are at, or the one closest to the goal'); }
+  // The devices come along: those aboard, those that fly by themselves, and the others are fetched
+  const away = gear.filter(d => !d.stowed_in_device_code && !d.travel && d.location !== t.body && !rests('/devices/' + code(d), 'travel') && !rests('/devices/' + code(d), 'stow')), flies = d => (d.features || []).includes('cruise') || (d.available_commands || []).includes('travel');
+  for (const d of away.filter(flies)) await put('/devices/' + code(d), { command: 'travel', destination: t.body }, M.typeName(d.device_type) + ' flies to ' + t.body);
+  if (ship.travel) return note('is on its way to ' + goal(ship)); const fetch = away.filter(d => !flies(d));
+  if (fetch.length) { const near = fetch.filter(d => d.location === ship.location); for (const d of near) await put('/devices/' + code(d), { command: 'stow', target: k.ship }, M.typeName(d.device_type) + ' comes aboard'); if (!near.length) await put('/replicants/' + k.who + '/travel', { destination: fetch[0].location }, 'flies to ' + fetch[0].location); return note('fetches the devices for ' + t.body); }
+  if (ship.location !== t.body && gear.some(d => d.stowed_in_device_code)) { await put('/replicants/' + k.who + '/travel', { destination: t.body }, 'flies to ' + t.body); return note('flies to ' + t.body); }
+  for (const d of gear) if (d.stowed_in_device_code && !rests('/devices/' + code(d), 'deploy') && await put('/devices/' + code(d), { command: 'deploy' }, M.typeName(d.device_type) + ' is set down at ' + t.body)) Object.assign(d, { stowed_in_device_code: null, location: t.body });
+  // What the monitor reports, newest first. Before its first report, and if none comes for long, the map says where the planet stands.
+  let report = null; const e = events.find(e => !e.payload.body || e.payload.body === t.body);
+  if (e) { const at = Date.parse(e.created_at || e.timestamp || '') || now; if (t.reported && at > t.reported) t.tick = Math.min(t.tick || Infinity, (at - t.reported) / events.length); t.reported = at; t.asked = now; report = e.payload; }
+  else if (now - (t.asked || 0) > (t.reported ? Math.max(90000, 3 * (t.tick || 0)) : 30000)) {
+    t.asked = now; const b = await sp.peek('/locations/' + t.body), x = conditions(b.planet || b.moon); if (x && (!t.x || Object.keys(x).some(a => x[a] !== t.x[a]))) report = { attributes: Object.fromEntries(Object.entries(x).map(([a, value]) => [a, { value, ...(t.x ? { delta: value - t.x[a] } : {}) }])) };
+    if (t.reported && now - t.reported > 6 * Math.max(60000, t.tick || 0)) t.on = Object.fromEntries(Object.entries(t.on || {}).filter(([c]) => gear.some(d => code(d) === c && isTool(d)))); // silent for long: the monitor gets switched on again
+  }
+  if (report && u.traced !== k.id) { u.traced = k.id; u.first = JSON.stringify(report).slice(0, 1500); }
+  const n = nextSettings(t, { now, devices: gear, report }); for (const a of n.acts) if (!rests(a.path, a.body.command || a.method) && await put(a.path, a.body, a.text, a.method)) a.done();
+  if (report && inside(t.x, t.range).length === 7 && !t.right) { t.right = now; planner.decision('Everything at ' + t.body + ' suits ' + t.species + ' after ' + clock((now - k.since) / 1000), 'The monitor reports it'); }
+  note(n.text);
 }
 
 // One round inside. Called every few seconds next to the plan, because everything runs faster there.
@@ -130,6 +166,7 @@ export async function playRound(planner) {
   if (ship) k.ship = code(ship); // the real vessel is back in the list once the run is over
   if (!ship || now > k.since + k.hours * 60 * MIN) { const end = await ending(sp, k); if (end) return finish(planner, u, end); if (!ship) { k.text = 'waits for the vessel'; return; } }
   if (!k.stars.length) { const r = await sp.peek('/replicants/' + k.who + '/stars?per_page=50'); k.stars = (r.stars || []).filter(x => plain(x.designation) && x.position).map(x => ({ star: x.designation, pos: x.position })).slice(0, 50); }
+  if (k.kind === 'terraform') return trainRound(planner, u, k, devices, ship, now);
   for (const e of sp.simEvents || []) for (const b of [(e.payload || {}).report || {}]) { if (b.site && b.resources) k.totals[b.site] ??= b.resources; for (const x of (b.belt && b.belt.resource_sites) || []) k.totals[x.designation] ??= Object.fromEntries(Object.entries(x.resources || {}).map(([r, y]) => [r, y.original ?? y])); }
   const fresh = (sp.simEvents || []).some(e => /search\.completed|depleted/.test(e.event)); sp.simEvents = [];
   if (k.camp && !ship.travel && M.starOf(ship.location) === M.starOf(k.camp) && (fresh || !k.sites || k.sitesOf !== k.camp || now - k.seen >= PLACES)) {

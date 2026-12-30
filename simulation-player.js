@@ -11,8 +11,9 @@ const SIZE = { structural: 100, silicates: 35, conductive: 30, carbon: 25, rares
 const GOOD = 0.075, LOOK = 3, SITES = 5, FOUND = 900, SEARCHERS = 4, MOVE = 200, AHEAD = 400, PAUSE = 45000, code = d => d.device_code, sum = o => Object.values(o).reduce((a, b) => a + b, 0);
 
 // What a scenario asks for. mined: everything ever mined counts, also what gets printed away. stock: what lies around everywhere. pile: what lies at the best single place.
+// terraform: a planet to be changed, terraform-player.js plays that one.
 export function kindOf(o) {
-  const t = [o.code, o.name, o.description].join(' '); return /gatherer|single (?:location|place)|one (?:location|place)/i.test(t) ? 'pile' : /resource[_ ]hunter|accumulate|across/i.test(t) ? 'stock' : 'mined';
+  const t = [o.code, o.name, o.description].join(' '); return /terraform/i.test(t) ? 'terraform' : /gatherer|single (?:location|place)|one (?:location|place)/i.test(t) ? 'pile' : /resource[_ ]hunter|accumulate|across/i.test(t) ? 'stock' : 'mined';
 }
 export const worth = b => { const l = M.RES.map(r => YIELD[(b.resources || {})[r]] || 0).sort((x, y) => y - x); return (l[0] + l[1] + l[2]) / 3 / (CYCLE[b.density] || 100); };
 // What the open sites still hold per resource. The server gives percentages, a report the totals.

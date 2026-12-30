@@ -69,7 +69,7 @@ Everything works in the prompt box of the dashboard, and in the terminal with `n
 | `transport 40 conductive from planet 1 to belt` | Sends free transporters until it is done |
 | `scout` | Your vessel visits all unexplored stars and returns |
 | `foothold SYSTEM` | Takes an FTL Relay and drones there and sets them up |
-| `run the simulations` | Another replicant flies to the datacentre with Compute Cores and plays the timed mining scenarios for the leaderboards |
+| `run the simulations` | Another replicant flies to the datacentre with Compute Cores and plays the timed scenarios for the leaderboards: four about mining, then Terraforming Training |
 | `next foothold` | Finds the next system itself, scouting new stars if needed, and sets one up |
 | `deliver 3 survey drones to SYSTEM` | Prints them at the base and flies them over |
 | `bring spare drones home` | Footholds without an open site keep a small crew, the other drones come back to the base |
