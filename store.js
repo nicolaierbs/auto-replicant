@@ -13,16 +13,23 @@ const AFFECTS = {
   bobnet: [], simulation: ['boards', 'account', 'replicant', 'devices'], megastructure: ['boards', 'devices'], event: ['system', 'place', 'supplies', 'devices', 'tutorial']
 };
 const ALL = ['teleport', 'story', 'replicant']; // after that nothing known counts any more
-const REST_MS = { supplies: 15000, account: 2 * MIN, tutorial: 5 * MIN, messages: MIN }; // Events come in quick succession: something this young is not asked again
+const REST_MS = { supplies: 30000, devices: 8000, replicant: 8000, account: 2 * MIN, tutorial: 5 * MIN, messages: MIN }; // Events come in quick succession: something this young is not asked again. 8 s is less than one round of the plan, so it still decides on fresh data.
+// With hundreds of devices there is an event every few seconds, and each used to make the lists of all replicants out of date. What these devices do only changes the list of their owner. Everything else may move or change devices of others, such as a Surge Plate, a print or a repair.
+const ALONE = /_drone$|^(cargo_freighter|propulsor)$/, SHARED = ['device', 'print', 'repair', 'event', 'multiplayer'], HOSTS = /vessel|hub|matrix/;
+const SMALL = ['start_mining', 'retarget', 'deactivate', 'search', 'scan', 'system_scan', 'travel'], NO_REPLICANT = ['travel', 'collect_resources', 'deposit_resources', 'repair']; // own commands that only change the drone, and those that change no replicant
+const ownerIn = path => (/^\/replicants\/(\w+)$/.exec(path) || /^\/devices\?.*\breplicant_code=(\w+)/.exec(path) || [])[1] || null;
 // Places an event concerns. Sites and salvage sites belong to their belt or planet, a moon is also part of its planet's report.
 const placesOf = p => [...new Set(['location', 'scan_target', 'search_target', 'site', 'old_site', 'new_site', 'designation'].map(k => (p || {})[k]).concat(((p || {}).report || {}).site).filter(x => typeof x === 'string').map(x => x.replace(/-(SITE|SAL)-\d+$/, '')).flatMap(x => [x, x.replace(/(-\d+)-\d+$/, '$1')]))];
+
+export const LIST = '/devices?limit=200&replicant_code='; // 200 is the most the server gives at once
 
 export class Store {
   constructor(source, file, now = Date.now, every = 300) { // every: milliseconds in which changes are gathered before the file is written
     this.source = source; this.file = file; this.now = now; this.every = every; this.live = false; this.decisionLog = null; this.open = new Map(); this.timer = null;
-    this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], requestTimes: [], stamp: {} }; // stamp: when an event made a part or a place out of date, kept because the event itself is not sent again after a restart
+    this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], asked: {}, stamp: {} }; // stamp: when an event made a part or a place out of date, kept because the event itself is not sent again after a restart
     try { const old = JSON.parse(readFileSync(file, 'utf8')); if (old.version === 1) this.d = { ...this.d, ...old }; } catch { /* first start */ }
     for (const a of Object.values(this.d.responses)) if (DYNAMIC.includes(a.kind)) a.t = 0; // check again after a restart
+    for (const p in this.d.responses) if (/^\/devices\?/.test(p) && !p.startsWith(LIST)) delete this.d.responses[p]; delete this.d.requestTimes; // until 1.2.0 a list had 100 devices per page, and every single request was noted
   }
 
   kind(path) {
@@ -33,11 +40,11 @@ export class Store {
     if (/\/inventory$/.test(p)) return ['supplies', this.atWork() ? 2 * MIN : 15 * MIN];
     if (/^\/devices(\/\w+)?$/.test(p) || /^\/replicants\/\w+\/devices$/.test(p)) return ['devices', 5 * MIN];
     if (p === '/blueprints') return ['blueprints', 24 * HOUR];
-    if (/^\/tutorials/.test(p)) return ['tutorial', 10 * MIN];
+    if (/^\/tutorials/.test(p)) return ((this.d.responses['/tutorials'] || {}).data || {}).graduated ? ['graduated', 24 * HOUR] : ['tutorial', 10 * MIN]; // nothing changes there any more
     if (p === '/messages') return ['messages', 15 * MIN];
     if (/^\/(leaderboards|stations)(\/|$)/.test(p) || p === '/accounts/simulations') return ['boards', 6 * HOUR];
     if (/^\/locations\/[^/-]+$/.test(p)) { const a = this.d.responses[path]; return ['system', a && a.data.system_scanned === false ? 10 * MIN : 7 * 24 * HOUR]; }
-    if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 5 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
+    if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 10 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
     return ['other', 0];
   }
   devices() { return Object.entries(this.d.responses).flatMap(([p, a]) => p.startsWith('/devices?') ? a.data.devices : []); }
@@ -46,10 +53,10 @@ export class Store {
 
   isFresh(path) {
     const a = this.d.responses[path]; if (!a) return false;
-    let [kind, ttl] = this.kind(path); const age = this.now() - a.t;
+    let [kind, ttl] = this.kind(path); const age = this.now() - a.t, owner = ownerIn(path), stamp = k => this.d.stamp[k] || 0;
     if (!this.live && DYNAMIC.includes(kind)) ttl = Math.min(ttl, MIN); // without the event stream only young data is reliable
-    if (age >= ttl || (a.overdue && this.now() > a.overdue + 1000)) return false;
-    if (a.t > Math.max(this.d.stamp[kind] || 0, this.d.stamp[path] || 0)) return true;
+    if (age >= ttl) return false; const late = a.overdue && this.now() > a.overdue + 1000;
+    if (!late && a.t > Math.max(stamp(kind), stamp(path), owner ? stamp(kind + ' ' + owner) : 0)) return true;
     return age < (REST_MS[kind] || 0);
   }
 
@@ -63,7 +70,7 @@ export class Store {
   }
   async fetch(path) {
     const t = this.now(), old = this.d.responses[path], outageNow = this.outage(); if (outageNow && outageNow.wait > 0 && old) return old.data;
-    if (!outageNow || !outageNow.wait) this.tally();
+    if (!outageNow || !outageNow.wait) this.tally(this.kind(path)[0]);
     try {
       const data = withoutMail(await this.source.get(path));
       if (/^\/events\?/.test(path)) this.d.events = data.events || [];
@@ -74,29 +81,36 @@ export class Store {
   remember(path, data, t = this.now()) {
     const [kind] = this.kind(path); if (kind === 'other') return;
     const times = []; dueTimes(data, times); const f = times.filter(z => z > t);
+    if (path.startsWith(LIST) && !path.includes('&cursor=') && !data.next_cursor) for (const p in this.d.responses) if (p.startsWith(path + '&cursor=')) delete this.d.responses[p]; // everything fits on one page again
     this.d.responses[path] = { kind, t, ...(f.length && ['replicant', 'devices'].includes(kind) ? { overdue: Math.min(...f) } : {}), data };
   }
-  tally() { const n = this.now(); this.d.requestTimes = this.d.requestTimes.filter(x => n - x < HOUR); this.d.requestTimes.push(n); }
+  // How often the game server was asked, per minute and by kind, so that the status report shows what costs most
+  tally(kind) { const m = Math.floor(this.now() / MIN), l = this.d.asked ??= {}; for (const k in l) if (k <= m - 60) delete l[k]; const n = l[m] ??= {}; n[kind] = (n[kind] || 0) + 1; }
+  requests() { const m = Math.floor(this.now() / MIN), kinds = {}; let total = 0; for (const [k, n] of Object.entries(this.d.asked || {})) if (k > m - 60) for (const x in n) { kinds[x] = (kinds[x] || 0) + n[x]; total += n[x]; } return { total, kinds: Object.fromEntries(Object.entries(kinds).sort((a, b) => b[1] - a[1])) }; }
 
-  // Our own commands: afterwards devices, vessel and stock count as out of date, for a Survey Drone its place too, because it keeps sites open. Events report the rest; without them everything counts as out of date.
+  // Our own commands: afterwards devices, vessel and stock count as out of date, for a Survey Drone its place too, because it keeps sites open. What only concerns a drone itself makes just the list of its owner out of date. Events report the rest; without them everything counts as out of date.
   async act(method, path, body, reason = null) {
-    const outageNow = this.outage(); if (!outageNow || !outageNow.wait) this.tally(); const real = !(body && body.dry_run), logCommand = (r, e) => { if (real && this.decisionLog) this.decisionLog.action(method, path, body, reason, r, e); };
+    const outageNow = this.outage(); if (!outageNow || !outageNow.wait) this.tally('commands'); const real = !(body && body.dry_run), logCommand = (r, e) => { if (real && this.decisionLog) this.decisionLog.action(method, path, body, reason, r, e); };
     const r = await this.source[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[method]](path, body).catch(e => {
       if (/depleted or removed/.test(e.message)) for (const o of placesOf({ site: (body || {}).target })) if (this.d.responses['/locations/' + o]) this.d.responses['/locations/' + o].t = 0; // we remembered a site that is gone: look again before the next try
       logCommand(null, e); throw e;
     }); logCommand(r);
-    if (real) this.afterCommand(path);
+    if (real) this.afterCommand(path, body);
     if (/^\/replicants\/\w+\/scan$/.test(path) && r && r.star && r.planets) this.remember('/locations/' + r.star.designation, { location_type: 'star', system_scanned: true, ...r });
     this.save(); return r;
   }
   expire(kinds = [...DYNAMIC, 'place']) { for (const a of Object.values(this.d.responses)) if (kinds.includes(a.kind)) a.t = 0; }
-  afterCommand(path) {
-    const [, where, code] = path.split('/'); if (!this.live || !['devices', 'replicants'].includes(where)) return this.expire();
-    this.expire(['devices', 'replicant', 'supplies']); const g = this.devices().find(d => d.device_code === code && d.device_type === 'survey_drone'), a = g && this.d.responses['/locations/' + g.location]; if (a && a.kind === 'place') a.t = 0;
+  // The lists of one replicant or, without a name, of all of them
+  outdate(kind, owner) { for (const [p, a] of Object.entries(this.d.responses)) if (a.kind === kind && (!owner || ownerIn(p) === owner)) a.t = 0; }
+  afterCommand(path, body) {
+    const [, where, code] = path.split('/'), c = (body || {}).command; if (!this.live || !['devices', 'replicants'].includes(where)) return this.expire();
+    const d = this.devices().find(d => d.device_code === code), drone = d && /_drone$/.test(d.device_type), a = drone && d.device_type === 'survey_drone' && this.d.responses['/locations/' + d.location];
+    if (a && a.kind === 'place') a.t = 0; if (drone && d.replicant_code && SMALL.includes(c)) return this.outdate('devices', d.replicant_code);
+    this.expire(['devices', 'supplies']); if (!d || HOSTS.test(d.device_type) || !NO_REPLICANT.includes(c)) this.outdate('replicant');
   }
-  // What an event makes out of date. The start of a search only changes the device, and where a drone flies does not matter for vessel, account and star list.
+  // What an event makes out of date. The start of a search or of mining only changes the device, and where a drone flies does not matter for vessel, account and star list.
   affected(e, area) {
-    if (/^(scan|search)\.started$/.test(e.event)) return ['devices'];
+    if (/^((scan|search|mining)\.started|mining\.relocated)$/.test(e.event)) return ['devices'];
     if (area !== 'travel') return AFFECTS[area] || ['devices', 'tutorial'];
     const ship = !e.device_code || Object.values(this.d.responses).some(a => a.kind === 'replicant' && a.data.hosted_device_code === e.device_code), { origin, destination } = e.payload || {};
     return !ship ? ['devices'] : AFFECTS.travel.filter(x => x !== 'stars' || !origin || !destination || M.starOf(origin) !== M.starOf(destination));
@@ -108,7 +122,15 @@ export class Store {
     const rock = area === 'system' && (e.payload || {}).object_designation; if (rock) { kinds.splice(0, kinds.length, ...(/diverted|impacted/.test(e.event) ? ['devices'] : [])); for (const o of [rock, M.starOf(rock)]) this.d.stamp['/locations/' + o] = now; } // an asteroid only changes its own system, not every star map
     if (ALL.includes(area)) this.expire([...DYNAMIC, 'place', 'stars']);
     if (/depleted/.test(e.event)) kinds.push('place');
-    for (const kind of new Set(kinds)) if (kind !== 'place' || !places.length) this.d.stamp[kind] = now; else for (const o of places) this.d.stamp['/locations/' + o] = now;
+    const all = places.length ? places : e.location ? placesOf(e) : [], stars = [...new Set([e.star, ...all.map(M.starOf)].filter(Boolean))], alone = ALONE.test(e.device_type || '') && e.replicant_code && !SHARED.includes(area);
+    // Only what the event is about: its places, their systems, the list of the owner, and the replicant that lives in the device
+    for (const kind of new Set(kinds)) {
+      if (kind === 'place' && places.length) for (const o of places) this.d.stamp['/locations/' + o] = now;
+      else if (kind === 'system' && stars.length) for (const o of stars) this.d.stamp['/locations/' + o] = now;
+      else if (kind === 'devices' && alone) this.d.stamp['devices ' + e.replicant_code] = now;
+      else if (kind === 'replicant' && area !== 'device' && e.device_type && !HOSTS.test(e.device_type)) continue;
+      else this.d.stamp[kind] = now;
+    }
     this.save(); return true;
   }
 
@@ -145,7 +167,7 @@ export class Store {
     const steps = open ? await this.get('/tutorials/' + open.slug) : null, raw = [];
     for (const r of account.replicants || []) {
       const code = r.replicant_code, rep = await this.get('/replicants/' + code), star = M.starOf(rep.location) || (rep.travel ? null : r.current_star);
-      const [devices, system] = await Promise.all([this.all('/devices?limit=100&replicant_code=' + code, 'devices').then(l => this.fleet(code, rep, l)), star ? this.get('/locations/' + star).catch(empty) : null]);
+      const [devices, system] = await Promise.all([this.all(LIST + code, 'devices').then(l => this.fleet(code, rep, l)), star ? this.get('/locations/' + star).catch(empty) : null]);
       raw.push({ code, rep, devices, system: system && system.system_scanned !== false ? system : null, star });
     }
     const real = new Set(raw.flatMap(e => e.devices.filter(d => !d.remembered).map(d => d.device_code))); for (const e of raw) e.devices = e.devices.filter(d => !d.remembered || !real.has(d.device_code)); // with another replicant by now
@@ -194,9 +216,11 @@ export function suggestions(L, E) {
   }
   return out;
 }
+const KIND_NAME = { devices: 'device lists', replicant: 'replicants', supplies: 'stock', place: 'places', system: 'star maps', stars: 'star lists', boards: 'leaderboards', tutorial: 'tutorials', graduated: 'tutorials' }; // what costs most comes first
+const asked = r => r.total + ' requests in the last hour' + (r.total ? ' (' + Object.entries(r.kinds).slice(0, 5).map(([k, n]) => n + ' ' + (KIND_NAME[k] || k)).join(', ') + ')' : '');
 export function summaryText(L, S) {
   const now = S.now(), z = [], ms = t => Date.parse(t) - now;
-  z.push('# Status ' + new Date(now).toLocaleString('en-GB', { timeZone: L.account.timezone }), '', (S.outage() ? 'The game server is not available, this is the last known state. Next try in ' + duration(S.outage().wait) : S.live ? 'Event stream live' : 'Event stream not connected') + ', ' + S.d.requestTimes.length + ' requests in the last hour. XP ' + (L.account.experience_points_total || 0) + ', unread messages ' + (L.account.unread_message_count || 0) + '.');
+  z.push('# Status ' + new Date(now).toLocaleString('en-GB', { timeZone: L.account.timezone }), '', (S.outage() ? 'The game server is not available, this is the last known state. Next try in ' + duration(S.outage().wait) : S.live ? 'Event stream live' : 'Event stream not connected') + ', ' + asked(S.requests()) + '. XP ' + (L.account.experience_points_total || 0) + ', unread messages ' + (L.account.unread_message_count || 0) + '.');
   if (L.tutorial) { const s = L.tutorial.steps || [], j = s.find(x => x.current); z.push('', 'Tutorial ' + L.tutorial.name + ': ' + s.filter(x => x.completed).length + ' of ' + s.length + (j ? ', now ' + j.key : '')); }
   for (const E of L.units) {
     const { rep, devices, system, code } = E, place = rep.location, stock = L.inv[place] || {}, rate = place && M.rates(L.history, place);

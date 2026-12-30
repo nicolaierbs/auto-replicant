@@ -83,7 +83,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
       const url = q.url;
       if (url.startsWith('/v1/') || url.startsWith('/state/')) {
         if (q.headers['x-control-room'] !== '1') return json(403, { error: 'Header missing' });
-        if (url === '/state/status') return json(200, { service: 'control-room', live: sp.live, goal: sp.d.goal, requestTimes: sp.d.requestTimes.length });
+        if (url === '/state/status') return json(200, { service: 'control-room', live: sp.live, goal: sp.d.goal, requests: sp.requests() });
         if (url === '/state/plan') return json(200, await planner.snapshot());
         if (url === '/state/stars' && q.method === 'GET') { const file = await catalogue.get(); r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); return r.end(file); }
         if (url === '/state/leaderboards' && q.method === 'GET') return json(200, await leaderboards(sp));
@@ -104,7 +104,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
         const path = url.slice(3);
         if (!url.startsWith('/v1/') || !permitted(q.method, path)) return json(403, { error: 'Control Room does not forward this: ' + q.method + ' ' + path.split('?')[0] });
         if (q.method === 'GET') {
-          const a = await sp.get(path), c = (path.match(/^\/devices\?limit=100&replicant_code=(\w+)$/) || [])[1]; return json(200, c && a.devices && !a.next_cursor ? { ...a, devices: sp.fleet(c, await sp.get('/replicants/' + c), a.devices) } : a); // including devices out of range
+          const a = await sp.get(path), c = (path.match(/^\/devices\?limit=200&replicant_code=(\w+)$/) || [])[1]; return json(200, c && a.devices && !a.next_cursor ? { ...a, devices: sp.fleet(c, await sp.get('/replicants/' + c), a.devices) } : a); // including devices out of range
         }
         const reply = await runAs({ source }, () => sp.act(q.method, path, content, source === 'you' ? 'Button in the Control Room' : null)); if (!content.dry_run) { planner.manual(path, content); refresh(); atOnce(); } return json(200, reply);
       }

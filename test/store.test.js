@@ -47,7 +47,8 @@ test('a second status report needs no request at all', async () => {
 test('an event only renews what it concerns', async () => {
   let t = 1e12; const w = world(), s = fresh(w, () => t); await s.summary(); w.calls.length = 0; t += 20000;
   s.applyEvent({ id: '1', event: 'mining.started', category: 'mining', created_at: '2026-01-01T00:00:00Z' }); t += 10; await s.summary();
-  assert.deepEqual(w.calls.map(r => r.split('?')[0]).sort(), ['GET /devices', 'GET /inventory']);
+  assert.deepEqual(w.calls.map(r => r.split('?')[0]), ['GET /devices'], 'the stock is the same when mining starts'); w.calls.length = 0; t += 31000;
+  s.applyEvent({ id: '2', event: 'mining.stopped', category: 'mining' }); t += 10; await s.summary(); assert.deepEqual(w.calls.map(r => r.split('?')[0]).sort(), ['GET /devices', 'GET /inventory']);
   assert.equal(s.applyEvent({ id: '1', event: 'mining.started' }), false, 'duplicate events do not count');
 });
 test('an arrival time triggers exactly one new request', async () => {
@@ -76,9 +77,9 @@ test('Retry-After counts, a refusal is not an outage, and the way to the local s
   await assert.rejects(local.get('/a')); assert.equal(local.outage(), null); status = 400; clock += 400001; await assert.rejects(api.get('/a')); assert.equal(api.outage(), null);
 });
 test('outage: saved state without a request, the plan waits and stays on', async () => {
-  let t = 1e12, out = null; const w = world(), s = fresh(w, () => t); w.source.outage = () => out; await s.summary(); const p = new Planner(s); p.p.on = true; w.calls.length = 0; const count = s.d.requestTimes.length;
+  let t = 1e12, out = null; const w = world(), s = fresh(w, () => t); w.source.outage = () => out; await s.summary(); const p = new Planner(s); p.p.on = true; w.calls.length = 0; const count = s.requests().total;
   out = { wait: 120000 }; t += 600000; for (let i = 0; i < 20; i++) await p.tick(); assert.match(await s.summary(), /not available, this is the last known state\. Next try in 2 min/);
-  assert.equal(w.calls.length, 0); assert.equal(s.d.requestTimes.length, count); assert.ok(p.p.on); assert.equal(p.p.log.filter(l => /not available/.test(l.text)).length, 1);
+  assert.equal(w.calls.length, 0); assert.equal(s.requests().total, count); assert.ok(p.p.on); assert.equal(p.p.log.filter(l => /not available/.test(l.text)).length, 1);
   out = null; await p.tick(); assert.ok(w.calls.length > 0); assert.match(p.p.log.map(l => l.text).join('|'), /is back/);
 });
 test('events only renew the place they concern and not the account', async () => {

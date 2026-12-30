@@ -8,6 +8,7 @@ Our own dashboard and local memory for one account at replicant.space (API docs:
 - `state/summary.md` is the status report written last, `state/state.json` the whole memory. Both are written automatically, do not change them by hand.
 - Look up single things with `node control.js get /path` (path after `/v1`, `--full` if the reply is cut off). Do not go past the store with curl.
 - Ask sparingly: the server allows 120 reads and 60 commands per minute and answers with 429 beyond that. A 503 means outage or maintenance: then everything rests, a single request probes after 30 s, 1, 2 and then every 5 min, and the plan waits by itself. To wait, only read `state/state.json`, no polling loops of your own.
+- What an event or a command of ours makes out of date is decided in `store.js` (`applyEvent`, `afterCommand`), as narrowly as possible: a drone only renews the list of its owner (`ALONE`), a carrier, a print or a repair those of everyone, a scan only the map of its own system. Until 1.2.0 each one renewed everything, about 117 reads a minute with 46 footholds (measured on 2026-12-30), just below the limit. The status report and `/state/status` say how many requests the last hour had and what for (`requests`), and `test/` plays such an hour through. A new event or automation must not break that.
 
 ## Moves
 `node control.js scan UNIT`, `travel UNIT PLACE [STAR GATE] [--dry-run]`, `device CODE COMMAND ['{"json":1}']`, `print UNIT TYPE`, `goal TYPE`. The new status report appears after every move.

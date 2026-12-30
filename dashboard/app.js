@@ -68,7 +68,7 @@ const LOAD = {
     } catch (e) { if (e.status === 429 || e.status === 401) throw e; }
   },
   async devs() {
-    const l = await pages('/devices?limit=100&replicant_code=' + enc(S.code), 'devices'), h = S.rep && S.rep.hosted_device_code;
+    const l = await pages('/devices?limit=200&replicant_code=' + enc(S.code), 'devices'), h = S.rep && S.rep.hosted_device_code;
     S.host = l.find(d => d.device_code === h) || (h && S.me.replicants.length > 1 ? await api.get('/devices/' + enc(h)).catch(() => null) : null); // a clone can live in a device of another replicant
     S.devs = !l.length && S.host && S.host.replicant_code !== S.code ? [] : fleet(l, S.rep); for (const c of S.sel) if (!S.devs.some(d => d.device_code === c)) S.sel.delete(c);
   },
