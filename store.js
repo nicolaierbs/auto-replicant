@@ -60,7 +60,19 @@ export class Store {
     return age < (REST_MS[kind] || 0);
   }
 
+  // While a replicant is plugged into a simulation (simulate.js), the server reports the virtual star cluster under its own paths. What was known before plugging in stands in for it, so that nothing from in there counts outside.
+  simulation() { const u = (this.d.plan || {}).sim; return u ? u.run || u.entering || null : null; }
+  frozen(path) { const k = this.simulation(); if (!k || ownerIn(path) !== k.who) return null; return path.startsWith('/devices?') ? { devices: k.real.devices, next_cursor: null } : k.real.rep; }
+  isVirtual(star) { const k = this.simulation(); return !!star && (/^VIRTU/.test(star) || (!!k && (star === k.star || k.stars.some(x => x.star === star)))); }
+  // An event from in there: whatever the plugged-in replicant does, except with a device of its own outside
+  isInside(e) { const k = this.simulation(); return !!k && !/^simulation/.test(e.category || e.event || '') && (e.replicant_code === k.who || this.isVirtual(e.star)) && !k.real.devices.some(d => d.device_code === e.device_code); }
+  // Asks past the memory, only for what a simulation needs
+  async peek(path) { const o = this.outage(); if (o && o.wait > 0) throw Object.assign(new Error('The game server is not available'), { status: 503 }); this.tally('simulation'); return withoutMail(await this.source.get(path)); }
+  // One field of all blueprints known so far: { mining_drone: … }
+  costsNow(field = 'resources') { return Object.fromEntries((((this.d.responses['/blueprints'] || {}).data || {}).blueprints || []).map(b => [b.device_type, b[field]])); }
+
   async get(path) {
+    const frozen = this.frozen(path); if (frozen) return frozen;
     if (/^\/events\?/.test(path) && this.d.events.length) return { events: this.d.events.slice(0, 40), next_cursor: null };
     const single = /^\/locations\/([^/]+)\/inventory$/.exec(path); // is part of the list of all storages already
     if (single) return (await this.all('/inventory?limit=50', 'locations')).find(l => l.location === single[1]) || { items: [], location: single[1], location_name: null };
@@ -72,7 +84,7 @@ export class Store {
     const t = this.now(), old = this.d.responses[path], outageNow = this.outage(); if (outageNow && outageNow.wait > 0 && old) return old.data;
     if (!outageNow || !outageNow.wait) this.tally(this.kind(path)[0]);
     try {
-      const data = withoutMail(await this.source.get(path));
+      const data = withoutMail(await this.source.get(path)); if (path.startsWith('/inventory') && data && data.locations) data.locations = data.locations.filter(l => !this.isVirtual(M.starOf(l.location)));
       if (/^\/events\?/.test(path)) this.d.events = data.events || [];
       else this.remember(path, data, t);
       this.save(); return data;
@@ -89,13 +101,13 @@ export class Store {
   requests() { const m = Math.floor(this.now() / MIN), kinds = {}; let total = 0; for (const [k, n] of Object.entries(this.d.asked || {})) if (k > m - 60) for (const x in n) { kinds[x] = (kinds[x] || 0) + n[x]; total += n[x]; } return { total, kinds: Object.fromEntries(Object.entries(kinds).sort((a, b) => b[1] - a[1])) }; }
 
   // Our own commands: afterwards devices, vessel and stock count as out of date, for a Survey Drone its place too, because it keeps sites open. What only concerns a drone itself makes just the list of its owner out of date. Events report the rest; without them everything counts as out of date.
-  async act(method, path, body, reason = null) {
+  async act(method, path, body, reason = null, inside = false) { // inside: a command within a simulation, it changes nothing out here
     const outageNow = this.outage(); if (!outageNow || !outageNow.wait) this.tally('commands'); const real = !(body && body.dry_run), logCommand = (r, e) => { if (real && this.decisionLog) this.decisionLog.action(method, path, body, reason, r, e); };
     const r = await this.source[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[method]](path, body).catch(e => {
       if (/depleted or removed/.test(e.message)) for (const o of placesOf({ site: (body || {}).target })) if (this.d.responses['/locations/' + o]) this.d.responses['/locations/' + o].t = 0; // we remembered a site that is gone: look again before the next try
       logCommand(null, e); throw e;
     }); logCommand(r);
-    if (real) this.afterCommand(path, body);
+    if (inside) return r; if (real) this.afterCommand(path, body);
     if (/^\/replicants\/\w+\/scan$/.test(path) && r && r.star && r.planets) this.remember('/locations/' + r.star.designation, { location_type: 'star', system_scanned: true, ...r });
     this.save(); return r;
   }
@@ -117,6 +129,7 @@ export class Store {
   }
   applyEvent(e) {
     if (e.id && this.d.events.some(x => x.id === e.id)) return false;
+    if (this.isInside(e)) { (this.simEvents ??= []).unshift(e); this.simEvents.length = Math.min(this.simEvents.length, 60); if (e.id) this.d.cursor = e.id; return false; }
     this.d.events.unshift(withoutMail(e)); this.d.events.length = Math.min(this.d.events.length, 80); if (e.id) this.d.cursor = e.id;
     const area = String(e.category || e.event || '').split('.')[0], kinds = ALL.includes(area) ? [] : this.affected(e, area), now = this.now(), places = placesOf(e.payload);
     const rock = area === 'system' && (e.payload || {}).object_designation; if (rock) { kinds.splice(0, kinds.length, ...(/diverted|impacted/.test(e.event) ? ['devices'] : [])); for (const o of [rock, M.starOf(rock)]) this.d.stamp['/locations/' + o] = now; } // an asteroid only changes its own system, not every star map
@@ -216,7 +229,7 @@ export function suggestions(L, E) {
   }
   return out;
 }
-const KIND_NAME = { devices: 'device lists', replicant: 'replicants', supplies: 'stock', place: 'places', system: 'star maps', stars: 'star lists', boards: 'leaderboards', tutorial: 'tutorials', graduated: 'tutorials' }; // what costs most comes first
+const KIND_NAME = { devices: 'device lists', replicant: 'replicants', supplies: 'stock', place: 'places', system: 'star maps', stars: 'star lists', boards: 'leaderboards', simulation: 'simulation', tutorial: 'tutorials', graduated: 'tutorials' }; // what costs most comes first
 const asked = r => r.total + ' requests in the last hour' + (r.total ? ' (' + Object.entries(r.kinds).slice(0, 5).map(([k, n]) => n + ' ' + (KIND_NAME[k] || k)).join(', ') + ')' : '');
 export function summaryText(L, S) {
   const now = S.now(), z = [], ms = t => Date.parse(t) - now;

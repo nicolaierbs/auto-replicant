@@ -74,7 +74,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
   const plan = setInterval(async () => {
     const now = Date.now(); if (slept(lastTick, now)) { stop(); sp.expire(); stop = openFeed(); } lastTick = now; // the old connection is dead after waking up
     await planner.tick(); alarm();
-  }, 10000), tick = setInterval(() => refresh(0), 60000), pulse = setInterval(() => { for (const r of listeners) r.write(': here\n\n'); }, 15000);
+  }, 10000), game = setInterval(() => planner.play(), 5000), tick = setInterval(() => refresh(0), 60000), pulse = setInterval(() => { for (const r of listeners) r.write(': here\n\n'); }, 15000);
 
   const srv = http.createServer(async (q, r) => {
     const json = (c, x) => { r.writeHead(c, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); r.end(JSON.stringify(x)); };
@@ -115,7 +115,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
     } catch (e) { if (!r.headersSent) json(e instanceof SyntaxError ? 400 : e.status || 502, { error: e.message }); else r.end(); }
   });
   refresh(0);
-  const end = () => { stop(); clearInterval(plan); clearInterval(logTimer); clearInterval(tick); clearInterval(pulse); clearTimeout(refreshTimer); if (guard) guard.kill(); for (const r of listeners) r.end(); srv.close(); sp.writeOut(); };
+  const end = () => { stop(); clearInterval(plan); clearInterval(game); clearInterval(logTimer); clearInterval(tick); clearInterval(pulse); clearTimeout(refreshTimer); if (guard) guard.kill(); for (const r of listeners) r.end(); srv.close(); sp.writeOut(); };
   return new Promise((ok, no) => { srv.on('error', no); srv.listen(port, ingress && !isLoopback(ingress) ? '0.0.0.0' : '127.0.0.1', () => ok({ srv, end })); });
 }
 

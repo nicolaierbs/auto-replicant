@@ -1,0 +1,141 @@
+// Order “run the simulations”: a replicant with a vessel flies to the datacentre at MIRFAKA-OBJ-1, plugs into the replicant interface there and plays one timed scenario after another (simulation-player.js decides the moves).
+// Each entry costs Compute Cores, which lie next to the interface and are used up. The score is the time until the goal is met, an attempt that is given up or times out scores nothing (guide).
+// While it is plugged in, the server reports the virtual star cluster under the replicant's own paths. So store.js keeps what was known about it before (run.real), and nothing from in there gets into the stock, the star chart or the plan.
+// It cannot steer anything outside meanwhile, and nothing of its own is in range. That is why everything it owns at the base goes to another replicant there before it leaves.
+import * as M from './dashboard/model.js';
+import { kindOf, nextMoves, progress } from './simulation-player.js';
+import { ventures } from './pilots.js';
+
+export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
+export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2] }; // entry cost in Compute Cores (guide), the short ones first. What the interface asks for counts.
+const TRIES = 3, MIN = 60000, PLACES = 12000, code = d => d.device_code, plain = t => /^[\w-]{1,60}$/.test(t || ''), short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n), upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+const goal = x => (x.travel || {}).final_destination || (x.travel || {}).destination || x.location, cores = n => n + (n === 1 ? ' Compute Core' : ' Compute Cores'), gone = e => e.status >= 400 && e.status < 500 && e.status !== 429;
+export const title = (u, c) => (((u.offers || []).find(o => o.code === c) || {}).name) || (SCENARIOS[c] || [M.typeName(c)])[0];
+const price = (u, c) => ((u.offers || []).find(o => o.code === c) || { n: (SCENARIOS[c] || [0, 1])[1] }).n, clock = s => s < 5400 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
+// Its vessel takes nothing else from the order until it is over, and at the base it only prints the Compute Cores it still lacks
+export const plugged = (p, c) => !!p.sim && p.sim.who === c;
+export const mayPrint = (p, c) => p.sim.ready ? [] : [CORE];
+
+// What comes next: { text } with act: [path, body, message], or find, offers, enter, finished, print
+export function nextStep(p, s, now) {
+  const u = p.sim, e = s.all.find(x => x.code === u.who); if (!e) return { text: 'waits until its replicant reports again' }; const who = e.rep.name, k = u.run; if (k) return { text: who + ' plays “' + title(u, k.scenario) + '”' + (k.text ? ': ' + k.text : ''), until: null };
+  if (u.entering) return { text: who + ' enters “' + title(u, u.entering.scenario) + '”', check: true };
+  if (u.held) return { text: u.held + ' Type “go on with the simulations” for the next one', held: true };
+  const ship = e.rep.hosted_device_code, fleet = [...s.devices, ...s.remote], host = fleet.find(d => code(d) === ship) || {}, flight = e.rep.travel, at = flight ? null : e.rep.location, mine = fleet.filter(d => d.device_type === CORE && !(u.no || {})[code(d)]), aboard = mine.filter(d => d.stowed_in_device_code === ship);
+  if (flight) return { text: who + ' is on its way to ' + goal(e.rep), until: flight.arrives_at ? Date.parse(flight.arrives_at) : null };
+  const fly = to => ({ text: 'next: ' + who + ' flies to ' + to, act: ['/replicants/' + u.who + '/travel', { destination: to }, who + ' flies to ' + to + ' for the simulations'], key: u.who }), order = (d, b, text) => ({ text: 'next: ' + text, act: ['/devices/' + code(d), b, upper(text)], key: code(d) });
+
+  // What it owns at the base goes to another replicant there, best to the one in the System Hub, which never leaves
+  const handOver = () => {
+    const home = M.starOf(u.home), near = s.all.filter(x => x.code !== u.who && !x.rep.travel && M.starOf(x.rep.location) === home), keeper = near.find(x => x.host && x.host.device_type === 'system_hub') || near[0], d = keeper && s.devices.find(d => d.replicant_code === u.who && code(d) !== ship && M.starOf(d.location) === home && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !(u.kept || []).includes(code(d)));
+    return d ? order(d, { command: 'change_owner', target: keeper.code }, 'hand ' + M.typeName(d.device_type) + ' ' + code(d) + ' over to ' + keeper.rep.name + ', because ' + who + ' can’t steer it from there') : null;
+  };
+  if (at !== PLACE && M.starOf(at) === M.starOf(u.home)) {
+    const room = Math.max(0, (host.stow_capacity ?? 5) - (host.stow_used ?? 0)), want = Math.min(u.list.reduce((a, c) => a + price(u, c), 0), aboard.length + room), lacks = want - aboard.length;
+    if (lacks > 0) {
+      const d = mine.find(d => d.location === at && !d.travel && !d.stowed_in_device_code && !d.delivery && /^(idle|inactive|deployed)$/.test(d.status || 'idle'));
+      if (d) return d.replicant_code !== u.who && !(u.kept || []).includes(code(d)) ? order(d, { command: 'change_owner', target: u.who }, 'hand a Compute Core over to ' + who) : order(d, { command: 'stow', target: ship }, 'take Compute Core ' + (aboard.length + 1) + ' of ' + want + ' aboard');
+      const coming = p.prints.filter(t => t === CORE).length + s.running.filter(x => x.type === CORE).length + s.printer.reduce((a, x) => a + x.waitingPrints.filter(t => t === CORE).length, 0);
+      return { text: 'waits until ' + cores(lacks) + (lacks === 1 ? ' is' : ' are') + ' printed', ...(coming < lacks ? { print: lacks - coming } : {}) };
+    }
+    if (!want) return { text: 'finds no room for a Compute Core aboard', finished: true };
+    if (!u.ready) return { text: 'has everything aboard', ready: true }; // from now on the vessel starts no print any more
+    const other = (p.helps || {})[u.who] || (p.departures || {})[u.who] || [...ventures(p), p.scouting].some(o => o && o.who === u.who) || (p.shop || {}).who === u.who; if (other) return { text: 'comes after the other order of ' + who };
+    if (e.rep.printing || (e.rep.print_queue || []).length) return { text: who + ' leaves once its vessel has finished printing' };
+    return handOver() || fly(PLACE);
+  }
+  if (at !== PLACE) return fly(PLACE);
+  if (!u.site) return { text: who + ' looks for the replicant interface at ' + PLACE, find: true };
+  const left = handOver(); if (left) return left; if (!u.offers) return { text: who + ' looks at the scenarios', offers: true };
+  const loose = mine.filter(d => d.location === PLACE && !d.travel && !d.stowed_in_device_code), have = aboard.length + loose.length, next = u.list.find(c => u.offers.some(o => o.code === c && o.type === CORE && o.n <= have));
+  if (!next) return { text: 'is done', finished: true };
+  if (loose.length < price(u, next)) return order(aboard[0], { command: 'deploy' }, 'set a Compute Core down at ' + PLACE + ' for “' + title(u, next) + '”');
+  return { text: 'next: ' + who + ' enters “' + title(u, next) + '”', enter: next };
+}
+
+const own = (l, u) => (l || []).find(x => x.is_mine && x.replicant_name === u.name) || (l || []).find(x => x.is_mine) || null;
+// What was known before plugging in stands in for what the server reports from in there. Kept before the command is sent, because its reply can get lost.
+function plugIn(s, u, scenario, now) {
+  const e = s.all.find(x => x.code === u.who), ship = e.rep.hosted_device_code, keep = [...s.devices, ...s.remote].filter(d => code(d) === ship || d.stowed_in_device_code === ship || (d.replicant_code === u.who && d.location !== PLACE));
+  return { who: u.who, scenario, since: now, star: null, stars: [], real: { rep: e.rep, devices: keep.map(({ shared, stays, reserved, delivery, busy, ...d }) => d) } };
+}
+function begin(planner, u, r, now) {
+  const { scenario, real } = u.entering, o = u.offers.find(x => x.code === scenario);
+  u.run = { id: r.simulation_id, scenario, kind: kindOf(o), target: o.target, who: u.who, ship: ((r.devices || []).find(d => /_vessel$/.test(d.device_type)) || {}).device_code || null, star: r.starting_star || null, since: r.started_at ? Date.parse(r.started_at) : now, hours: r.timeout_hours || o.hours, real, stars: [], maps: {}, used: [], camp: null, stock: {}, totals: {}, spent: 0, printed: 0, turned: {}, dry: {}, no: {}, log: [] };
+  u.entering = null; planner.sp.simEvents = []; planner.sp.save(); planner.decision(real.rep.name + ' entered “' + title(u, scenario) + '”: ' + short(o.description, 160), 'You ordered the simulations');
+}
+
+export async function runSimulations(planner, s, now) {
+  const p = planner.p, u = p.sim, sp = planner.sp; if (!u || u.run) return; const n = nextStep(p, s, now), e = s.all.find(x => x.code === u.who); if (e) u.name = e.rep.name;
+  if (n.ready) { u.ready = true; sp.save(); return; }
+  if (n.print) { for (let i = 0; i < n.print; i++) await planner.addPrint(CORE, true); planner.decision(cores(n.print) + ' go to the front of the print list', 'Each simulation costs some'); return; }
+  if (n.finished) {
+    const done = u.done || [], rest = u.list.map(c => title(u, c)); p.sim = null; sp.save();
+    return planner.decision('The simulations are over' + (done.length ? ': ' + done.map(x => title(u, x.code) + ' in ' + clock(x.seconds)).join(', ') : '') + (rest.length ? '. Too few Compute Cores were left for ' + rest.join(' and ') : '') + '. ' + (e ? e.rep.name : 'Its replicant') + ' stays where it is', 'You ordered them');
+  }
+  if (n.find) {
+    const r = await sp.get('/replicants/' + u.who + '/scan/devices?device_type=replicant_interface'), d = (r.devices || []).find(d => d.device_type === 'replicant_interface' && d.location === PLACE && plain(d.device_code)); if (d) { u.site = code(d); sp.save(); return; }
+    if ((u.looks = (u.looks || 0) + 1) >= TRIES) { p.sim = null; planner.decision('No replicant interface is to be found at ' + PLACE + ', the simulations are off', 'Without one there are none'); } return;
+  }
+  if (n.offers) {
+    const r = await sp.get('/devices/' + u.site + '/simulate'); u.offers = (r.scenarios || []).filter(x => plain(x.code)).map(x => ({ code: x.code, name: short(x.name || M.typeName(x.code), 40), description: short(x.description, 300), target: Number(x.objective_target) || 0, type: (x.entry_cost || {}).device_type || null, n: Number((x.entry_cost || {}).quantity) || 0, hours: Number(x.timeout_hours) || 8 })); sp.save();
+    planner.decision('The interface at ' + PLACE + ' offers ' + u.offers.map(o => o.name + ' (' + o.n + ' × ' + M.typeName(o.type) + ', ' + o.hours + ' h)').join(', '), 'You ordered the simulations'); return;
+  }
+  if (n.check) { const r = own((await sp.peek('/devices/' + u.site + '/simulate/active')).simulations, u); if (r && r.scenario_code === u.entering.scenario) return begin(planner, u, r, now); u.entering = null; sp.save(); return; } // the reply got lost: is it in?
+  if (n.enter) {
+    u.entering = plugIn(s, u, n.enter, now); sp.save();
+    try { begin(planner, u, await sp.act('POST', '/devices/' + u.site + '/simulate', { scenario: n.enter, replicant_code: u.who }, 'You ordered the simulations'), now); }
+    catch (err) { if (gone(err)) { u.entering = null; if ((u.tries = (u.tries || 0) + 1) >= TRIES) { u.tries = 0; u.held = 'The interface refused “' + title(u, n.enter) + '”: ' + short(err.message, 160) + '.'; planner.decision(u.held, 'It was refused ' + TRIES + ' times'); } sp.save(); } throw err; }
+    finally { sp.expire(['devices']); }
+    return;
+  }
+  if (!n.act || now - (planner.movedAt[n.key] || 0) < 9000) return; const [path, b, text] = n.act; planner.movedAt[n.key] = now;
+  try { await sp.act('POST', path, b, 'You ordered the simulations'); }
+  catch (err) { if (gone(err) && b.command) { const l = u.tired ||= {}; if ((l[n.key] = (l[n.key] || 0) + 1) >= TRIES) { if (b.command === 'change_owner') (u.kept ||= []).push(n.key); else (u.no ||= {})[n.key] = true; } } sp.save(); throw err; }
+  finally { sp.expire(['devices', 'replicant']); }
+  planner.note(text);
+}
+
+// How a run ended: the server keeps a list of all of them. null while it is still going.
+async function ending(sp, k) {
+  const x = ((await sp.peek('/accounts/simulations')).simulations || []).find(x => x.id === k.id || x.simulation_id === k.id); if (!x) return null;
+  return x.score_seconds > 0 || x.completed_at ? { seconds: x.score_seconds, mined: x.resources_mined, printed: x.devices_printed } : x.abandoned_at ? { failed: 'was given up' } : x.timed_out_at ? { failed: 'ran out of time' } : null;
+}
+async function finish(planner, u, end) {
+  const sp = planner.sp, k = u.run, name = title(u, k.scenario); u.list = u.list.filter(c => c !== k.scenario); u.run = null; (u.logs ||= []).unshift({ code: k.scenario, ...end, log: k.log }); u.logs.length = Math.min(u.logs.length, 8); sp.expire(['replicant', 'devices', 'supplies', 'account', 'boards']); sp.save();
+  if (end.failed) { u.held = '“' + name + '” ' + end.failed + ' at ' + (k.text || 'the start') + '.'; sp.save(); return planner.decision(u.held + ' The remaining Compute Cores stay aboard', 'An attempt without a score is worth a look before the next one'); }
+  (u.done ||= []).push({ code: k.scenario, ...end }); sp.save(); const board = await sp.get('/leaderboards/simulations/' + k.scenario).catch(() => null), rank = ((board || {}).entries || []).find(x => x.replicant_code === u.who);
+  planner.decision(u.name + ' finished “' + name + '” in ' + clock(end.seconds) + (rank ? ', place ' + rank.rank + ' on the leaderboard' : '') + ': ' + end.mined + ' mined, ' + end.printed + ' printed', 'You ordered the simulations');
+}
+
+// One round inside. Called every few seconds next to the plan, because everything runs faster there.
+export async function playRound(planner) {
+  const p = planner.p, u = p.sim, k = (u || {}).run, sp = planner.sp, now = sp.now(); if (!k || !p.on) return; const outage = sp.outage(); if (outage && outage.wait > 0) return;
+  const known = new Set(k.real.devices.map(code)), list = []; for (let c = null, i = 0; i < 5; i++) { const r = await sp.peek('/devices?limit=200&replicant_code=' + k.who + (c ? '&cursor=' + encodeURIComponent(c) : '')); list.push(...(r.devices || [])); c = r.next_cursor; if (!c) break; }
+  const devices = list.filter(d => !known.has(code(d)) && !(d.device_type === CORE)), ship = devices.find(d => code(d) === k.ship) || devices.find(d => d.hosting_replicant && d.hosting_replicant.replicant_code === k.who);
+  if (ship) k.ship = code(ship); // the real vessel is back in the list once the run is over
+  if (!ship || now > k.since + k.hours * 60 * MIN) { const end = await ending(sp, k); if (end) return finish(planner, u, end); if (!ship) { k.text = 'waits for the vessel'; return; } }
+  if (!k.stars.length) { const r = await sp.peek('/replicants/' + k.who + '/stars?per_page=50'); k.stars = (r.stars || []).filter(x => plain(x.designation) && x.position).map(x => ({ star: x.designation, pos: x.position })).slice(0, 50); }
+  for (const e of sp.simEvents || []) for (const b of [(e.payload || {}).report || {}]) { if (b.site && b.resources) k.totals[b.site] ??= b.resources; for (const x of (b.belt && b.belt.resource_sites) || []) k.totals[x.designation] ??= Object.fromEntries(Object.entries(x.resources || {}).map(([r, y]) => [r, y.original ?? y])); }
+  const fresh = (sp.simEvents || []).some(e => /search\.completed|depleted/.test(e.event)); sp.simEvents = [];
+  if (k.camp && !ship.travel && M.starOf(ship.location) === M.starOf(k.camp) && (fresh || !k.sites || k.sitesOf !== k.camp || now - k.seen >= PLACES)) {
+    const [a, b] = await Promise.all([sp.peek('/locations/' + k.camp), sp.peek('/inventory?location=' + k.camp)]); k.sites = a.resource_sites || []; k.sitesOf = k.camp; k.seen = now; const l = M.inventory(b); if (l[k.camp]) k.stock[k.camp] = l[k.camp];
+  }
+  const n = nextMoves(k, { now, devices, sites: k.sitesOf === k.camp ? k.sites : null, costs: planner.sp.costsNow(), times: planner.sp.costsNow('print_time') }); k.text = n.text;
+  if (!k.log.length || now - k.log[0][0] * 1000 - k.since >= MIN) k.log.unshift([Math.round((now - k.since) / 1000), Math.floor(progress(k)), devices.filter(d => d.device_type === 'mining_drone').length, devices.filter(d => d.device_type === 'survey_drone').length, k.used.length, n.text]);
+  for (const a of n.acts) {
+    try {
+      const r = await sp.act(a.method || 'POST', a.path, a.body, 'Simulation: ' + a.text, true);
+      if (a.scan) k.maps[a.scan] = { belts: ((r && r.asteroid_belt || {}).belts || []).map(b => ({ at: b.designation, density: b.density, resources: b.resources })) };
+      if (a.print) { k.printed++; const c = sp.costsNow()[a.print] || {}; k.spent += Object.values(c).reduce((x, y) => x + y, 0); if (k.stock[k.camp]) for (const r in c) k.stock[k.camp][r] = Math.max(0, (k.stock[k.camp][r] || 0) - c[r]); k.seen = 0; }
+    } catch (err) {
+      if (!gone(err)) throw err; if (a.body.resource_type && k.camp) k.dry[k.camp + ' ' + a.body.resource_type] = now + MIN; const what = a.path + ' ' + (a.body.command || a.body.resource_type || a.body.device_type || ''), x = k.no[what] ||= { n: 0 }; if (++x.n % TRIES === 0) { x.until = now + MIN; if (x.n <= TRIES * 2) planner.decision('The simulation refused “' + a.text + '”: ' + short(err.message, 200)); } // three times in a row is worth a rest and a note
+    }
+  }
+  sp.save();
+}
+// “cancel simulations”. An attempt under way is lost, and so are its Compute Cores.
+export async function callOff(planner) {
+  const p = planner.p, u = p.sim; if (!u.run) { p.sim = null; planner.sp.save(); return 'The simulations are called off. ' + (u.name || 'The replicant') + ' stays where it is, and its Compute Cores stay aboard.'; }
+  await planner.sp.act('DELETE', '/devices/' + u.site + '/simulate/' + u.run.id, {}, 'You gave the simulation up', true); const name = title(u, u.run.scenario); p.sim = null; planner.sp.expire(['replicant', 'devices', 'supplies', 'account']); planner.sp.save(); return '“' + name + '” is given up, and the simulations are called off. An attempt without an end scores nothing.';
+}

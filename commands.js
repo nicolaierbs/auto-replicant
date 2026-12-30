@@ -22,6 +22,7 @@ import { interruptible, parseDelivery, parseBeacons, toGoText, starName, orders,
 import { amount, isTransporter, free, parseTransport, missing, canReach, interstellar, handOver, GO_COMPLETE, canHelp, helpStatus, missingDevices, devicesText, needsText } from './transport.js';
 import { openRequests, leaveRequests, handled } from './requests.js';
 import { nextStep as nextShopStep, callOff, PLACE, LOAD } from './shop.js';
+import { nextStep as nextSimStep, callOff as giveUpSimulations, title as simTitle, SCENARIOS, PLACE as SIMULATOR } from './simulate.js';
 
 export const HELP = [
   'Goals: goal autofactory, then heaven vessel (materials are collected for them in this order)',
@@ -41,6 +42,7 @@ export const HELP = [
   'Trail: follow the trail (your vessel follows the logs of “The Long Way Home” from system to system), trail (reads the last log), trail SOL (an earlier one), take the path to STAR (where a log leaves you a choice), try all paths (your vessel chooses by itself until one leads home), let me choose the path, stop at the research centre in DELTA (your replicant studies there on the way, which unlocks blueprints), cancel the stop, cancel trail (your vessel comes home)',
   'Sol: travel to Sol (teleports there, scans it, has the slingshot there repaired if it is worn, and comes back, once a second replicant is at home and a Maintenance Drone looks after the slingshot), travel to Sol and stay, come back from Sol, cancel trip to Sol, share devices (your replicants may use each other’s), share devices off',
   'Shopping: shop at Sol (another replicant flies to Riker’s shop, buys one of each device you can’t print yet, and the Autofactory takes them apart to learn the blueprints), NAME: shop at Sol, cancel shopping',
+  'Simulations: run the simulations (another replicant flies to the datacentre at MIRFAKA-OBJ-1 with Compute Cores and plays the timed mining scenarios for the leaderboards), NAME: run Mining Rush, simulations (how far it is), go on with the simulations (after one without a score), cancel simulations',
   'System Hub: move hub to CERKEUS (folds it, flies it there, unfolds and activates it), cancel hub move',
   'Galactic Observatory: move observatory to EELDUNYR (it looks for new stars before and after the flight), look for new stars (from where it stands), observatory (where it has searched and what comes next), skip HALPLON and CERKEUS with the observatory, cancel observatory to LORRCRUSA, cancel observatory. If you have several, each gets a star of its own; move observatory C212370B to EELDUNYR names one',
   'Asteroids: divert HALPLON-OBJ-1 (Propulsors push it off its course; without their blueprint a vessel there scans the system first, which may unlock it), divert the asteroid with 6 propulsors, cancel divert, cancel divert HALPLON-OBJ-1. With auto asteroids on, every asteroid in reach is diverted by itself, before anything else. build 32 propulsors: they wait at your base for the next asteroid, and what asteroids use up is printed again (auto reserve off stops that), cancel reserve',
@@ -79,7 +81,7 @@ export function describe(text, all) {
 
 // What an input can change in the plan. If anything here moves, it was a decision and goes into the log.
 const grounds = e => e.rep.name + (e.host && e.host.device_type === 'cargo_vessel' ? ' lives in a Cargo Vessel, and that is kept for drones and materials.' : racer(e) ? ' lives in a Racing Vessel. It meets requests and scouts, but its hold is too small for this.' : ' lives in a device that can’t fly between stars.');
-const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.helps, p.noHelp, p.shop && [p.shop.who, p.shop.skip], p.scouting && [p.scouting.open, p.scouting.who], ventures(p).map(k => [k.star, k.kit, k.who]), p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.solo, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], (p.observatories || []).map(u => [u.hub, u.goal, u.finished]), Object.keys(p.watched || {}), pushes(p).map(k => [k.object, k.count]), p.noDivert, p.salvage, p.dismissed]);
+const fingerprint = (p, goal) => JSON.stringify([goal, p.remote, p.on, p.prints, p.repairs, (p.transports || []).map(a => [a.id, a.open]), p.auto, p.pinned, p.departure, p.departures, p.assist, p.helps, p.noHelp, p.shop && [p.shop.who, p.shop.skip], p.sim && [p.sim.who, p.sim.list, !!p.sim.held], p.scouting && [p.scouting.open, p.scouting.who], ventures(p).map(k => [k.star, k.kit, k.who]), p.nextFoothold && [p.nextFoothold.kit], queue(p).map(q => [q.star, q.kit, q.needs]), p.sol && [p.sol.since, p.sol.sent, p.sol.stay], p.trail && [p.trail.next, p.trail.solo, p.trail.over, !!p.trail.finished], orders(p).map(a => [a.star, a.open]), p.clone, p.hubMove && [p.hubMove.goal, p.hubMove.finished], (p.observatories || []).map(u => [u.hub, u.goal, u.finished]), Object.keys(p.watched || {}), pushes(p).map(k => [k.object, k.count]), p.noDivert, p.salvage, p.dismissed]);
 export async function runCommand(raw, k) {
   const pr = k.sp.decisionLog; if (!pr) return execute(raw, k);
   return pr.order(String(raw || '').trim().slice(0, 400), !!k.ok, () => fingerprint(k.planner.p, k.sp.d.goal), () => execute(raw, k));
@@ -335,6 +337,24 @@ export async function execute(raw, { sp, planner, ok = false }) {
     const u = p.sol; if (!u) return { text: 'No trip to Sol is planned.' }; if (away(p)) { u.stay = true; sp.save(); return { text: E.rep.name + ' stays at Sol. Until it is back, its vessel at home stands empty and its orders wait. Type “come back from Sol” to bring it back.' }; }
     p.sol = null; sp.save(); return { text: u.sent ? 'The order is over. The Maintenance Drone still repairs the slingshot.' : 'The trip to Sol is called off. The slingshot stays where it is.' };
   }
+  if (/^(?:cancel|stop|abandon|give up) (?:the |all )?simulations?$/.test(k)) {
+    if (!p.sim) return { text: 'No simulation is ordered.' }; if (p.sim.run && !ok) return { text: 'Give up “' + simTitle(p.sim, p.sim.run.scenario) + '”? The attempt scores nothing, and its Compute Cores are spent.', question: 'Give it up' };
+    return { text: await giveUpSimulations(planner) };
+  }
+  if (/^(?:go on|continue|resume)(?: with)?(?: the)? simulations?$/.test(k)) { if (!p.sim) return { text: 'No simulation is ordered. Type “run the simulations” for that.' }; p.sim.held = null; sp.save(); return { text: 'The simulations go on: ' + nextSimStep(p, s, sp.now()).text.replace(/^next: /, 'next, ') + '.' }; }
+  if (/^(?:the )?simulations?$/.test(k)) {
+    const u = p.sim, runs = ((await sp.get('/accounts/simulations').catch(() => null)) || {}).simulations || []; const l = runs.filter(x => x.score_seconds > 0).slice(0, 8).map(x => (x.scenario_name || M.typeName(x.scenario_code)) + ': ' + duration(x.score_seconds) + ', ' + x.resources_mined + ' mined');
+    return { text: [u ? nextSimStep(p, s, sp.now()).text.replace(/^next: /, 'Next, ') + (u.list.length > 1 || !u.run ? '. Still to play: ' + u.list.map(c => simTitle(u, c)).join(', ') : '') : 'No simulation is ordered. Type “run the simulations” for that.', ...l].join('\n') };
+  }
+  if ((m = k.match(/^(?:please )?(?:run|play|enter|start|do)(?: the| all)*(?: mining| timed)? simulations?(?: (.+))?$/)) || ((m = k.match(/^(?:run|play|enter|start) (.+?)(?: simulations?| scenarios?)?$/)) && Object.values(SCENARIOS).some(([n]) => m[1].includes(n.toLowerCase())))) {
+    if (p.sim) return { text: 'The simulations are ordered already: ' + nextSimStep(p, s, sp.now()).text.replace(/^next: /, 'next, ') + '.' };
+    const picked = Object.entries(SCENARIOS).filter(([, [n]]) => (m[1] || '').includes(n.toLowerCase())).map(([c]) => c); if (m[1] && !picked.length) return { text: 'I know these simulations: ' + Object.values(SCENARIOS).map(([n]) => n).join(', ') + '.' };
+    const list = picked.length ? picked : Object.keys(SCENARIOS), e = who !== E ? who : others(s).find(x => atBase(p, s, x)); if (!e || !flies(e)) return { text: e ? grounds(e) : 'That needs another replicant with a vessel at the base, the one of the plan stays free.' };
+    if (!shares(s)) return { text: 'Your replicants may not use each other’s devices yet. Type “share devices” first.' }; if (!s.costs.compute_core) return { text: 'A simulation costs Compute Cores, and you don’t know their blueprint yet.' };
+    const count = list.reduce((a, c) => a + SCENARIOS[c][1], 0), what = e.rep.name + ' flies to the datacentre at ' + SIMULATOR + ' and plays ' + list.map(c => SCENARIOS[c][0]).join(', ') + '. That uses up ' + count + (count === 1 ? ' Compute Core' : ' Compute Cores') + ', as many as fit aboard, and brings no XP, only a time for the leaderboard. Meanwhile it can’t do anything else, and its devices here go to another replicant at the base.';
+    if (!ok) return { text: what, question: 'Run them' };
+    p.sim = { who: e.code, name: e.rep.name, home: p.place || s.place, list, since: sp.now(), site: null, offers: null, run: null, done: [], logs: [] }; sp.save(); return { text: what + ' Type “simulations” to follow it, “cancel simulations” to call it off.' + pausedNote };
+  }
   if (/^(?:cancel|stop|skip) (?:the )?(?:shopping|shop)(?: trip)?(?: (?:at|to|in) sol)?$/.test(k)) { if (!p.shop) return { text: 'No shopping is planned.' }; const text = callOff(p); sp.save(); return { text }; }
   if (/^(?:go |please )?(?:shop|shopping|(?:make |plan )?(?:a |the )?shopping trip|visit riker(?:[’']?s)?(?: shop| trading post)?)(?: (?:at|to|in) (?:sol|riker(?:[’']?s)?(?: shop| trading post)?))?$/.test(k)) {
     if (p.shop) return { text: 'The shopping at Sol is ordered already: ' + nextShopStep(p, s, sp.now()).text.replace(/^next: /, 'next, ') + '.' };
@@ -520,6 +540,7 @@ export async function execute(raw, { sp, planner, ok = false }) {
     if (b.nextFoothold) z.push('Next foothold: ' + b.nextFoothold);
     if (b.sol) z.push('Trip to Sol: ' + b.sol.text);
     if (b.shop) z.push('Shopping at Sol: ' + b.shop.text + (b.shop.until ? ' until ' + clock(b.shop.until) : ''));
+    if (b.sim) z.push('Simulations: ' + b.sim.text + (b.sim.until ? ' until ' + clock(b.sim.until) : ''));
     if (b.trail) z.push('Trail “The Long Way Home”: ' + b.trail.text + (b.trail.until ? ' until ' + clock(b.trail.until) : ''));
     if (p.running) z.push('Repairing ' + p.running.code); if (p.repairs.length) z.push('Repairs planned: ' + p.repairs.join(', ')); if (!p.on && !unassigned(p)) z.push('Paused: ' + p.reason);
     return { text: z.join('\n') };
