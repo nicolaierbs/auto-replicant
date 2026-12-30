@@ -15,12 +15,13 @@ import { Planner } from './planner.js';
 import { runCommand } from './commands.js';
 import { Advisor, isFreeText } from './advisor.js';
 import { DecisionLog, runAs } from './decisions.js';
+import { Catalogue } from './catalogue.js';
 import { importMemory, isIngress, isLoopback, isSameSite, keyFromOptions } from './home-assistant.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), FOLDER = process.env.CONTROL_ROOM_DATA || join(HERE, 'state'), FILE = join(FOLDER, 'state.json');
 export const PORT = Number(process.env.CONTROL_ROOM_PORT) || 4173;
 const KINDS = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
-const PAGES = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'model.js', 'star-chart.js', 'fleet-view.js', 'demo.js']);
+const PAGES = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'model.js', 'star-chart.js', 'space.js', 'fleet-view.js', 'demo.js']);
 
 function apiKey() {
   let k = null;
@@ -56,7 +57,7 @@ export function settle(sp, planner, home) {
 export const slept = (before, now, tick = 10000) => now - before > tick * 6;
 
 export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = process.env.CONTROL_ROOM_AWAKE === '1', { ingress = null, home = 'computer' } = {}) {
-  const listeners = new Set(), planner = new Planner(sp), atOnce = () => { if (sp.every > 1000) sp.writeOut(); }; settle(sp, planner, home); // what the user orders is never lost, even if the file is written rarely
+  const listeners = new Set(), planner = new Planner(sp), catalogue = new Catalogue(sp, join(dirname(sp.file), 'stars.bin')), atOnce = () => { if (sp.every > 1000) sp.writeOut(); }; settle(sp, planner, home); // what the user orders is never lost, even if the file is written rarely
   const calls = e => { for (const r of listeners) r.write((e.id ? 'id: ' + e.id + '\n' : '') + 'data: ' + JSON.stringify(e) + '\n\n'); };
   let refreshTimer = null;
   const refresh = (ms = 2500) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => sp.summary().catch(e => console.error('Status: ' + e.message)), ms); };
@@ -83,6 +84,7 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
         if (q.headers['x-control-room'] !== '1') return json(403, { error: 'Header missing' });
         if (url === '/state/status') return json(200, { service: 'control-room', live: sp.live, goal: sp.d.goal, requestTimes: sp.d.requestTimes.length });
         if (url === '/state/plan') return json(200, await planner.snapshot());
+        if (url === '/state/stars' && q.method === 'GET') { const file = await catalogue.get(); r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); return r.end(file); }
         if (url === '/state/summary') return json(200, { text: await sp.summary() });
         if (url.startsWith('/v1/events/stream')) { r.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }); r.write('data: ' + JSON.stringify(feed()) + '\n\n'); listeners.add(r); q.on('close', () => listeners.delete(r)); return; }
         const source = q.headers['x-control-room-from'] === 'cli' ? 'command line' : 'you'; let body = '';

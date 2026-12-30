@@ -1,11 +1,12 @@
 import { createApi, lockedOut } from './api.js';
 import { createDemo } from './demo.js';
 import { layout, systems, brief } from './star-chart.js';
+import { Space, unpack, typeOf } from './space.js';
 import { devices, groups, isIn, STATES, WAY, WORN } from './fleet-view.js';
 import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns, reserveText } from './model.js';
 
 const $ = id => document.getElementById(id);
-const KEY = 'control-room.key', PIN = 'control-room.goal', TAB = 'control-room.tab', LOOK = 'control-room.layers';
+const KEY = 'control-room.key', PIN = 'control-room.goal', TAB = 'control-room.tab', LOOK = 'control-room.layers', DEPTH = 'control-room.space';
 const store = { get: (s, k) => { try { return s.getItem(k); } catch { return null; } }, set: (s, k, v) => { try { v === null ? s.removeItem(k) : s.setItem(k, v); } catch { /* blocked */ } } };
 
 // Everything from the API is text: html`` escapes every value, only nested html`` stays markup.
@@ -127,7 +128,10 @@ const ACT = {
   quiet: () => say(''),
   unask: () => { S.ask = S.reply = null; drawAnswer(); },
   layer: v => { off.has(v) ? off.delete(v) : off.add(v); store.set(localStorage, LOOK, [...off].join(',')); draw(); },
-  zoom: v => zoomTo(v === '0' ? 1 : zoom * (v === '+' ? 1.4 : 1 / 1.4)),
+  mode: v => { deep.on = v === '3d'; deep.save(); point(null); drawChart(); },
+  stars: () => { deep.all = !deep.all; deep.save(); allStars(); drawChart(); },
+  zoom: v => deep.shown ? { '+': () => space.zoom(1 / 1.5), '-': () => space.zoom(1.5), '0': () => space.reset(), all: () => space.whole() }[v]() : zoomTo(v === '0' ? 1 : zoom * (v === '+' ? 1.4 : 1 / 1.4)),
+  fly: v => { if (space) { space.focus(v); point(v); } },
   only: v => { look.only = look.only === v ? null : v; draw(); },
   by: v => { look.by = v; draw(); },
   state: v => { look.state = look.state === v ? null : v; draw(); },
@@ -189,7 +193,7 @@ document.addEventListener('change', e => {
 
 // The two search fields: a list under the chart's one, a filter for the fleet
 document.addEventListener('input', e => { if (!S) return; if (e.target.id === 'findstar') { look.star = e.target.value.trim(); drawHolds(); drawChart(); } if (e.target.id === 'findfleet') { look.find = e.target.value.trim(); drawFleet(); } });
-$('findstar').addEventListener('keydown', e => { if (e.key !== 'Enter' || !S) return; e.preventDefault(); const [x] = listed(); if (x) ACT.view(x.star); });
+$('findstar').addEventListener('keydown', e => { if (e.key !== 'Enter' || !S) return; e.preventDefault(); const [x] = listed(); if (x) ACT[x.far ? 'fly' : 'view'](x.star); });
 
 // --- Planning ------------------------------------------------------------
 const isHost = d => !!d.hosting_replicant || isShip(d);
@@ -259,7 +263,15 @@ const disc = (h, x, y, r) => { const { count = 0, atWork = 0 } = h.miner || {}, 
 const badge = (x, px, py) => x && (x.asteroids.length || x.requests.length) ? html`<g class="${x.asteroids.length ? 'hit' : 'ask'}"><circle cx="${px}" cy="${py}" r="6"/><text x="${px}" y="${py + 3.8}" text-anchor="middle">${x.asteroids.length ? '!' : '?'}</text></g>` : '';
 // All there is to say about a system, for the box on the chart and the line above the system map
 function facts(star) {
-  const x = about().get(star) || {}, h = x.hold, c = (((S.plan || {}).chart || {}).stars || []).find(q => q.star === star) || {}, base = (S.plan || {}).place, m = h && h.miner;
+  const c = (((S.plan || {}).chart || {}).stars || []).find(q => q.star === star), far = !c && fromCatalogue(star); if (far) return far; return factsOf(star, c || {});
+}
+// A star that only the catalogue knows
+function fromCatalogue(star) {
+  const a = deep.file, i = a ? a.names.indexOf(star) : -1; if (i < 0) return null; const base = (((S.plan || {}).chart || {}).stars || []).find(q => q.kind === 'base'), ly = base && Math.hypot(...base.position.map((v, k) => v - a.positions[i * 3 + k])), n = a.info[i * 3 + 1];
+  return { what: 'only in the catalogue' + (base ? ', ' + num(ly) + ' light years from ' + base.star : ''), lines: [[typeOf(a.info[i * 3]) ? 'Star ' + typeOf(a.info[i * 3]) : '', n ? 'about ' + counted(n, 'planet') : ''].filter(Boolean).join(', '), a.info[i * 3 + 2] ? 'A System Hub runs there' : ''].filter(Boolean) };
+}
+function factsOf(star, c) {
+  const x = about().get(star) || {}, h = x.hold, base = (S.plan || {}).place, m = h && h.miner;
   const what = [h ? h.planned ? 'being set up' : h.base ? 'home base' : 'foothold' : c.explored ? 'no foothold' : 'not explored yet', c.ly ? num(c.ly) + ' light years from ' + starOf(base) : ''].filter(Boolean).join(', ');
   return { what, lines: [
     ...(x.asteroids || []).map(k => html`<b>${k.object} hits ${k.target} ${until(k.until)}.</b> ${k.text.replace(/^./, q => q.toUpperCase())}`), ...(x.requests || []).map(q => html`<b>“${q.title}” at ${q.place}:</b> ${q.text}`), h && h.planned ? 'Setting it up: ' + h.planned : '',
@@ -275,18 +287,23 @@ function drawSum() {
 }
 // What the chart and the list next to it show. off: layers that are switched off, kept in the browser
 const off = new Set((store.get(localStorage, LOOK) || '').split(',').filter(Boolean)), look = { star: '', only: null, by: 'system', find: '', state: null };
-const LAYERS = [['links', 'Relay links'], ['traffic', 'Flights'], ['looks', 'Observatories'], ['unseen', 'Other stars'], ['notes', 'Details']];
+const LAYERS = [['links', 'Relay links'], ['traffic', 'Flights'], ['looks', 'Observatories'], ['unseen', 'Other stars'], ['notes', 'Details'], ['rings', 'Distances', true]]; // the last one only in 3D
 const ONLY = [['asteroid', 'Asteroid', x => x.asteroids.length], ['request', 'Request', x => x.requests.length], ['idle', 'Idle miners', x => x.hold && x.hold.miner && x.hold.miner.count > x.hold.miner.atWork], ['closed', 'No open site', x => x.hold && !x.hold.planned && !x.sites]];
 const only = () => (ONLY.find(([k]) => k === look.only) || [])[2];
 // All systems with an FTL Relay of ours or a running System Hub, plus the base and what is being set up, one line each. A search also finds other stars.
 function listed() {
   const l = about(), q = look.star.toUpperCase(), f = only(), holds = ((S.plan || {}).footholds || []).filter(h => h.star.includes(q) && (!f || f(l.get(h.star))));
-  return [...holds, ...(q && !f ? (((S.plan || {}).chart || {}).stars || []).filter(x => x.star.includes(q) && !(l.get(x.star) || {}).hold).map(x => ({ star: x.star, other: true, explored: x.explored, ly: x.ly })) : [])];
+  return [...holds, ...(q && !f ? (((S.plan || {}).chart || {}).stars || []).filter(x => x.star.includes(q) && !(l.get(x.star) || {}).hold).map(x => ({ star: x.star, other: true, explored: x.explored, ly: x.ly })) : []), ...(q.length > 1 && !f && deep.shown && deep.all && deep.file ? distant(q) : [])];
+}
+// A search in 3D also finds stars that only the catalogue knows, those that begin with the text first. A click flies there.
+function distant(q) {
+  const mine = new Set((((S.plan || {}).chart || {}).stars || []).map(x => x.star)), out = [[], []]; for (const n of deep.file.names) { if (out[0].length > 24) break; const i = n.indexOf(q); if (i >= 0 && !mine.has(n)) out[i ? 1 : 0].push({ star: n, other: true, far: true }); }
+  return [...out[0], ...out[1]].slice(0, 25);
 }
 function drawHolds() {
   const all = (S.plan || {}).footholds || [], l = listed(), sel = S.view || starOf(here()), n = f => all.filter(h => f(about().get(h.star))).length;
   put('holds', html`<h2>Footholds <small>${l.length === all.length ? all.length : l.length + ' of ' + all.length}</small></h2><div class="row chips">${ONLY.map(([k, t, f]) => { const m = n(f); return m || look.only === k ? html`<button class="tog" data-a="only" data-v="${k}" aria-pressed="${look.only === k}">${t} <b>${m}</b></button>` : ''; })}</div>
-    <div class="holds">${l.map(h => { if (h.other) return html`<button class="hold" data-a="view" data-v="${h.star}" data-star="${h.star}" ${h.explored ? '' : html`disabled`}><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="${h.explored ? 'seen' : 'unseen'}" cx="10" cy="10" r="4"/></svg><span>${h.star}</span><small>${h.explored ? 'no foothold' : 'not explored'}${h.ly ? ', ' + num(h.ly) + ' ly' : ''}</small></button>`; const x = about().get(h.star), text = brief(x, until) || (h.quiet ? 'small crew' : ''); return html`<button class="hold" data-a="view" data-v="${h.star}" data-star="${h.star}" aria-pressed="${sel === h.star}" aria-label="${h.star}, ${facts(h.star).what}. ${plain(facts(h.star).lines)}"><svg viewBox="0 0 20 20" aria-hidden="true">${disc(h, 10, 10, 8.5)}</svg><span>${h.star}${h.base ? html` <i>base</i>` : ''}</span><small class="${x && (x.asteroids.length || x.requests.length) ? 'now' : ''}">${text}</small></button>`; })}${l.length ? '' : html`<p><small>Nothing matches.</small></p>`}</div>`);
+    <div class="holds">${l.map(h => { if (h.other) return html`<button class="hold" data-a="${h.far ? 'fly' : 'view'}" data-v="${h.star}" data-star="${h.star}" ${h.explored || h.far ? '' : html`disabled`}><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="${h.explored ? 'seen' : 'unseen'}" cx="10" cy="10" r="4"/></svg><span>${h.star}</span><small>${h.far ? 'in the catalogue' : h.explored ? 'no foothold' : 'not explored'}${h.ly ? ', ' + num(h.ly) + ' ly' : ''}</small></button>`; const x = about().get(h.star), text = brief(x, until) || (h.quiet ? 'small crew' : ''); return html`<button class="hold" data-a="view" data-v="${h.star}" data-star="${h.star}" aria-pressed="${sel === h.star}" aria-label="${h.star}, ${facts(h.star).what}. ${plain(facts(h.star).lines)}"><svg viewBox="0 0 20 20" aria-hidden="true">${disc(h, 10, 10, 8.5)}</svg><span>${h.star}${h.base ? html` <i>base</i>` : ''}</span><small class="${x && (x.asteroids.length || x.requests.length) ? 'now' : ''}">${text}</small></button>`; })}${l.length ? '' : html`<p><small>Nothing matches.</small></p>`}</div>`);
   const fly = [...((S.plan || {}).chart || {}).traffic || []].sort((a, b) => a.end - b.end), ships = (((S.plan || {}).chart || {}).vessels || []).filter(v => v.from); $('flights').hidden = !fly.length && !ships.length;
   put('flights', html`<h2>On the way <small>${fly.length + ships.length}</small></h2><div class="ways">${ships.map(v => html`<p data-star="${v.to}"><b>${v.name}</b> to ${v.to} <small>${until(v.end)}</small></p>`)}${fly.map(v => html`<p data-star="${v.to}">${typeName(v.type)} to ${v.to} <small>${until(v.end)}${v.load ? ', with ' + v.load : ', empty'}</small></p>`)}</div>`);
 }
@@ -294,11 +311,13 @@ function drawHolds() {
 let drawn = { key: null, m: null }, zoom = 1, dragged = false;
 function drawChart() {
   const c = (S.plan || {}).chart; $('chart').hidden = $('side').hidden = $('overview').hidden = !c || !c.stars.length; if ($('chart').hidden || !$('chart').clientWidth) return;
-  put('layers', html`${LAYERS.map(([k, t]) => html`<button class="tog" data-a="layer" data-v="${k}" aria-pressed="${!off.has(k)}">${t}</button>`)}<span class="row zoom">${btn('zoom', '-', '−', { off: zoom <= 1 })}${btn('zoom', '0', Math.round(zoom * 100) + '%', { off: zoom === 1 })}${btn('zoom', '+', '+', { off: zoom >= 4 })}</span>`);
+  const in3d = deep.shown = deep.on; $('sky').hidden = in3d; $('space').hidden = !in3d;
+  put('layers', html`<span class="row modes">${[['3d', '3D'], ['flat', 'Flat']].map(([k, t]) => html`<button class="tog" data-a="mode" data-v="${k}" aria-pressed="${in3d === (k === '3d')}">${t}</button>`)}</span>${LAYERS.filter(q => in3d || !q[2]).map(([k, t]) => html`<button class="tog" data-a="layer" data-v="${k}" aria-pressed="${!off.has(k)}">${t}</button>`)}${in3d ? html`<button class="tog" data-a="stars" aria-pressed="${deep.all}">All stars</button>` : ''}
+    <span class="row zoom">${in3d ? html`<button data-a="zoom" data-v="-" aria-label="Zoom out">−</button>${btn('zoom', '0', 'My systems')}${deep.all && deep.file ? btn('zoom', 'all', 'Whole catalogue') : ''}<button data-a="zoom" data-v="+" aria-label="Zoom in">+</button>` : html`${btn('zoom', '-', '−', { off: zoom <= 1 })}${btn('zoom', '0', Math.round(zoom * 100) + '%', { off: zoom === 1 })}${btn('zoom', '+', '+', { off: zoom >= 4 })}`}</span>`);
   const seen = Math.max(300, Math.round($('chart').clientWidth - 32)), small = seen < 560, tall = Math.round(small ? seen * 1.35 : Math.min(1100, Math.max(440, innerHeight - $('head').offsetHeight - $('menu').offsetHeight - 285))), width = Math.round(seen * zoom), height = Math.round(tall * zoom), l = about(); // room for the system map below it, always the same, so that the stars stay put when one is selected
   const f = only(), q = look.star.toUpperCase(), hit = x => (!f || (l.get(x.star) && f(l.get(x.star)))) && (!q || x.star.includes(q)), stars = c.stars.filter(x => !off.has('unseen') || x.kind || (l.get(x.star) || {}).hold || (q && x.star.includes(q))).map(x => ({ ...x, kind: x.kind || ((l.get(x.star) || {}).hold ? 'planned' : null), sub: small || off.has('notes') ? '' : brief(l.get(x.star), until) }));
-  const now = Math.floor(Date.now() / 20000) * 20000, show = { stars, links: off.has('links') ? [] : c.links, vessels: c.vessels, traffic: off.has('traffic') ? [] : c.traffic || [], searches: off.has('looks') ? [] : c.searches, observatories: off.has('looks') ? [] : c.observatories }, key = JSON.stringify([show, width, height, show.traffic.length || c.vessels.some(v => v.from) ? now : 0]); if (drawn.key !== key) drawn = { key, m: layout(show, { width, height, now, small, margin: small ? 16 : 26 }) };
-  const m = drawn.m, sel = S.view || starOf(here()), n = v => Math.round(v * 10) / 10, sky = $('sky'); if (!m) return;
+  const now = Math.floor(Date.now() / 20000) * 20000, show = { stars, links: off.has('links') ? [] : c.links, vessels: c.vessels, traffic: off.has('traffic') ? [] : c.traffic || [], searches: off.has('looks') ? [] : c.searches, observatories: off.has('looks') ? [] : c.observatories }, key = JSON.stringify([show, width, height, show.traffic.length || c.vessels.some(v => v.from) ? now : 0]); if (!in3d && drawn.key !== key) drawn = { key, m: layout(show, { width, height, now, small, margin: small ? 16 : 26 }) };
+  if (in3d) return drawSpace(show, seen, tall, x => !hit(x)); const m = drawn.m, sel = S.view || starOf(here()), n = v => Math.round(v * 10) / 10, sky = $('sky'); if (!m) return;
   sky.classList.toggle('small', small); sky.classList.toggle('large', zoom > 1); sky.style.height = tall + 'px'; put('sky', html`<svg viewBox="0 0 ${m.width} ${m.height}" width="${m.width}" height="${m.height}" role="group" aria-label="Star chart with your footholds, seen from outside">
     ${m.links.map(l => html`<line class="link" x1="${n(l.x1)}" y1="${n(l.y1)}" x2="${n(l.x2)}" y2="${n(l.y2)}"/>`)}
     ${m.traffic.map(v => html`<line class="lane" x1="${n(v.x)}" y1="${n(v.y)}" x2="${n(v.x2)}" y2="${n(v.y2)}"/>`)}
@@ -309,16 +328,35 @@ function drawChart() {
       <rect class="${sel === x.star ? 'sel' : ''}" x="${n(x.label.x - 3)}" y="${n(x.label.y - 1)}" width="${n(x.label.w + 6)}" height="15" rx="3"/><text class="${sel === x.star ? 'name sel' : 'name'}" x="${n(x.label.tx)}" y="${n(x.label.ty)}" text-anchor="${x.label.anchor}">${x.star}</text>${x.sub ? html`<text class="sub" x="${n(x.label.tx)}" y="${n(x.label.ty + 12)}" text-anchor="${x.label.anchor}">${x.sub}</text>` : ''}</g>`; })}
     ${m.traffic.map(v => html`<path class="ferry ${v.load ? '' : 'void'}" d="M7 0l-11 -5.5v11z" transform="translate(${n(v.x)} ${n(v.y)}) rotate(${n(v.angle)})"><title>${typeName(v.type)} ${v.code} to ${v.goal}, ${until(v.end)}${v.load ? ', with ' + v.load : ', empty'}</title></path>`)}
     ${m.vessels.map(v => html`<g>${v.star ? '' : html`<circle class="sign" cx="${n(v.x)}" cy="${n(v.y)}" r="4"/>`}<rect class="${v.scope ? 'scope' : 'sign'}" x="${n(v.box.x)}" y="${n(v.box.y)}" width="${n(v.box.w)}" height="15" rx="3"/><text class="tag" x="${n(v.box.x + v.box.w / 2)}" y="${n(v.box.y + 11.5)}" text-anchor="middle">${v.text}</text></g>`)}</svg>`);
+  drawLegend(m);
+}
+function drawLegend(m) {
   const key_ = (svg, t) => html`<span><svg viewBox="0 0 20 20">${svg}</svg>${t}</span>`;
   put('legend', html`<p class="legend">${key_(disc({ miner: { count: 3, atWork: 2 } }, 10, 10, 8.5), 'foothold with its Mining Drones, yellow: how many are mining')}${key_(badge({ asteroids: [1], requests: [] }, 10, 10), 'asteroid coming')}${key_(badge({ asteroids: [], requests: [1] }, 10, 10), 'request for help')}${off.has('unseen') ? '' : html`${key_(html`<circle class="seen" cx="10" cy="10" r="4"/>`, 'no foothold')}${m.stars.some(x => !x.explored) ? key_(html`<circle class="unseen" cx="10" cy="10" r="4"/>`, 'not explored') : ''}`}${off.has('links') ? '' : key_(html`<line class="link" x1="1" y1="10" x2="19" y2="10"/>`, 'relay link')}${m.traffic.length ? html`${key_(html`<path class="ferry" d="M17 10l-13 -6v12z"/>`, 'loaded flight')}${key_(html`<path class="ferry void" d="M17 10l-13 -6v12z"/>`, 'empty flight')}` : ''}${m.searches.length ? html`<span><svg viewBox="0 0 20 20" class="look"><line x1="1" y1="10" x2="19" y2="10"/></svg>${m.searches.length > 1 ? 'Observatories look there, the first until ' : 'an Observatory looks there until '}${clock(Math.min(...m.searches.map(q => q.until)))}</span>` : ''}</p>`);
   point(S.hot);
+}
+// The same in 3D (space.js), which is turned by dragging, enlarged with the wheel, and shows all stars of the catalogue if wanted. That file comes from the service, once the switch is on.
+let space = null; const deep = { on: innerWidth > 720, all: false, shown: false, file: null, note: '', loading: false, save: () => store.set(localStorage, DEPTH, (deep.on ? '3d' : 'flat') + (deep.all ? ' all' : '')) }; { const v = store.get(localStorage, DEPTH); if (v) { deep.on = v.startsWith('3d'); deep.all = / all$/.test(v); } }
+function drawSpace(show, width, height, faint) {
+  const l = about(), sel = S.view || starOf(here()), box = $('space'); box.style.height = height + 'px'; box.style.width = width + 'px';
+  space ||= new Space(box, $('cloud'), $('marks'), { hover: star => point(star), pick: (star, cloud) => cloud && !known3d(star) ? space.focus(star) : ACT.view(star), change: () => S && S.hot && place(S.hot) });
+  const stars = show.stars.map(x => { const i = l.get(x.star), h = i && i.hold; return { ...x, sel: x.star === sel, faint: faint(x), hold: h ? { count: (h.miner || {}).count || 0, atWork: (h.miner || {}).atWork || 0, planned: !!h.planned } : null, badge: i ? i.asteroids.length ? '!' : i.requests.length ? '?' : '' : '' }; });
+  space.set({ ...show, stars, rings: !off.has('rings') }, width, height); allStars();
+  drawLegend({ stars: show.stars, traffic: show.traffic, searches: show.searches }); $('spacenote').textContent = !space.gl ? 'This browser shows no 3D graphics, so all stars stay hidden here.' : deep.note; point(S.hot);
+}
+const known3d = star => (((S.plan || {}).chart || {}).stars || []).some(x => x.star === star && x.explored);
+async function allStars() {
+  if (!space) return; if (!deep.all) { deep.note = ''; if (space.all) space.load(null); return; } if (deep.file) { deep.note = num(deep.file.count) + ' stars, as of ' + new Date(deep.file.t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }); if (!space.all) space.load(deep.file); return; } if (deep.loading || !S || !api || !api.local) return;
+  deep.loading = true; deep.note = 'Loading all stars. The first time this takes up to two minutes.'; $('spacenote').textContent = deep.note;
+  try { deep.file = unpack(await api.file('/state/stars')); }
+  catch (e) { deep.all = false; deep.note = 'The stars could not be loaded: ' + e.message; } finally { deep.loading = false; } if (S && tabNow() === 'map') drawChart(); 
 }
 // Larger or smaller around the middle of what is seen
 function zoomTo(z) {
   z = Math.min(4, Math.max(1, z)); if (z < 1.05) z = 1; if (!S || z === zoom) return; const sky = $('sky'), k = z / zoom, x = (sky.scrollLeft + sky.clientWidth / 2) * k, y = (sky.scrollTop + sky.clientHeight / 2) * k; zoom = z; drawChart(); sky.scrollLeft = x - sky.clientWidth / 2; sky.scrollTop = y - sky.clientHeight / 2; point(null);
 }
 // Enlarged: brings a star that was chosen from the list into view
-function centre(star) { const x = zoom > 1 && drawn.m && drawn.m.stars.find(q => q.star === star), sky = $('sky'); if (x && (x.x < sky.scrollLeft + 40 || x.x > sky.scrollLeft + sky.clientWidth - 40 || x.y < sky.scrollTop + 40 || x.y > sky.scrollTop + sky.clientHeight - 40)) { sky.scrollLeft = x.x - sky.clientWidth / 2; sky.scrollTop = x.y - sky.clientHeight / 2; } }
+function centre(star) { if (deep.shown) return space && space.focus(star); const x = zoom > 1 && drawn.m && drawn.m.stars.find(q => q.star === star), sky = $('sky'); if (x && (x.x < sky.scrollLeft + 40 || x.x > sky.scrollLeft + sky.clientWidth - 40 || x.y < sky.scrollTop + 40 || x.y > sky.scrollTop + sky.clientHeight - 40)) { sky.scrollLeft = x.x - sky.clientWidth / 2; sky.scrollTop = x.y - sky.clientHeight / 2; } }
 $('sky').addEventListener('wheel', e => { if (!(e.ctrlKey || e.metaKey)) return; e.preventDefault(); zoomTo(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
 $('sky').addEventListener('pointerdown', e => { // enlarged, the chart is moved by dragging
   dragged = false; if (zoom === 1 || e.button || e.pointerType === 'touch') return; const sky = $('sky'), x = e.clientX, y = e.clientY, sx = sky.scrollLeft, sy = sky.scrollTop;
@@ -329,9 +367,12 @@ $('sky').addEventListener('click', e => { if (dragged) { dragged = false; e.stop
 // The box on the chart with everything about the system someone points at
 function point(star) {
   S.hot = star || null; for (const el of document.querySelectorAll('#overview [data-star]')) el.classList.toggle('hot', el.dataset.star === star);
-  const tip = $('tip'), x = star && drawn.m && !$('chart').hidden && drawn.m.stars.find(q => q.star === star); tip.hidden = !x; if (!x) return;
-  const f = facts(star); tip.innerHTML = html`<b>${star}</b> <small>${f.what}</small>${f.lines.map(q => html`<p>${q}</p>`)}`.s;
-  const sky = $('sky'), w = tip.offsetWidth, h = tip.offsetHeight, W = sky.clientWidth, px = Math.min(W, Math.max(0, x.x - sky.scrollLeft)), py = Math.min(sky.clientHeight, Math.max(0, x.y - sky.scrollTop)); tip.style.left = sky.offsetLeft + Math.max(0, Math.min(W - w, px + 18 + w > W ? px - w - 18 : px + 18)) + 'px'; tip.style.top = sky.offsetTop + Math.max(0, Math.min(sky.clientHeight - h, py - 12)) + 'px';
+  const tip = $('tip'); if (deep.shown && space) space.mark(star || null); if (!star || $('chart').hidden) { tip.hidden = true; return; }
+  const f = facts(star); tip.innerHTML = html`<b>${star}</b> <small>${f.what}</small>${f.lines.map(q => html`<p>${q}</p>`)}`.s; place(star);
+}
+// Puts the box next to its star, on the flat chart or in 3D, where the star may move or be out of sight
+function place(star) {
+  const tip = $('tip'), sky = $(deep.shown ? 'space' : 'sky'), x = deep.shown ? space && space.spot(star) : drawn.m && drawn.m.stars.find(q => q.star === star); tip.hidden = !x; if (!x) return; const w = tip.offsetWidth, h = tip.offsetHeight, W = sky.clientWidth, px = Math.min(W, Math.max(0, x.x - sky.scrollLeft)), py = Math.min(sky.clientHeight, Math.max(0, x.y - sky.scrollTop)); tip.style.left = sky.offsetLeft + Math.max(0, Math.min(W - w, px + 18 + w > W ? px - w - 18 : px + 18)) + 'px'; tip.style.top = sky.offsetTop + Math.max(0, Math.min(sky.clientHeight - h, py - 12)) + 'px';
 }
 let size = ''; new ResizeObserver(() => { const now = $('chart').clientWidth + ' ' + innerHeight; if (S && S.me && S.plan && !$('chart').hidden && now !== size) { size = now; drawChart(); } }).observe($('overview')); addEventListener('resize', () => { if (S && S.me && S.plan && tabNow() === 'map') drawChart(); });
 new ResizeObserver(() => document.documentElement.style.setProperty('--bar', $('bar').offsetHeight + 'px')).observe($('bar')); // what sticks below the bar needs its height
@@ -614,9 +655,10 @@ async function home() {
   local = true; store.set(localStorage, KEY, null); store.set(sessionStorage, KEY, null);
   const a = createApi(null, { base: ROOT, headers });
   const goal = v => fetch(ROOT + '/state/goal', { method: 'POST', headers, body: JSON.stringify({ device_type: v }) });
+  const file = async path => { const r = await fetch(ROOT + path, { headers, cache: 'no-store' }); if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).error || 'Error ' + r.status); return r.arrayBuffer(); };
   const json = async r => { const x = await r.json().catch(() => null); if (!r.ok || !x) throw Object.assign(new Error((x && x.error) || 'Error ' + r.status), { status: r.status, locked: lockedOut(r.status, x) }); return x; };
   const plan = () => fetch(ROOT + '/state/plan', { headers }).then(json), ask = (text, ok) => fetch(ROOT + '/state/prompt', { method: 'POST', headers, body: JSON.stringify({ text, ok }) }).then(json);
-  try { await enter({ ...a, local: true, pin: st.goal, goal, plan, ask }); }
+  try { await enter({ ...a, local: true, pin: st.goal, goal, plan, ask, file }); }
   catch (e) { quit(); $('app').hidden = true; $('login').hidden = false; $('loginerr').textContent = 'The game server does not answer: ' + e.message; }
   return true;
 }

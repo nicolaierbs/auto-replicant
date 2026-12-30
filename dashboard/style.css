@@ -68,6 +68,8 @@ small,.fine{font-size:12.5px;color:var(--dim);font-weight:400}
 #sky .name,#sky .sub{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 #sky .big .name{font-weight:700}#sky .sub{font-size:10.5px}
 #sky.small text{font-size:9.5px}#overview #sky.small .nr{font-size:9.5px}
+#space{position:relative;overflow:hidden;background:#0b0e14;border-radius:4px;touch-action:none;user-select:none;cursor:grab}#space.drag{cursor:grabbing!important}#space canvas{position:absolute;left:0;top:0;display:block}#space:focus-visible{outline-offset:-3px}
+#spacenote{position:absolute;left:10px;bottom:8px;margin:0;padding:2px 8px;border-radius:3px;background:#0b0e14cc;color:#d5dae4;font-size:12px;pointer-events:none}#spacenote:empty{display:none}
 .link{stroke:var(--rule);stroke-width:2}#sky .way{stroke:#c4122f;stroke-width:1.5;stroke-dasharray:4 4}
 .look line{stroke:var(--blue);stroke-width:2;stroke-dasharray:5 4}.look path{fill:var(--blue)}
 #sky .lane{stroke:var(--blue);stroke-width:1;opacity:.45}.ferry{fill:var(--blue);stroke:var(--bg);stroke-width:1}.ferry.void{fill:var(--bg);stroke:var(--blue);stroke-width:1.5}.spot.faint{opacity:.22}

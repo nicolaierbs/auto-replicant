@@ -33,5 +33,6 @@ To move the memory again later, replace the files in `share/control-room` and re
 - **Who gets in:** only people signed in to Home Assistant. The entry in the sidebar is only shown to administrators. The app opens no port in your network.
 - **Your API key** is stored by Home Assistant with the settings of the app, and is part of its backups like the memory is.
 - **Free questions** in the prompt box need Claude Code and do not work here. All fixed commands do, type `help`.
+- **All stars:** the switch on the star map loads the whole catalogue of the game, about 29 MB, once a week at most, and keeps it as a file of about 4 MB.
 - **Saving:** the memory is written once a minute and after each of your commands, to spare an SD card.
 - **Updates:** Home Assistant looks at the repository on GitHub by itself from time to time and offers an update once `version` in `config.yaml` is higher than the installed one. You confirm it, or switch on **Auto update** on the page of the app. It then builds the new version on your machine and restarts the app; memory, plan and API key stay. To look right away, open the App store, then the three dots → **Check for updates**.

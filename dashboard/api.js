@@ -33,7 +33,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
       headers: { ...auth, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store', credentials, referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(30000) // a hanging connection must not block anything
+      signal: AbortSignal.timeout(path === '/stars' ? 120000 : 30000) // the catalogue of all stars is 29 MB, and otherwise a hanging connection must not block anything
     }).catch(e => { isDown(); throw e; });
     if (DOWN.includes(res.status)) isDown(res); else present();
     if (res.status === 429) pauseUntil = Date.now() + (Number(res.headers.get('Retry-After')) || 30) * 1000;
