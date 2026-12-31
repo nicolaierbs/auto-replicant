@@ -13,21 +13,29 @@ const GATES = [['TWAFFY', 'TWAFFY-OBJ-1'], ['DELTA', 'DELTA-OBJ-2']], HOUR = 360
 const centre = q => (q.beacons ? beacons : lab)(q); // a stop is for research (study.js) or for project beacons (megastructure.js)
 export const active = p => !!(p.trail && !p.trail.finished);
 export const underway = p => active(p) && !!p.trail.started; // from the first flight on the vessel is away, and no other order may use it
-const isLog = x => /NEXT LOG|LONG WAY HOME|\bTully\b|Reasonable Doubt/i.test((x || {}).message || '');
+const ENDS = /\bTRAIL ENDS\b/i, isLog = x => /NEXT LOG|LONG WAY HOME|\bTully\b|Reasonable Doubt/i.test((x || {}).message || '');
 export const logsIn = d => ((d || {}).info || []).filter(isLog).map(x => ({ code: x.device_code, text: x.message }));
 // The names behind the arrows, each with its line, because the line says what the choice means. Without an arrow: “NAME system”.
+// A name of two or three letters (TAR) only counts with “system” behind it. The last log on the way home has no arrow and no end, only “The next stop is SOL” (ALMOCH, both missed until 1.12.1).
 export function namesIn(text, here = null) {
   const out = new Map(), lines = String(text).split('\n'), take = (l, label) => { for (const n of l || []) if (n !== here && !out.has(n)) out.set(n, label.trim()); };
-  for (const l of lines) if (l.includes('▸')) take(l.slice(l.indexOf('▸') + 1).match(/\b(?:SOL|[A-Z][A-Z0-9]{3,})\b/g), l); // Sol is the only star with a name this short
+  for (const l of lines) if (l.includes('▸')) take(l.slice(l.indexOf('▸') + 1).match(/\b(?:SOL|[A-Z][A-Z0-9]{3,}|[A-Z][A-Z0-9]+(?= system\b))\b/g), l);
   if (!out.size) for (const l of lines) take([...l.matchAll(/\b(SOL|[A-Z][A-Z0-9]{3,}) system\b/g)].map(m => m[1]), l);
+  if (!out.size && !ENDS.test(text)) for (const l of lines) take([...l.matchAll(/\bnext stop is (SOL|[A-Z][A-Z0-9]{3,})\b/g)].map(m => m[1]), l);
   return [...out].map(([star, label]) => ({ star, label }));
 }
 // Paths left to take, newest log first. A system whose log is known already has nothing new, and several paths can lead to the same one. Only the first log is no such place: leading back there means coming home.
 const known = (k, star) => k.logs.some((l, i) => i > 0 && l.star === star);
 export const paths = k => [...(k.choice || []), ...k.open].filter((x, i, l) => !known(k, x.star) && l.findIndex(y => y.star === x.star) === i);
+// What logs in memory name and nobody noted as a path, because an earlier version could not read it. A system that was scanned and has no log is none, and the way back to the first log comes last.
+async function missed(sp, k, me) {
+  const first = k.logs[0].star, noted = new Set([...(k.choice || []), ...k.open].map(x => x.star).concat(k.next || [], k.found || [])), bare = x => { const d = (sp.d.responses['/locations/' + x] || {}).data; return !!d && d.system_scanned && !logsIn(d).length; }, l = [];
+  for (const g of [...k.logs].reverse()) for (const q of namesIn(g.text, g.star)) if (!known(k, q.star) && !noted.has(q.star) && !bare(q.star)) { noted.add(q.star); if (await sp.get('/replicants/' + me + '/stars/' + q.star).catch(refused)) l.push(q); }
+  l.sort((a, b) => (a.star === first) - (b.star === first)); if (l.length) { k.open = [...k.open, ...l]; sp.save(); } return l;
+}
 const untried = k => paths(k).filter(x => x.star !== k.next && !x.tried);
 // The last line tells a dead end (“Go back to an earlier choice”) from the way home. If it says neither, it does not count as the way home.
-export const leadsHome = text => { const i = String(text).search(/\bTRAIL ENDS\b/i); return i >= 0 && !/go back|another way|other way|earlier choice/i.test(text.slice(i)); };
+export const leadsHome = text => { const i = String(text).search(ENDS); return i >= 0 && !/go back|another way|other way|earlier choice/i.test(text.slice(i)); };
 // “try all paths”: at a choice, at a dead end, in a system without a log and before a flight of days the plan itself takes the next path. If only flights of days are left, the user is asked.
 function choose(planner, k, now) {
   const p = planner.p, days = !!k.far && !k.anyway && !k.stop && !!k.next; if (!k.solo || k.over || !(k.choice || k.ended || k.missing || days)) return;
@@ -55,6 +63,7 @@ const either = l => l.map(x => '“take the path to ' + x.star + '”').join(' o
 export function nextStep(p, s) {
   const k = p.trail, here = M.starOf(s.place), count = k.logs.length + (k.logs.length === 1 ? ' log' : ' logs') + ' found, ' + (k.solo && !k.over && untried(k).length ? untried(k).length + (untried(k).length === 1 ? ' more path' : ' more paths') + ' to try, ' : '');
   if (!k.started && s.rep.travel && !towards(k, s)) return { text: count + (before(p, s) || 'starts once your vessel has arrived at ' + goalOf(s)) }; // it still flies for something else
+  if (s.rep.travel && !k.over && k.next && !towards(k, s)) return { text: count + 'goes on to ' + k.next + ' once your vessel has arrived at ' + goalOf(s), until: Date.parse(s.rep.travel.final_arrives_at || s.rep.travel.arrives_at) || null }; // it was on its way home already
   if (s.rep.travel || !s.place) return { text: count + 'on the way to ' + (k.over ? k.home : k.stop && M.starOf(goalOf(s) || '') === k.stop.star ? centre(k.stop) : k.next), until: s.rep.travel ? Date.parse(s.rep.travel.final_arrives_at || s.rep.travel.arrives_at) || null : null };
   const first = !k.started && before(p, s); if (first) return { text: count + first };
   if (s.rep.printing || (s.rep.print_queue || []).length || (p.onsite && p.onsite.list.length && p.onsite.place === s.place)) return { text: count + 'leaves once your vessel has finished printing' };
@@ -122,13 +131,13 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
     return say((k.finished ? 'The trail is not being followed right now' + (k.stop ? '. Its next flight stops at ' + centre(k.stop) + ' first' : '') : status().replace(/^./, c => c.toUpperCase())) + '.\n\n' + l.map(x => x.star + '\n' + x.text).join('\n\n') + (k.logs.length > 1 ? '\n\nAll logs: ' + k.logs.map(x => x.star).join(', ') + '. Type “trail ' + k.logs[0].star + '” to read an earlier one.' : ''));
   }
   if ((m = t.match(/^(?:take|choose|pick|follow|try)\s+(?:the\s+)?(?:other\s+)?(?:path|way|trail|choice)\s+(?:to|at|towards?)\s+(\w+)$/i))) {
-    const star = m[1].toUpperCase(), all = k ? paths(k) : []; if (k && star !== k.next && known(k, star)) return say('You have the log from ' + star + ' already, type “trail ' + star + '” to read it.' + (all.length ? ' Paths left to take: ' + all.map(x => x.star).join(', ') + '.' : '')); if (!all.some(x => x.star === star)) return say(all.length ? 'The logs leave these choices: ' + all.map(x => x.star).join(', ') + '.' : 'No log leaves you a choice right now.');
+    if (k) await missed(sp, k, s.E.code); const star = m[1].toUpperCase(), all = k ? paths(k) : []; if (k && star !== k.next && known(k, star)) return say('You have the log from ' + star + ' already, type “trail ' + star + '” to read it.' + (all.length ? ' Paths left to take: ' + all.map(x => x.star).join(', ') + '.' : '')); if (!all.some(x => x.star === star)) return say(all.length ? 'The logs leave these choices: ' + all.map(x => x.star).join(', ') + '.' : 'No log leaves you a choice right now.');
     const first = again(); Object.assign(k, { next: star, open: all.filter(x => x.star !== star), choice: null, ended: null, missing: false, over: false, finished: null, far: null, ...first }); sp.save(); return say('Your vessel takes the path to ' + star + (k.stop ? ', after a stop at ' + centre(k.stop) : '') + '.' + (k.open.length ? ' You can still come back to ' + k.open.map(x => x.star).join(' and ') + '.' : '') + (first.started === null && before(p, s) ? ' It ' + before(p, s) + '.' : '') + pausedNote);
   }
   const solo = parseSolo(t); if (solo) {
     if (!k) return say('No trail is being followed. Type “follow the trail”.');
     if (solo === 'off') { k.solo = false; sp.save(); return say('From now on you choose the paths.' + (active(p) && !k.over ? ' Now: ' + status() + '.' : '')); }
-    k.solo = true; sp.save(); const l = untried(k), rest = l.map(x => x.star).join(', '), goal = k.next && !k.over ? k.next : null;
+    k.solo = true; sp.save(); await missed(sp, k, s.E.code); const l = untried(k), rest = l.map(x => x.star).join(', '), goal = k.next && !k.over ? k.next : null;
     if (!active(p) || k.over) return say(l.length || goal ? 'When your vessel follows the trail again, it tries the paths by itself: ' + [goal, rest].filter(Boolean).join(', ') + '. Type “follow the trail” to set off.' : 'All paths of the trail are tried already.');
     return say('Your vessel now tries the paths by itself' + (goal ? ', ' + goal + ' first' : '') + (rest ? (goal ? ', then ' : ': ') + rest : '') + ' and what new logs name, until one leads home. Then it comes back to ' + k.home + '. It only asks before a flight of more than a day. “let me choose the path” gives the choice back to you.' + pausedNote);
   }
@@ -148,11 +157,11 @@ export async function trailCommand(text, { sp, planner, s, ok, pausedNote = '' }
   }
   if (/^(?:please\s+)?(?:follow|start|continue|resume|complete|finish|do|solve)\s+(?:the\s+)?(?:(?:mission|story|quest)\s+)?(?:the\s+)?(?:trail|mission|logs|long way home)$/i.test(t)) {
     if (k && !k.finished && !k.over) { if (k.missing || k.far) { Object.assign(k, { missing: false, anyway: !!k.far }); sp.save(); return say('Your vessel tries again.' + pausedNote); } return say('Your vessel follows the trail already: ' + status() + '.'); }
-    const l = k ? null : firstLog(sp); if (!k && !l) return say('No log of the trail is known yet. The first one is at Sol, type “travel to Sol”.');
-    const names = k ? [] : namesIn(l.text, l.star), next = k ? k.next : names.length === 1 ? names[0].star : null, what = 'Your vessel follows the trail “' + TITLE + '”' + (k && k.stop ? ', stops at ' + centre(k.stop) + (k.stop.beacons ? ' to read them' : ' and studies there') + ', then goes on' : '') + (next ? ' to ' + next : '') + ', scans there, reads the next log and goes on. ' + (k && k.solo ? 'It tries the paths one after another until one leads home.' : 'Where a log leaves a choice, you decide.') + ' It takes the wormhole gate at TWAFFY if that is faster, asks before any flight of more than a day and comes home at the end. Footholds and prints on your vessel wait meanwhile.';
+    const l = k ? null : firstLog(sp), more = k ? await missed(sp, k, s.E.code) : []; if (!k && !l) return say('No log of the trail is known yet. The first one is at Sol, type “travel to Sol”.');
+    const names = k ? [] : namesIn(l.text, l.star), next = k ? k.next : names.length === 1 ? names[0].star : null, what = 'Your vessel follows the trail “' + TITLE + '”' + (k && k.stop ? ', stops at ' + centre(k.stop) + (k.stop.beacons ? ' to read them' : ' and studies there') + ', then goes on' : '') + (next ? ' to ' + next : '') + ', scans there, reads the next log and goes on. ' + (more.length ? 'Logs it has already name ' + more.map(x => x.star).join(' and ') + ', where it has not been for the trail yet. ' : '') + (k && k.solo ? 'It tries the paths one after another until one leads home.' : 'Where a log leaves a choice, you decide.') + ' It takes the wormhole gate at TWAFFY if that is faster, asks before any flight of more than a day and comes home at the end. Footholds and prints on your vessel wait meanwhile.';
     if (!ok) return { text: what, question: 'Follow it' };
     if (k) Object.assign(k, { finished: null, over: false, missing: false, far: null, anyway: false, ...again() }); else p.trail = { home: p.place || s.place, since: sp.now(), started: null, logs: [{ star: l.star, code: l.code, text: l.text, t: l.t }], next, choice: next ? null : names, open: [], ended: null, over: false, finished: null };
-    if (k && k.ended && !paths(k).length) { k.finished = sp.now(); sp.save(); return say('The trail is done already. Type “trail” to read the logs.'); }
+    if (k && k.ended && !(k.solo ? untried(k) : paths(k)).length) { k.finished = sp.now(); sp.save(); return say('The trail is done already. Type “trail” to read the logs.'); }
     sp.save(); return say(what + ' Now: ' + status() + '. Type “cancel trail” to come home.' + pausedNote);
   }
   return null;
