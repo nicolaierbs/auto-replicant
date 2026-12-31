@@ -17,6 +17,7 @@ import { travelToSol, nextStep as nextSolStep, away, busy as solWork, keeps as s
 import { goShopping, nextStep as nextShopStep, hired } from './shop.js';
 import { doJobs, loadJobs, jobsView, engaged } from './station-jobs.js';
 import { runTour, tourView } from './station-tour.js';
+import { settle } from './station-worlds.js';
 import { runSimulations, playRound, nextStep as nextSimStep } from './simulate.js';
 import { chartData } from './stars.js';
 import { defense } from './defense.js';
@@ -40,7 +41,7 @@ export { amounts };
 
 const MIN = 60000, CYCLE = 66000; // measured length of a mining cycle
 const YIELD = { scarce: 2, low: 3, moderate: 5, medium: 5, high: 7, rich: 9 }; // low, moderate, high measured; scarce and rich estimated
-const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, gather: true, maintain: true, guard: true, beacons: true, miners: true, recall: true, help: true, divert: true, reserve: true, observatory: true, vessels: true, footholds: false, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, footholds: [], nextFoothold: null, footholdQueue: [], noFoothold: [], sim: null, sol: null, solTrip: null, trail: null, minimum: { ...MINIMUM }, crew: null, quiet: {}, quietNow: [], recall: {}, noRecall: [], delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, observatories: [], watched: {}, divert: null, diverts: [], noDivert: [], tooLate: [], upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
+const EMPTY = { on: false, reason: '', place: null, replicant: null, prints: [], repairs: [], running: null, printer: {}, failures: 0, pinned: {}, totals: {}, tempo: null, finds: {}, salvage: null, transports: [], freight: {}, lastTransportId: 0, helpRequests: {}, scans: {}, auto: { explore: true, clearSites: true, dropSites: false, printSearchers: true, repairWorn: true, salvaging: true, fetch: true, supply: true, gather: true, maintain: true, guard: true, beacons: true, miners: true, recall: true, help: true, divert: true, reserve: true, observatory: true, vessels: true, footholds: false, worlds: true, awake: true }, clearing: {}, dropped: [], printPlace: null, onsite: null, departure: null, scouting: null, foothold: null, footholds: [], nextFoothold: null, footholdQueue: [], noFoothold: [], sim: null, sol: null, solTrip: null, trail: null, minimum: { ...MINIMUM }, crew: null, quiet: {}, quietNow: [], recall: {}, noRecall: [], noWorld: [], delivery: null, deliveries: [], assist: null, clone: null, hubMove: null, observatories: [], watched: {}, divert: null, diverts: [], noDivert: [], tooLate: [], upkeep: {}, remote: [], goalSince: 0, recs: {}, dismissed: [], log: [] };
 
 // --- Calculating ---
 // What is left in all open sites. If none is open, there is nothing to mine; without information about the place the amount stays unknown. The server gives percentages, the totals come from scan and search reports.
@@ -197,6 +198,7 @@ export class Planner {
     if (p.sim) await this.attempt('The simulations', 15000, () => runSimulations(this, s, now));
     if (p.tour) await this.attempt('The tour of the stations', 5 * MIN, () => runTour(this, s, now));
     if (p.jobs) await this.attempt('The station jobs', MIN, () => doJobs(this, s, now)); if (p.jobs) await this.attempt('The freighter of the station jobs', MIN, () => loadJobs(this, s, now)); // each on its own, the replicant doesn't wait for a freighter that has a problem
+    if (p.auto.worlds && p.tour && p.jobs && p.place) await this.attempt('Terraforming near a station', 5 * MIN, () => settle(this, s, now), 'auto terraforming');
     if ((p.auto.recall || Object.keys(p.recall || {}).length) && p.place) await this.attempt('Bringing spare drones home', 5 * MIN, () => recallDrones(this, s, now), 'auto recall'); // after everything that orders deliveries, because they come first. Switched off, it still lets go of those that were to leave
     if (orders(p).length) await this.attempt('The delivery', MIN, () => deliver(this, s, now));
     if (p.transports.length) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));

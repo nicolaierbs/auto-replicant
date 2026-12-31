@@ -22,6 +22,8 @@ const list = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) 
 // No other automation uses what belongs to it, and its pilot takes no other orders: the devices only listen to somebody on site
 export const joins = (p, d) => !!p.world && [...p.world.codes, ...p.world.parts, ...p.world.lifts, p.world.drone].includes(code(d));
 export const tends = (p, c) => !!p.world && p.world.who === c;
+// The regulator with everything it is made of, down to the Compute Cores of its Processing Array, one entry per device
+export function regulatorSet(s) { const made = t => [t, ...Object.entries((((s.L || {}).plans || []).find(b => b.device_type === t) || {}).components || {}).flatMap(([c, n]) => Array(n).fill(c).flatMap(made))]; return made(REGULATOR); }
 // Only an Autofactory can print them (guide)
 export const factoryOnly = t => isGear({ device_type: t });
 
@@ -112,12 +114,14 @@ async function steer(planner, s, now) {
   if (t.ticks % AGAIN === 0 && !u.ending) grow(planner, s, t.x, t.base);
 }
 function finish(planner, u, now) {
-  const p = planner.p; (p.worlds ||= []).push({ body: u.body, at: now, ticks: u.run.ticks, name: u.name, since: u.since, x: u.x }); u.ending = true; delete u.held; delete u.rests; planner.sp.save(); planner.decision(u.body + ' is terraformed: everything suits humans, and the Atmospheric Regulator holds it', 'You ordered it');
+  const p = planner.p; (p.worlds ||= []).push({ body: u.body, at: now, ticks: u.run.ticks, name: u.name, since: u.since, x: u.x }); u.ending = true; delete u.held; delete u.rests; planner.sp.save(); planner.decision(u.body + ' is terraformed: everything suits humans, and the Atmospheric Regulator holds it', u.auto ? 'The tour of the stations had the time for it' : 'You ordered it');
 }
 // More devices, as long as they make it faster and leave enough in stock
 function grow(planner, s, x, base) {
   const u = planner.p.world, add = {}, gear = [...s.devices, ...s.remote].filter(d => u.codes.includes(code(d))), have = counted(gear.map(d => d.device_type)), range = sea(u, x, gear); let t; const open = () => Object.fromEntries(Object.entries(u.kit).map(([k, n]) => [k, n - (have[k] || 0)]).filter(([, n]) => n > 0));
-  while ((t = extra(x, range, u.kit, { base, costs: s.costs, stock: s.stock, open: open() }))) { u.kit[t] = (u.kit[t] || 0) + 1; add[t] = (add[t] || 0) + 1; }
+  // What the regulator still takes stays out of it, otherwise the planet would be right and nothing could end it (Volatiles are scarce)
+  const set = gear.some(isRegulator) ? [] : regulatorSet(s); for (const d of [...s.devices, ...s.remote]) if (u.parts.includes(code(d)) && set.includes(d.device_type)) set.splice(set.indexOf(d.device_type), 1); const held = set.every(t => s.costs[t]) ? set : [], stock = Object.fromEntries(M.RES.map(r => [r, Math.max(0, (s.stock[r] || 0) - held.reduce((a, t) => a + (s.costs[t][r] || 0), 0))]));
+  while ((t = extra(x, range, u.kit, { base, costs: s.costs, stock, open: open() }))) { u.kit[t] = (u.kit[t] || 0) + 1; add[t] = (add[t] || 0) + 1; }
   if (sum(add)) { planner.sp.save(); planner.decision(u.body + ' gets ' + kinds(add) + (u.run ? ' more' : ' on top of the devices every planet needs'), 'That makes what takes longest there faster, and enough stays in stock'); } return add;
 }
 
@@ -137,16 +141,17 @@ export async function terraform(planner, s, now) {
   if (!n.acts.length || now - (planner.movedAt.world || 0) < 9000) return; planner.movedAt.world = now;
   for (const [path, b, text] of n.acts) {
     const k = keyOf(path, b), turned = r => { if (b.command === 'compact' || b.command === 'unfurl') { (u.folds ||= {})[path.split('/')[2]] = { form: b.command === 'compact' ? 'compact' : 'open', until: Date.parse((r || {}).completes_at) || now + MIN }; planner.note(text[0].toUpperCase() + text.slice(1)); } };
-    try { turned(await sp.act('POST', path, b, 'You ordered the terraforming of ' + u.body)); if (b.destination) planner.note(text); if (u.stumbled) delete u.stumbled[k]; }
+    try { turned(await sp.act('POST', path, b, (u.auto ? 'The tour of the stations has the time for the terraforming of ' : 'You ordered the terraforming of ') + u.body)); if (b.destination) planner.note(text); if (u.stumbled) delete u.stumbled[k]; }
     catch (err) { sp.expire(['devices', 'replicant']); if (gone(err)) { const c = (u.stumbled ||= {}); c[k] = (c[k] || 0) + 1; if (c[k] >= TRIES) { delete c[k]; (u.rests ||= []).push(k); u.held = 'The server refused “' + text + '”: ' + short(err.message) + '.'; planner.decision('One step of the terraforming does not work. ' + u.held, 'It was refused ' + TRIES + ' times'); } sp.save(); } throw err; }
   }
   sp.expire(['devices', 'replicant']); sp.save();
 }
 
 export function callOff(p) {
-  const u = p.world, s = u.lifts.length; for (const c of [...u.codes, ...u.parts]) delete p.pinned[c]; if (!s) { p.world = null; return 'The terraforming is called off. What is printed stays where it is.'; }
+  const u = p.world, s = u.lifts.length; if (u.auto) p.noWorld = [...new Set([...(p.noWorld || []), u.star])]; for (const c of [...u.codes, ...u.parts]) delete p.pinned[c]; if (!s) { p.world = null; return 'The terraforming is called off. What is printed stays where it is.'; }
   u.ending = true; delete u.held; delete u.rests; return 'The terraforming is called off. Its carriers come home, what is at ' + u.body + ' stays there.';
 }
+export const newWorld = (p, s, e, body, now) => ({ who: e.code, name: e.rep.name, body, star: M.starOf(body), home: p.place || s.place, range: structuredClone(HUMANS), kit: { ...BASIC }, codes: [], parts: [], lifts: [], drone: null, x: null, since: now });
 // For the dashboard and the prompt box, from memory only
 export const view = (p, s, sp) => ({ ...nextStep(p, s, recipeOf(sp), sp.now()), body: p.world.body, name: p.world.name });
 export const status = (p, s, sp, clock) => { const u = p.world, n = view(p, s, sp); return 'Terraforming of ' + u.body + ', steered by ' + u.name + '. Now: ' + n.text.replace(/^next: /, 'next, ') + (n.until ? ' until ' + clock(n.until) : '') + '.' + (u.x ? ' Measured before it began: ' + words(u.x) + '.' : '') + ' Devices: ' + kinds(u.kit) + '.' + (u.tick ? ' The planet changes every ' + Math.max(1, Math.round(u.tick / MIN)) + ' min.' : ''); };
@@ -155,12 +160,12 @@ export const status = (p, s, sp, clock) => { const u = p.world, n = view(p, s, s
 export async function worldCommand(text, { sp, planner, s, who, ok, pausedNote, clock }) {
   const p = planner.p, t = text.replace(/[.!?]+$/, ''), k = t.toLowerCase(), m = t.match(/^terraform (?:the (?:planet|moon|world) )?([A-Z]+-\d+(?:-\d+)?)(?: for (?:the )?humans)?$/i);
   if (/^(?:the |my |show )?terraforming$/.test(k)) return { text: p.world ? status(p, s, sp, clock) : 'No terraforming is ordered. “NAME: terraform PLANET” orders one.' + ((p.worlds || []).length ? ' Done: ' + list(p.worlds.map(w => w.body)) + '.' : '') };
-  if (/^(?:cancel|stop|end) (?:the |my )?terraforming$/.test(k)) { if (!p.world) return { text: 'No terraforming is ordered.' }; const r = callOff(p); sp.save(); return { text: r }; }
+  if (/^(?:cancel|stop|end) (?:the |my )?terraforming$/.test(k)) { if (!p.world) return { text: 'No terraforming is ordered.' }; const u = p.world, r = callOff(p) + (u.auto ? ' The tour of the stations orders no other one at ' + u.star + ', until “auto terraforming on”.' : ''); sp.save(); return { text: r }; }
   if (/^(?:go on|continue|resume)(?: with)?(?: the)? terraforming$/.test(k)) { if (!p.world) return { text: 'No terraforming is ordered.' }; delete p.world.held; delete p.world.rests; delete p.world.stumbled; p.world.no = {}; sp.save(); return { text: status(p, s, sp, clock) }; }
   if (!m) return null; if (p.world) return { text: status(p, s, sp, clock) }; const body = m[1].toUpperCase(), star = M.starOf(body), lack = Object.keys(BASIC).filter(x => !s.costs[x]); if (lack.length) return { text: 'You don’t know the blueprint of ' + list(lack.map(M.typeName)) + ' yet. “Terraforming Training” unlocks them, type “run Terraforming Training”.' };
   const b = await sp.get('/locations/' + body).catch(() => null), q = (b || {}).planet || (b || {}).moon; if (!q) return { text: 'I don’t know the planet or moon “' + body + '”.' }; if (/gas|giant/i.test(q.type || '')) return { text: body + ' is a gas giant, nobody can live there.' }; const x = conditions(q); if (x && inside(x, HUMANS).length === 7) return { text: body + ' suits humans already: ' + words(x) + '.' };
   const pilots = s.all.filter(e => e !== s.E && e.host && /_vessel$/.test(e.host.device_type)), e = who && who !== s.E ? who : pilots.find(e => M.starOf(e.rep.location) === star); if (!e || !pilots.includes(e)) return { text: 'Who steers it on site? Nothing reaches ' + star + ' from home, so another replicant with a vessel has to be there: “NAME: terraform ' + body + '”.' };
   if ([p.quest, p.shop, p.gift].some(o => (o || {}).who === e.code)) return { text: e.rep.name + ' has another order that takes its vessel far away.' };
   const what = (x ? '' : 'A Survey Drone flies to ' + body + ' and measures it. ') + 'Meanwhile the base prints ' + kinds(BASIC) + ', then whatever else the planet needs, and a Surge Carrier to bring them. ' + e.rep.name + ' steers them on site until everything suits humans, and stays there that long. The devices stay at ' + body + '.' + (s.costs.processing_array ? '' : ' The Atmospheric Regulator at the end needs a Processing Array, and nobody knows its blueprint yet.'); if (!ok) return { text: what, question: 'Terraform it' };
-  p.world = { who: e.code, name: e.rep.name, body, star, home: p.place || s.place, range: structuredClone(HUMANS), kit: { ...BASIC }, codes: [], parts: [], lifts: [], drone: null, x: null, since: sp.now() }; sp.save(); return { text: what + ' Type “terraforming” to follow it, “cancel terraforming” to call it off.' + (p.on ? '' : pausedNote) };
+  p.world = newWorld(p, s, e, body, sp.now()); sp.save(); return { text: what + ' Type “terraforming” to follow it, “cancel terraforming” to call it off.' + (p.on ? '' : pausedNote) };
 }

@@ -3,6 +3,7 @@
 // Each stop is an ordinary order “do station jobs at …” (p.jobs), this file only picks the next one (p.tour).
 import * as M from './dashboard/model.js';
 import { stations, stopAt, nextStep, goOn } from './station-jobs.js';
+import { nearText } from './station-worlds.js';
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, AGAIN = 6 * HOUR, STUCK = 8 * HOUR, PAUSE = 3 * DAY;
 const code = d => d.device_code, jobs = n => n + (n === 1 ? ' job' : ' jobs'), list = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l.join(''), plain = t => t.replace(/ Station$/, '');
@@ -19,7 +20,7 @@ export const bound = (p, s, c) => { const w = p.world; return w && w.who === c &
 export async function runTour(planner, s, now) {
   const p = planner.p, t = p.tour, sp = planner.sp; if (!t) return; const e = s.all.find(x => x.code === t.who); if (!e) return; t.name = e.rep.name; const star = bound(p, s, t.who), u = p.jobs;
   if (u) {
-    if (!u.tour || u.ending) return; if (u.bound && !star && !u.job && !u.freight) { p.jobs = null; sp.save(); return; } // it may leave, and the jobs elsewhere bring more
+    if (!u.tour || u.ending) return; if (u.bound && !star && !u.extra) delete u.bound; if (u.bound && !star && !u.job && !u.freight) { p.jobs = null; sp.save(); return; } // it may leave, and the jobs elsewhere bring more
     const n = nextStep(p, s, now); if (u.job) delete u.idle;
     if (n.held) { if (now - (u.heldAt ??= now) >= AGAIN) { delete u.heldAt; goOn(planner); planner.decision('The jobs at ' + u.station + ' are looked at anew', 'They stood still for six hours, and the tour is to go on'); } } else delete u.heldAt;
     if (n.none && !u.bound && now - (u.idle ??= now) >= STUCK) { t.rest[u.slug] = now + PAUSE; u.ending = true; sp.save(); planner.decision('The tour leaves ' + u.station + ' for three days', 'No job there could be done for eight hours'); } return;
@@ -36,7 +37,7 @@ export async function runTour(planner, s, now) {
 }
 
 const left = t => (t.board || []).filter(x => x.lacks > 0 && !t.skip.includes(x.slug)).sort((a, b) => a.lacks - b.lacks), leads = t => (t.board || []).filter(x => x.mine && !x.lacks).length;
-export const tourView = p => { const t = p.tour, l = left(t); return { name: t.name, leads: leads(t), of: (t.board || []).length, lacks: l.reduce((a, x) => a + x.lacks, 0), mine: (t.sum || {}).mine || 0, best: (t.sum || {}).best || 0, text: p.jobs ? 'now at ' + p.jobs.station : t.text || 'picks the next station' }; };
+export const tourView = p => { const t = p.tour, l = left(t); return { name: t.name, leads: leads(t), of: (t.board || []).length, lacks: l.reduce((a, x) => a + x.lacks, 0), mine: (t.sum || {}).mine || 0, best: (t.sum || {}).best || 0, text: p.jobs ? 'now at ' + p.jobs.station + nearText(p) : t.text || 'picks the next station' }; };
 export function tourStatus(p) {
   const t = p.tour, v = tourView(p), l = left(t); if (!t.board) return 'Tour of the colony stations by ' + t.name + ': ' + v.text + '.';
   return 'Tour of the colony stations by ' + t.name + ': ' + v.text + '. When it last looked, your replicants led ' + v.leads + ' of ' + v.of + ' stations. ' + (l.length ? 'Missing until the lead: ' + l.map(x => plain(x.name) + ' ' + x.lacks).join(', ') + '. ' : '') + 'In all, your best helper has done ' + jobs(v.mine) + ', the best other ' + v.best + '.' + (l.length ? ' The stations allow about one job a day in the long run, so the rest takes about ' + v.lacks + ' days.' : '');
