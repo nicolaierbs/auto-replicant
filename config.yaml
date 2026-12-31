@@ -1,7 +1,7 @@
 # The Control Room as an app (add-on) in Home Assistant, see DOCS.md.
 # Home Assistant only offers an update once the version here is higher than before.
 name: Control Room
-version: "1.11.1"
+version: "1.12.0"
 slug: control_room
 description: Dashboard and automatic plan for one account at replicant.space
 url: https://github.com/nicolaierbs/auto-replicant
@@ -16,6 +16,9 @@ watchdog: tcp://[HOST]:[PORT:8099]
 map:
   - type: share
     read_only: true
+  # The mailbox lies in the app's own config folder, /config in here and /addon_configs/… for the SSH app
+  - type: addon_config
+    read_only: false
 options:
   api_key: null
 schema:

@@ -15,11 +15,14 @@ WORKDIR /app
 COPY LICENSE package.json *.js ./
 COPY dashboard ./dashboard
 # /data belongs to this app alone and is part of its backups. Only the address of Home Assistant's login gets in.
+# Letters for the mailbox may come from user 1000, who signs in over SSH.
 # The memory is saved once a minute instead of every few seconds, which is kinder to an SD card.
 ENV CONTROL_ROOM_DATA=/data \
     CONTROL_ROOM_IMPORT=/share/control-room \
     CONTROL_ROOM_INGRESS=172.30.32.2 \
     CONTROL_ROOM_PORT=8099 \
     CONTROL_ROOM_HOME=home-assistant \
-    CONTROL_ROOM_SAVE_SECONDS=60
+    CONTROL_ROOM_SAVE_SECONDS=60 \
+    CONTROL_ROOM_MAILBOX=/config \
+    CONTROL_ROOM_MAILBOX_USER=1000
 CMD ["node", "control.js", "serve"]
