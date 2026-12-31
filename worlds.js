@@ -1,7 +1,7 @@
 // The Terraforming tab: how the planet is doing that gets made fit for humans, and the ones that are done. From memory alone, the server is not asked for it.
 import * as M from './dashboard/model.js';
 import { ATTRIBUTES, HUMANS, TOOLS, inside, isGear, isMonitor, isRegulator } from './terraform-player.js';
-import { shape, view } from './terraform.js';
+import { finished, shape, view } from './terraform.js';
 
 const KEYS = Object.keys(ATTRIBUTES), KEEPER = 'maintenance_drone', code = d => d.device_code, time = d => Date.parse((d.travel || {}).final_arrives_at || (d.travel || {}).arrives_at) || null, goal = d => (d.travel || {}).final_destination || (d.travel || {}).destination || null;
 const kinds = l => Object.entries(l.reduce((o, d) => ({ ...o, [d.device_type]: (o[d.device_type] || 0) + 1 }), {})).map(([type, n]) => ({ type, n }));
@@ -22,19 +22,19 @@ function crew(gear, run) {
 }
 // What is done and what is still to come, each { text, done, now, until }. That everything was right once is done, how it is now show the readings.
 const until = (d, carrier) => d && (time(d) || (carrier && time(carrier))) || null;
-function steps(u, regulator, carrier, now) {
+function steps(u, regulator, carrier, now, over) {
   const there = regulator && regulator.location === u.body && !regulator.travel && !regulator.attached_to_device_code, form = there ? shape(u, regulator, now) : null, open = there && form !== 'compact' && form !== 'changing', on = open && !!((u.run || {}).on || {})[code(regulator)], fold = regulator ? (u.folds || {})[code(regulator)] || {} : {};
-  const l = [['Planet measured', !!u.x], ['Devices at work', !!(u.run && u.run.ticks)], ['Suits humans', !!u.right], ['Regulator printed', !!regulator], ['Regulator on site', !!there, until(regulator, carrier)], ['Regulator unfolded', !!open, there && fold.until > now ? fold.until : null], ['Locked for good', on && !!u.ending]], next = l.findIndex(x => !x[1]);
+  const l = [['Planet measured', !!u.x], ['Devices at work', !!(u.run && u.run.ticks)], ['Suits humans', !!u.right], ['Regulator printed', !!regulator], ['Regulator on site', !!there, until(regulator, carrier)], ['Regulator unfolded', !!open, there && fold.until > now ? fold.until : null], ['Locked for good', on && !!u.ending]].map(x => over ? [x[0], true] : x), next = l.findIndex(x => !x[1]);
   return l.map(([text, done, at], i) => ({ text, done, now: i === next, until: !done && at ? at : null }));
 }
 function one(w, p, s, sp, now) {
-  const u = p.world && p.world.body === w.body ? p.world : null, known = (sp.d.terraform || {})[w.body] || {}, r = known.payload || {}, a = r.attributes || {}, fleet = [...s.devices, ...s.remote], here = d => d.location === w.body && !d.travel && !d.attached_to_device_code && !d.stowed_in_device_code, before = (u || w).x || null, course = (known.course || {}).points || [], ranges = u ? u.range : HUMANS;
+  const u = p.world && p.world.body === w.body ? p.world : null, over = u && finished(p), known = (sp.d.terraform || {})[w.body] || {}, r = known.payload || {}, a = r.attributes || {}, fleet = [...s.devices, ...s.remote], here = d => (d.location === w.body || ((over || !u) && d.location === M.starOf(w.body) && d.status === 'out_of_range')) && !d.travel && !d.attached_to_device_code && !d.stowed_in_device_code, before = (u || w).x || null, course = (known.course || {}).points || [], ranges = u ? u.range : HUMANS;
   const gear = fleet.filter(d => isGear(d) && here(d)), regulator = u ? fleet.find(d => u.codes.includes(code(d)) && isRegulator(d)) : null, planet = ((sp.d.responses['/locations/' + w.body] || {}).data || {}), q = planet.planet || planet.moon || {}, tick = u ? u.tick || null : null, all = known.t || before ? KEYS.map((k, i) => reading(k, i, { now: a, ranges, before, course, tick, flood: u && u.flood })) : [];
   const n = u ? view(p, s, sp) : null, on = c => fleet.filter(d => d.attached_to_device_code === c || d.stowed_in_device_code === c), lifts = u ? u.lifts.map(c => fleet.find(d => code(d) === c)).filter(Boolean) : [];
   return {
-    body: w.body, star: M.starOf(w.body), by: (u || w).name || null, since: (u || w).since || null, done: u ? null : w.at || null, held: !!(u && u.held), ending: !!(u && u.ending), text: n ? n.text : null, until: n ? n.until || null : null, type: q.type || null, gravity: q.surface_gravity ?? null, moons: Array.isArray(planet.moons) ? planet.moons.length : null,
+    body: w.body, star: M.starOf(w.body), by: (u || w).name || null, since: (u || w).since || null, done: u ? (over || {}).at || null : w.at || null, held: !!(u && u.held), ending: !!(u && u.ending), text: n ? n.text : null, until: n ? n.until || null : null, type: q.type || null, gravity: q.surface_gravity ?? null, moons: Array.isArray(planet.moons) ? planet.moons.length : null,
     ticks: u ? (u.run || {}).ticks || 0 : w.ticks || 0, tick, seen: known.t || null, right: all.filter(x => x.right).length, readings: all, course, warnings: (r.warnings || []).filter(x => typeof x === 'string').slice(0, 6), anomaly: r.anomaly && r.anomaly.label ? { label: String(r.anomaly.label), severity: r.anomaly.severity || null, ahead: r.anomaly.ticks_until ?? null } : null,
-    steps: u ? steps(u, regulator, regulator && lifts.find(d => [regulator.attached_to_device_code, regulator.stowed_in_device_code].includes(code(d))), now) : [], crew: crew(gear, u && u.run), keepers: fleet.filter(d => d.device_type === KEEPER && M.starOf(d.location) === M.starOf(w.body)).length, watched: gear.some(isMonitor),
+    steps: u ? steps(u, regulator, regulator && lifts.find(d => [regulator.attached_to_device_code, regulator.stowed_in_device_code].includes(code(d))), now, !!over) : [], crew: crew(gear, u && u.run), keepers: fleet.filter(d => d.device_type === KEEPER && M.starOf(d.location) === M.starOf(w.body)).length, watched: gear.some(isMonitor),
     lifts: lifts.map(d => ({ code: code(d), type: d.device_type, at: d.location || null, to: goal(d), until: time(d), load: kinds(on(code(d))) }))
   };
 }

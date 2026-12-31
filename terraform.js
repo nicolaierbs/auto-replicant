@@ -86,7 +86,7 @@ export function nextStep(p, s, recipe = {}, now = Date.now()) {
   const here = M.starOf(e.rep.location) === u.star && !e.rep.travel, sent = [...lifts, ...(u.ending ? [] : [...gear, drone])].filter(d => d && M.starOf(goal(d) || d.location) === u.star), blind = sent.length && !here && !sent.some(d => there(d) && reach(d));
   if (blind) { const other = (p.jobs || {}).who === u.who || (p.sim || {}).who === u.who || (p.departures || {})[u.who]; if (e.rep.travel || other) say.push('waits until ' + e.rep.name + ' is at ' + u.star); else out.acts.push(['/replicants/' + u.who + '/travel', { destination: u.body }, e.rep.name + ' flies to ' + u.body]); }
   const flight = lifts.filter(d => d.travel).sort((a, b) => due(a) - due(b))[0]; if (flight) { say.unshift(name(flight) + ' is on its way ' + (M.starOf(goal(flight)) === u.star ? 'to ' + u.body : 'home')); out.until = due(flight); }
-  if (u.ending && !lifts.length) return { text: 'is over', finished: true }; if (u.run && u.run.text) say.unshift(u.run.text); else if (u.x && gear.some(d => d.location === u.body && loose(d))) say.unshift('waits for the first report about ' + u.body);
+  if (u.ending && !lifts.length) return { text: 'is over', finished: true }; if (finished(p)) say.unshift(u.body + ' is terraformed'); else if (u.run && u.run.text) say.unshift(u.run.text); else if (u.x && gear.some(d => d.location === u.body && loose(d))) say.unshift('waits for the first report about ' + u.body);
   out.acts = out.acts.filter(([path, b]) => !rests.includes(keyOf(path, b)) && !(alone && path.startsWith('/replicants/'))).slice(0, BATCH); if (u.held && !u.ending) return { ...out, text: (alone ? 'its replicant is not sent anywhere. ' : 'one step does not work. ') + u.held + ' Everything else goes on. Type “go on with the terraforming” ' + (alone ? 'to change that' : 'to try it again'), held: true }; out.text = [out.acts.length ? 'next: ' + out.acts[0][2] : '', ...say].filter(Boolean).slice(0, 3).join('; ') || 'waits'; return out;
 }
 
@@ -147,6 +147,8 @@ export async function terraform(planner, s, now) {
   sp.expire(['devices', 'replicant']); sp.save();
 }
 
+// Finished, and only its carriers are still on the way home. The replicant has left by then, so nothing at the planet reports any more.
+export const finished = p => (p.world && p.world.ending && (p.worlds || []).find(w => w.body === p.world.body && w.since === p.world.since)) || null;
 export function callOff(p) {
   const u = p.world, s = u.lifts.length; if (u.auto) p.noWorld = [...new Set([...(p.noWorld || []), u.star])]; for (const c of [...u.codes, ...u.parts]) delete p.pinned[c]; if (!s) { p.world = null; return 'The terraforming is called off. What is printed stays where it is.'; }
   u.ending = true; delete u.held; delete u.rests; return 'The terraforming is called off. Its carriers come home, what is at ' + u.body + ' stays there.';
@@ -154,7 +156,7 @@ export function callOff(p) {
 export const newWorld = (p, s, e, body, now) => ({ who: e.code, name: e.rep.name, body, star: M.starOf(body), home: p.place || s.place, range: structuredClone(HUMANS), kit: { ...BASIC }, codes: [], parts: [], lifts: [], drone: null, x: null, since: now });
 // For the dashboard and the prompt box, from memory only
 export const view = (p, s, sp) => ({ ...nextStep(p, s, recipeOf(sp), sp.now()), body: p.world.body, name: p.world.name });
-export const status = (p, s, sp, clock) => { const u = p.world, n = view(p, s, sp); return 'Terraforming of ' + u.body + ', steered by ' + u.name + '. Now: ' + n.text.replace(/^next: /, 'next, ') + (n.until ? ' until ' + clock(n.until) : '') + '.' + (u.x ? ' Measured before it began: ' + words(u.x) + '.' : '') + ' Devices: ' + kinds(u.kit) + '.' + (u.tick ? ' The planet changes every ' + Math.max(1, Math.round(u.tick / MIN)) + ' min.' : ''); };
+export const status = (p, s, sp, clock) => { const u = p.world, n = view(p, s, sp); if (finished(p)) return n.text.replace('; ', ', and the Atmospheric Regulator holds it. ') + (n.until ? ' until ' + clock(n.until) : '') + '.'; return 'Terraforming of ' + u.body + ', steered by ' + u.name + '. Now: ' + n.text.replace(/^next: /, 'next, ') + (n.until ? ' until ' + clock(n.until) : '') + '.' + (u.x ? ' Measured before it began: ' + words(u.x) + '.' : '') + ' Devices: ' + kinds(u.kit) + '.' + (u.tick ? ' The planet changes every ' + Math.max(1, Math.round(u.tick / MIN)) + ' min.' : ''); };
 
 // What the prompt box understands about it. null: the text is about something else.
 export async function worldCommand(text, { sp, planner, s, who, ok, pausedNote, clock }) {
