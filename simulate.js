@@ -12,6 +12,9 @@ export const PLACE = 'MIRFAKA-OBJ-1', CORE = 'compute_core';
 export const SCENARIOS = { mining_rush: ['Mining Rush', 1], resource_hunter: ['Resource Hunter', 1], hunter_gatherer: ['Hunter Gatherer', 1], mining_sprint: ['Mining Sprint', 2], terraforming_training_1: ['Terraforming Training', 0] }; // entry cost in Compute Cores (guide), the short ones first, and the training last. What the interface asks for counts.
 const body = (a, now) => ({ scanned: !!(a.planet || a.moon || {}).scanned, seen: now, sites: (a.resource_sites || []).filter(x => x.site_type === 'salvage' || /-SAL-/.test(x.designation)).map(x => ({ id: x.designation, name: x.name, pct: x.resources_remaining_pct || {} })) });
 const TRIES = 3, MIN = 60000, PLACES = 12000, WRECK = 20000, code = d => d.device_code, plain = t => /^[\w-]{1,60}$/.test(t || ''), short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n), upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+// What a replicant plays that has yet to be copied stands with the order for the copy (p.clone.sim) and becomes an order of its own as soon as it is there (replicate.js)
+export const namesOf = l => l.map(c => (SCENARIOS[c] || [M.typeName(c)])[0]).join(', '), playsNext = p => p.clone && p.clone.sim ? ', then it plays ' + namesOf(p.clone.sim) : '';
+export const newSim = (who, name, list, home, now) => ({ who, name, home, list, since: now, site: null, offers: null, run: null, done: [], logs: [] });
 const goal = x => (x.travel || {}).final_destination || (x.travel || {}).destination || x.location, cores = n => n + (n === 1 ? ' Compute Core' : ' Compute Cores'), gone = e => e.status >= 400 && e.status < 500 && e.status !== 429;
 export const title = (u, c) => (((u.offers || []).find(o => o.code === c) || {}).name) || (SCENARIOS[c] || [M.typeName(c)])[0];
 const price = (u, c) => ((u.offers || []).find(o => o.code === c) || { n: (SCENARIOS[c] || [0, 1])[1] }).n, clock = s => s < 5400 ? Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s' : Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min';
@@ -40,6 +43,7 @@ export function nextStep(p, s, now) {
     if (lacks > 0) {
       const d = mine.find(d => d.location === at && !d.travel && !d.stowed_in_device_code && !d.delivery && /^(idle|inactive|deployed)$/.test(d.status || 'idle'));
       if (d) return d.replicant_code !== u.who && !(u.kept || []).includes(code(d)) ? order(d, { command: 'change_owner', target: u.who }, 'hand a Compute Core over to ' + who) : order(d, { command: 'stow', target: ship }, 'take Compute Core ' + (aboard.length + 1) + ' of ' + want + ' aboard');
+      if (u.home && at !== u.home) return other ? { text: 'comes after the other order of ' + who } : fly(u.home); // copied at the System Hub, for example: the Compute Cores and the materials for them are at the base
       const coming = p.prints.filter(t => t === CORE).length + s.running.filter(x => x.type === CORE).length + s.printer.reduce((a, x) => a + x.waitingPrints.filter(t => t === CORE).length, 0);
       return { text: 'waits until ' + cores(lacks) + (lacks === 1 ? ' is' : ' are') + ' printed', ...(coming < lacks ? { print: lacks - coming } : {}) };
     }

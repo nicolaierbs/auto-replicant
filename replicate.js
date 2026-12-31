@@ -2,6 +2,7 @@
 // Both cannot be undone or are visible to others, so only on explicit order and exactly once. Then the order ends and the hub or vessel stays where it is.
 import * as M from './dashboard/model.js';
 import { shares, atBase } from './pilots.js';
+import { namesOf, newSim } from './simulate.js';
 
 const type = (d, t) => d.device_type === t, hostType = k => k.want || 'system_hub', empty = 'empty_replicant_matrix', VESSEL = 'heaven_vessel', isVessel = t => /^(heaven|cargo|racing)_vessel$/.test(t || '');
 // A spare vessel in another system, such as the one at Sol, and the matrix in it are there for the way back and do not count
@@ -51,7 +52,10 @@ export const readyToClone = (p, s) => !!p.clone && !!nextCopy(p, s).act;
 
 export async function replicate(planner, s, now) {
   const p = planner.p, k = p.clone; if (!k) return;
-  const finished = (name, code) => { p.clone = null; delete (p.grounded || {})[k.hub]; planner.decision('Replicated: ' + [name, code && '(' + code + ')'].filter(Boolean).join(' ') + ' now lives in ' + M.typeName(k.type) + ' ' + k.hub, 'You ordered it for when the matrix and the hub are ready'); };
+  const finished = (name, code) => {
+    p.clone = null; delete (p.grounded || {})[k.hub]; const plays = k.sim && !p.sim; if (plays) p.sim = newSim(code, name, k.sim, p.place || s.here, now); // at once, before another automation takes the vessel
+    planner.decision('Replicated: ' + [name, code && '(' + code + ')'].filter(Boolean).join(' ') + ' now lives in ' + M.typeName(k.type) + ' ' + k.hub + (plays ? ' and plays ' + namesOf(k.sim) + ' next' : ''), 'You ordered it for when the matrix and the hub are ready');
+  };
   // If the server's reply did not arrive, the new occupant shows that it worked
   const fresh = k.sent && s.all.find(e => e !== s.E && e.rep.hosted_device_code === k.hub); if (fresh) return finished(fresh.rep.name, fresh.code);
   const n = nextCopy(p, s); if (!n.act) return; const { source, hub, matrix } = n, sp = planner.sp, key = (matrix || hub).device_code;
@@ -60,6 +64,6 @@ export async function replicate(planner, s, now) {
   if (n.act === 'fly') { await act(hub, { command: 'travel', destination: n.goal }); planner.note(M.typeName(hub.device_type) + ' ' + hub.device_code + ' flies to ' + n.goal + (n.other && n.matrix ? ', where ' + n.other.rep.name + ' gets copied into it' : '')); return; }
   if (matrix.stowed_in_device_code !== hub.device_code) { await act(matrix, { command: 'stow', target: hub.device_code }); planner.note('Empty Replicant Matrix ' + matrix.device_code + ' is stowed in ' + M.typeName(hub.device_type) + ' ' + hub.device_code); return; }
   Object.assign(k, { hub: hub.device_code, type: hub.device_type, sent: now }); planner.sp.save();
-  try { const r = await act(source, { command: 'replicate', target: matrix.device_code }) || {}; finished(r.new_replicant_name || 'your new replicant', r.new_replicant_code); }
+  try { const r = await act(source, { command: 'replicate', target: matrix.device_code }) || {}; if (k.sim && !r.new_replicant_code) return; finished(r.new_replicant_name || 'your new replicant', r.new_replicant_code); }
   finally { planner.sp.expire(['account', 'devices', 'replicant']); } // after an error too, look again before another attempt
 }
