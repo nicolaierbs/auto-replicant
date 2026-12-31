@@ -76,3 +76,8 @@ test('the app holds every file the service needs, and nothing private', () => {
   assert.match(docker, new RegExp('CONTROL_ROOM_INGRESS=' + INGRESS.replaceAll('.', '\\.') + ' ')); assert.equal((docker.match(/CONTROL_ROOM_PORT=(\d+)/) || [])[1], (config.match(/ingress_port: (\d+)/) || [])[1]); assert.doesNotMatch(config, /^(ports|host_network|full_access|privileged|hassio_api):/m);
   for (const f of readdirSync('.').filter(f => f.endsWith('.js'))) for (const [, x] of readFileSync(f, 'utf8').matchAll(/from '\.\/([^']+)'/g)) assert.ok(statSync(x).isFile() && /^(dashboard\/)?[\w-]+\.js$/.test(x), f + ' needs ' + x);
 });
+
+test('a time without a zone means UTC, wherever the Control Room runs', async () => { // the waiting time of the station jobs, seen on 2026-12-31
+  const real = globalThis.fetch; globalThis.fetch = async () => new Response('{"next":"2026-12-31T11:31:44.751111","own":"2026-12-31T11:31:44Z","east":"2026-12-31T12:31:44+01:00","text":"at 2026-12-31T11:31:44 sharp","day":"2026-12-31"}');
+  try { assert.deepEqual(await createApi('key').get('/jobs'), { next: '2026-12-31T11:31:44.751111Z', own: '2026-12-31T11:31:44Z', east: '2026-12-31T12:31:44+01:00', text: 'at 2026-12-31T11:31:44 sharp', day: '2026-12-31' }); } finally { globalThis.fetch = real; }
+});

@@ -41,7 +41,7 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
     if (unread !== null && onUnread) onUnread(Number(unread));
     const text = await res.text();
     let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    try { data = text ? JSON.parse(path === '/stars' ? text : dated(text)) : null; } catch { /* not JSON */ }
     if (!res.ok) throw Object.assign(new ApiError(res.status, (data && (data.error || data.message || data.status)) || 'Error ' + res.status), { locked: !token && lockedOut(res.status, data) }, data && data.detail ? { detail: data.detail } : {});
     return data;
   }
@@ -98,6 +98,9 @@ export function createApi(token, { onUnread, base = BASE, headers = {} } = {}) {
   };
 }
 
+// The server means UTC, but the times of the station jobs come without a zone (seen on 2026-12-31), and the browser and Node would take those for local ones
+export const dated = text => text.replace(/"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)"/g, '"$1Z"');
+
 export function parseFrame(block) {
   let id = null; const data = [];
   for (const line of block.split('\n')) {
@@ -105,6 +108,6 @@ export function parseFrame(block) {
     else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
   }
   let obj = null;
-  if (data.length) try { obj = JSON.parse(data.join('\n')); if (id && !obj.id) obj.id = id; } catch { /* incomplete */ }
+  if (data.length) try { obj = JSON.parse(dated(data.join('\n'))); if (id && !obj.id) obj.id = id; } catch { /* incomplete */ }
   return { id, data: obj };
 }
