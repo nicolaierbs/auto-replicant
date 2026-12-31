@@ -9,7 +9,7 @@ import { runCommand } from '../commands.js';
 import { HUMANS } from '../terraform-player.js';
 
 const S = 'TESTA', B = S + '-BELT-1', ME = 'AAAA0001', SHIP = '5A1B0001', AF = 'AF000001', D1 = 'D0000001', iso = t => new Date(t).toISOString();
-const BLUEPRINTS = { bio_seeder: [933, { structural: 750, carbon: 200 }], mining_drone: [600, { structural: 100, conductive: 50 }], survey_drone: [300, { structural: 60, rares: 5 }], autofactory: [2400, { structural: 200, conductive: 100 }], heaven_vessel: [28800, { structural: 500, conductive: 300 }], empty_replicant_matrix: [14400, { structural: 50, conductive: 100 }] };
+const PARTS = { processing_array: { compute_core: 3 } }, BLUEPRINTS = { compute_core: [200, { conductive: 35 }], processing_array: [400, { conductive: 200 }], bio_seeder: [933, { structural: 750, carbon: 200 }], mining_drone: [600, { structural: 100, conductive: 50 }], survey_drone: [300, { structural: 60, rares: 5 }], autofactory: [2400, { structural: 200, conductive: 100 }], heaven_vessel: [28800, { structural: 500, conductive: 300 }], empty_replicant_matrix: [14400, { structural: 50, conductive: 100 }] };
 const PLENTY = { structural: 5000, conductive: 5000, silicates: 5000, carbon: 5000, volatiles: 5000, rares: 5000 };
 
 // Small game server with two printers: starts the first job of the queue once the material is enough, deducts it and reports the end
@@ -20,7 +20,7 @@ function world({ factory = true, supplies = PLENTY, status = 'idle' } = {}) {
   const dev = c => w.dev.find(x => x.device_code === c), sys = { system_scanned: true, star: { designation: S }, planets: [{ designation: S + '-1', type: 'dwarf', scanned: true }], asteroid_belt: { belts: [{ designation: B, resources: Object.fromEntries(Object.keys(PLENTY).map(r => [r, 'high'])) }] } };
   const get = async p => {
     if (p === '/accounts/me') return { name: 'T', timezone: 'UTC', replicants: [{ replicant_code: ME, current_star: S }] };
-    if (p === '/blueprints') return { blueprints: Object.entries(BLUEPRINTS).map(([device_type, [print_time, resources]]) => ({ device_type, print_time, resources })) };
+    if (p === '/blueprints') return { blueprints: Object.entries(BLUEPRINTS).map(([device_type, [print_time, resources]]) => ({ device_type, print_time, resources, components: PARTS[device_type] || {} })) };
     if (p.startsWith('/inventory')) return { locations: [{ location: B, items: { ...w.supplies } }] };
     if (p === '/tutorials') return { tutorials: [] };
     if (p === '/locations/' + S) return structuredClone(sys);
@@ -40,8 +40,9 @@ function world({ factory = true, supplies = PLENTY, status = 'idle' } = {}) {
   const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'printer-')), 'state.json'), () => w.t); sp.live = true; sp.d.goal = null;
   const planner = new Planner(sp); planner.p.auto = {};
   const server = () => { for (const x of w.dev.filter(q => q.print_queue)) {
-    if (x.printing && Date.parse(x.printing.completes_at) <= w.t) { w.finished.push([x.device_code, x.printing.device_type]); sp.applyEvent({ id: 'e' + ++w.nr, event: 'print.completed', category: 'print', device_code: x.device_code, created_at: iso(w.t), payload: { device_type: x.printing.device_type } }); x.printing = null; }
+    if (x.printing && Date.parse(x.printing.completes_at) <= w.t) { w.finished.push([x.device_code, x.printing.device_type]); sp.applyEvent({ id: 'e' + ++w.nr, event: 'print.completed', category: 'print', device_code: x.device_code, created_at: iso(w.t), payload: { device_type: x.printing.device_type } }); if (/compute_core|processing_array/.test(x.printing.device_type)) w.dev.push(d('C' + String(w.nr).padStart(7, '0'), x.printing.device_type)); x.printing = null; }
     const q = x.print_queue[0], k = q && BLUEPRINTS[q.device_type][1]; if (x.printing || !q || Object.keys(k).some(r => (w.supplies[r] || 0) < k[r])) continue;
+    const parts = Object.entries(PARTS[q.device_type] || {}).flatMap(([t, n]) => { const l = w.dev.filter(y => y.device_type === t).slice(0, n); return l.length < n ? [null] : l; }); if (parts.includes(null)) continue; w.dev = w.dev.filter(y => !parts.includes(y));
     for (const r in k) w.supplies[r] -= k[r]; x.print_queue.shift(); x.printing = { device_type: q.device_type, started_at: iso(w.t), completes_at: iso(w.t + BLUEPRINTS[q.device_type][0] * 1000) };
   } };
   const run = async (n, ms = 10000) => { for (let i = 0; i < n; i++) { w.t += ms; server(); for (const a of Object.values(sp.d.responses)) a.t = 0; await planner.tick(); } };
@@ -54,6 +55,11 @@ test('Autofactory first, the vessel helps with short prints, long ones wait for 
   await run(31); assert.deepEqual(orders().slice(2), ['Vessel mining_drone'], 'after the first short print the vessel takes the next short one, not the long one');
   await run(40); assert.equal(isPrinting(AF), 'heaven_vessel'); assert.deepEqual(planner.p.prints, []); await run(30, 1000000);
   assert.deepEqual(w.finished.map(x => x[1]).sort(), ['heaven_vessel', 'mining_drone', 'mining_drone', 'survey_drone'], 'everything exactly once'); assert.equal(orders().length, 4);
+});
+test('components are printed first, and a print that lacks them blocks no Autofactory', async () => {
+  const { w, planner, tell, run, orders } = world(); w.dev.push({ device_code: 'C0000000', device_type: 'compute_core', status: 'idle', location: B, features: [] }); await tell('print processing array'); await run(1); assert.deepEqual(orders(), []); assert.equal((await planner.snapshot()).prints[0].status, 'waits for 2 Compute Cores');
+  await run(9); assert.deepEqual(orders().map(x => x.split(' ')[1]), ['compute_core', 'compute_core'], 'one is there already'); await run(100); assert.deepEqual(w.finished.map(x => x[1]), ['compute_core', 'compute_core', 'processing_array']); assert.equal(w.dev.filter(d => d.device_type === 'compute_core').length, 0); assert.deepEqual(planner.p.prints, []);
+  const b = world(); Object.assign(b.planner.p, { on: true, place: B, prints: ['processing_array', 'mining_drone'] }); b.dev(AF).print_queue.push({ device_type: 'processing_array' }); await b.run(120); assert.deepEqual(b.w.finished.map(x => x[1]).sort(), ['compute_core', 'compute_core', 'compute_core', 'mining_drone', 'processing_array'], 'also when it lay there already, as in the game');
 });
 test('terraforming devices only go to an Autofactory, and the snapshot shows an order for a planet and a research trip', async () => {
   const { planner, sp, tell, run, orders } = world(); for (const t of ['bio seeder', 'bio seeder', 'survey drone']) await tell('print ' + t); await run(3); assert.deepEqual(orders(), ['Factory bio_seeder', 'Vessel survey_drone']); assert.deepEqual(planner.p.prints, ['bio_seeder']); assert.deepEqual((await planner.snapshot()).prints.map(x => x.where), ['Autofactory'], 'the schedule knows it too'); await run(40); assert.deepEqual(orders().slice(2), [], 'the vessel is free and leaves it alone');

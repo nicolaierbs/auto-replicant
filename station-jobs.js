@@ -148,17 +148,17 @@ export async function doJobs(planner, s, now) {
     const r = await sp.get('/jobs'), x = listOf(r).find(x => x.status === 'accepted' || !x.status), t = r.stats || {}, mine = Object.entries(((r.reputation || {})[u.slug] || {}).factions || {}); u.rep = Object.fromEntries(mine.map(([k, v]) => [k, v.reputation || 0])); u.stats = { next: t.next_available_at ? Date.parse(t.next_available_at) : null, window: t.jobs_in_window || 0, done: t.jobs_completed || 0 }; u.total = u.stats.done;
     if (x && x.station_slug === u.slug) return begin(planner, u, x, s, await stations(sp), known); // its contract, if the reply got lost
     if (x) { u.held = 'Another job is still open, “' + short(x.title, 60) + '” at ' + short(x.station_name, 40) + ', and only one at a time is allowed.'; planner.decision(u.held, 'The jobs at ' + u.station + ' wait for it'); }
-    const c = ((await sp.get('/stations/' + u.slug)).contributors || []).map(x => ({ n: x.jobs_completed || 0, mine: x.replicant_code === u.who, name: short(x.replicant_name, 40) })), own = (c.find(x => x.mine) || { n: 0 }).n, rest = c.filter(x => !x.mine); u.rank = { mine: own, best: Math.max(0, ...rest.map(x => x.n)), place: rest.filter(x => x.n > own).length + 1 }; sp.save(); return;
+    const c = ((await sp.get('/stations/' + u.slug)).contributors || []).map(x => ({ n: x.jobs_completed || 0, mine: s.all.some(e => e.code === x.replicant_code), name: short(x.replicant_name, 40) })), own = c.filter(x => x.mine).reduce((a, x) => a + x.n, 0), rest = c.filter(x => !x.mine); u.rank = { mine: own, best: Math.max(0, ...rest.map(x => x.n)), place: rest.filter(x => x.n > own).length + 1 }; sp.save(); return;
   }
   if (n.look) {
-    const posts = await stations(sp), l = listOf(await sp.get('/stations/' + u.slug + '/jobs')); u.board = []; u.looked = now;
+    const posts = await stations(sp), l = listOf(await sp.get('/stations/' + u.slug + '/jobs')); u.board = []; u.looked = now; for (const id in u.refused || {}) if (now - u.refused[id] >= HOUR) { delete u.no[id]; delete u.refused[id]; }
     for (const x of l) { let j = contract(u, x, posts, known); if (!j.goal.kind) { const more = await sp.get('/jobs/' + x.id).catch(() => null); if (more) j = contract(u, { ...x, ...more }, posts, known); } u.board.push(j); } // the text wasn't enough, the job itself may say more
     sp.save(); planner.decision(u.station + ' offers ' + (u.board.map(j => '“' + j.title + '” (' + goalText(j.goal) + ', ' + j.hours + ' h)').join(', ') || 'nothing'), 'You ordered the station jobs'); return;
   }
-  if (n.accept) {
+  if (n.accept) { // a refusal rests for an hour, because it may only have been the waiting time
     const j = n.accept, posts = await stations(sp); u.stats = null; sp.save(); // before the command: a lost reply shows at the next question
     try { const r = await sp.act('POST', '/jobs/' + j.id + '/accept', {}, 'You ordered the station jobs'); u.board = null; begin(planner, u, { id: j.id, title: j.title, tier: j.tier, faction: j.faction, deadline_hours: j.hours, rewards_summary: j.reward, ...(r.job || r) }, s, posts, known, j.goal); }
-    catch (err) { if (gone(err)) { (u.no ||= {})[j.id] = 'was refused'; planner.decision(u.station + ' refused “' + j.title + '”: ' + short(err.message, 160), 'The next one gets its turn'); sp.save(); return; } throw err; }
+    catch (err) { if (gone(err)) { (u.no ||= {})[j.id] = 'was refused (' + short(err.message, 80) + ')'; (u.refused ||= {})[j.id] = now; planner.decision(u.station + ' refused “' + j.title + '”: ' + short(err.message, 160), 'The next one gets its turn'); sp.save(); return; } throw err; }
     return;
   }
   if (n.complete) {

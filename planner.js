@@ -28,7 +28,7 @@ import { divert, nextDivert, asteroids, reachable, holds, pushes, watchAsteroids
 import { active as onTrail, underway, followTrail, nextStep as nextTrailStep } from './trail.js';
 import { deliver, nextDelivery, assignedDevices, boards, orders, toGoText, holds as isCarrier, keepsReady } from './delivery.js';
 import { hubs, learnUpkeep, upkeepStatus, maintain, upkeepTips } from './upkeep.js';
-import { runPrinters, crossOff, printer, limits, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
+import { runPrinters, lackingParts, crossOff, printer, limits, factorySoon, ongoing, ship, alreadyThere, frontIndex, choose, assignment } from './printer.js';
 import { contribute, things, nextStep as nextGiftStep } from './contribute.js';
 import { explore as goExploring, joins, view as questView } from './expedition.js';
 import { terraform, joins as terraforms, view as worldView } from './terraform.js';
@@ -144,7 +144,7 @@ export class Planner {
       .map(d => ({ code: d.device_code, r: d.mining ? d.mining.resource_type : null, pinned: !!(d.mining && p.pinned[d.device_code] === d.mining.resource_type) }));
     const bots = devices.filter(d => d.device_type === 'maintenance_drone' && d.location === here && !d.travel && !d.stowed_in_device_code && !d.delivery && !d.reserved && !(d.ami_directive || {}).name), bot = bots.find(d => d.device_code === (p.running || {}).bot) || bots.find(d => p.repairs.some(c => { const x = devices.find(q => q.device_code === c); return x && x !== d && x.location === here && may(d, x); })) || bots[0]; // a running repair belongs to its bot
     const running = ongoing(sight, ...all.map(e => e.rep)), dr = printer(devices, E.rep, here, place === here && E.isPrinting, others({ L, E, all }).filter(e => e.isPrinting && !e.rep.travel && e.rep.location === here));
-    return { now: this.sp.now(), L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
+    return { now: this.sp.now(), L, E, all, system, present, may, rep: E.rep, devices, remote: sight.filter(d => !devices.includes(d)), printer: dr, running, soon: dr.some(d => d.factory) ? null : factorySoon(running, this.sp.d.events, this.sp.now()), place, here, belt, placeInfo, yields, costs, duration, components: Object.fromEntries(L.plans.map(b => [b.device_type, Array.isArray(b.components) ? {} : b.components || {}])), drones, bot, stock: L.inv[here] || {}, incoming: incoming(p, here), rest: remainingAmounts(placeInfo, p.totals) };
   }
 
   async tick() {
@@ -357,9 +357,10 @@ export class Planner {
     const foreign = all.flatMap(d => { const ownOnes = p.prints.filter((_, i) => who[i] === d.code); return d.waitingPrints.filter(t => { const i = ownOnes.indexOf(t); if (i >= 0) ownOnes.splice(i, 1); return i < 0; }).map(type => ({ type, code: d.code })); }); // queued by hand
     const only = d => { const l = d.code === 'soon' ? null : limits(p, s, d); return l && (d.unit || mainFoothold(p) || factories.length) ? { only: l } : {}; }; // without an Autofactory everything waits for the vessel to come back
     const rows = [...foreign, ...p.prints.map((type, i) => ({ type, code: who[i] }))], v = forecast({ now, drones: s.drones, stock: s.stock, rest: s.rest, prints: rows, costs: s.costs, duration: s.duration, printer: all.map(d => ({ code: d.code, factory: d.factory, until: d.until, ...only(d), ...ongoing.find(x => x.code === d.code) })), yields: s.yields });
-    const prints = v.prints.map((d, i) => {
+    const lack = lackingParts(p, s), prints = v.prints.map((d, i) => {
+      const parts = Object.entries(lack[i - foreign.length] || {}).map(([t, n]) => n + ' ' + M.typeName(t) + (n === 1 ? '' : 's')).join(', ');
       const b = demand(v.prints.slice(0, i + 1).map(q => q.type), s.costs, s.stock), can = all.filter(x => choose(all, [x], s.duration[d.type] || 0, d.type)), code = d.code || (can.length === 1 ? can[0].code : null); // a name only if it is certain
-      return { ...d, code, where: where(code), status: rows[i].code ? 'waiting for resources' : p.on ? 'planned' : 'paused', ...(d.from ? {} : { reason: M.RES.some(r => b[r] > s.rest[r] + (s.incoming[r] || 0)) ? this.fetches(s) ? 'Waits for materials on the way from another star system' : 'Known sites hold too little' : M.RES.some(r => b[r] > s.rest[r]) ? 'Waits for materials on the way' : mainFoothold(p) && can.some(x => !x.factory) ? 'Once your vessel is back from ' + mainFoothold(p).star : 'More than 5 hours ahead' }) };
+      return { ...d, code, where: where(code), status: parts ? 'waits for ' + parts : rows[i].code ? 'waiting for resources' : p.on ? 'planned' : 'paused', ...(d.from ? {} : { reason: M.RES.some(r => b[r] > s.rest[r] + (s.incoming[r] || 0)) ? this.fetches(s) ? 'Waits for materials on the way from another star system' : 'Known sites hold too little' : M.RES.some(r => b[r] > s.rest[r]) ? 'Waits for materials on the way' : mainFoothold(p) && can.some(x => !x.factory) ? 'Once your vessel is back from ' + mainFoothold(p).star : 'More than 5 hours ahead' }) };
     });
     const there = this.onsiteView(s, now), botOff = s.bot ? now : [...ongoing, ...prints].filter(d => d.type === 'maintenance_drone').map(d => d.until)[0] || null;
     // The server reports the end of the running repair, the following ones are estimated from the measured pace

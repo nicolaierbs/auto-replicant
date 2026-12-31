@@ -9,7 +9,7 @@ import { plugged, mayPrint } from './simulate.js';
 import { setsOut as offToStation } from './station-jobs.js';
 import { setsOut as offToSite } from './contribute.js';
 import { setsOut as offExploring } from './expedition.js';
-import { factoryOnly } from './terraform.js';
+import { factoryOnly, REGULATOR } from './terraform.js';
 import { studies } from './study.js';
 
 const MIN = 60000, LONG = 3600; // seconds: longer prints would tie up the vessel for too long, it can neither fly nor do anything else meanwhile
@@ -64,9 +64,24 @@ export function crossOff(planner, s, now) {
     p.prints.splice(i, 1); m.sent = 0; m.order = null; planner.note('Printing ' + M.typeName(type) + own(d));
   }
 }
+// Components: devices a print uses up besides materials, five Compute Cores for a Processing Array. They have to lie at the base with nothing else to do. For each entry of the print list what it still lacks, { type: number }; the parts of a regulator are kept for it by the order.
+export function lackingParts(p, s) {
+  const at = s.devices.filter(d => d.location === s.here && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code), have = {}, kept = {}, parts = (p.world || {}).parts || [];
+  for (const d of at) { const t = d.device_type; if (parts.includes(d.device_code)) kept[t] = (kept[t] || 0) + 1; else if (/^(idle|inactive)?$/.test(d.status || '') && !d.delivery && !d.reserved && !d.kept && !d.busy && !d.stays && !p.pinned[d.device_code]) have[t] = (have[t] || 0) + 1; }
+  return p.prints.map(type => { const lack = {}; for (const [t, n] of Object.entries((s.components || {})[type] || {})) { let open = n; for (const from of type === REGULATOR ? [kept, have] : [have]) { const x = Math.min(open, from[t] || 0); if (x) { from[t] -= x; open -= x; } } if (open) lack[t] = open; } return lack; });
+}
+// What nobody is printing yet goes on the list right ahead of the print that needs it. Not at once, because a finished one takes a moment to show up.
+function addParts(planner, s, now) {
+  const p = planner.p, lack = lackingParts(p, s), since = planner.partsSince ||= {}, short = {}; for (const l of lack) for (const t in l) short[t] = (short[t] || 0) + l[t];
+  for (const t in since) if (!short[t]) delete since[t];
+  for (const t in short) {
+    const n = short[t] - p.prints.filter(x => x === t).length - s.running.filter(x => x.type === t).length; if (n <= 0 || !s.costs[t]) { delete since[t]; continue; } if (now - (since[t] ??= now) < MIN) continue;
+    const i = lackingParts(p, s).findIndex(l => l[t]), type = p.prints[i]; p.prints.splice(i, 0, ...Array(n).fill(t)); delete since[t]; planner.sp.save(); planner.decision(n + ' ' + M.typeName(t) + (n === 1 ? ' goes' : 's go') + ' on the print list', M.typeName(type) + ' is made of ' + (n === 1 ? 'it' : 'them'));
+  }
+}
 // One step: serve free printers in order
 export async function runPrinters(planner, s, now) {
-  crossOff(planner, s, now); const p = planner.p, all = s.printer, withNew = s.soon ? [...all, { factory: true }] : all;
+  crossOff(planner, s, now); addParts(planner, s, now); const p = planner.p, all = s.printer, withNew = s.soon ? [...all, { factory: true }] : all;
   // If something in an Autofactory only waits for material, it makes way for a print further up that has everything and finds no other free printer
   for (const d of all) {
     const lying = assignment(p, all, now), i = lying.indexOf(d.code); if (!d.factory || d.printJob || d.waitingPrints.length !== 1 || i < 1 || now < (planner.lock['Autofactory ' + d.code] || 0)) continue;
@@ -76,9 +91,9 @@ export async function runPrinters(planner, s, now) {
   const who = assignment(p, all, now), supplies = { ...s.stock }, lock = d => d.unit ? 'Printing on ' + d.name : 'Autofactory ' + d.code, only = new Map(all.map(d => [d, limits(p, s, d)]));
   const free = s.hold ? [] : all.filter(d => !d.printJob && !d.waitingPrints.length && !who.includes(d.code) && now - memo(p, d.code).sent > MIN && (!(d.factory || d.unit) || now >= (planner.lock[lock(d)] || 0)) && (!only.get(d) || only.get(d).length));
   // The order is the priority: what is further up keeps its material. Only the first one that has to wait is ordered ahead.
-  let waiting = false;
+  let waiting = false; const lack = lackingParts(p, s); // without its components a print would only block the Autofactory
   for (const [i, type] of [...p.prints].entries()) {
-    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) ? choose(withNew, free.filter(x => !only.get(x) || only.get(x).includes(type)), s.duration[type] || 0, type) : null;
+    const k = s.costs[type] || {}, missing = M.RES.some(r => (k[r] || 0) > (supplies[r] || 0)), d = !who[i] && !(missing && waiting) && !Object.keys(lack[i]).length ? choose(withNew, free.filter(x => !only.get(x) || only.get(x).includes(type)), s.duration[type] || 0, type) : null;
     for (const r of M.RES) supplies[r] = (supplies[r] || 0) - (k[r] || 0);
     if (!d || missing) waiting = true; if (!d) continue;
     free.splice(free.indexOf(d), 1); const m = memo(p, d.code); m.sent = now; m.order = type;
