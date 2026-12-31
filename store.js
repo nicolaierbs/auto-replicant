@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as M from './dashboard/model.js';
+import { longer } from './terraform-player.js';
 
 const MIN = 60000, HOUR = 60 * MIN;
 const DYNAMIC = ['account', 'replicant', 'devices', 'supplies', 'tutorial', 'messages'];
@@ -128,10 +129,10 @@ export class Store {
     const ship = !e.device_code || Object.values(this.d.responses).some(a => a.kind === 'replicant' && a.data.hosted_device_code === e.device_code), { origin, destination } = e.payload || {};
     return !ship ? ['devices'] : AFFECTS.travel.filter(x => x !== 'stars' || !origin || !destination || M.starOf(origin) !== M.starOf(destination));
   }
-  // The report of a Terraform Monitor comes with every tick of its planet. Only the last one counts (terraform.js), and it makes nothing out of date.
+  // The report of a Terraform Monitor comes with every tick of its planet. Only the last one counts (terraform.js), the seven readings also stay as its course for the dashboard, and it makes nothing out of date.
   applyReport(e) {
     const { body, attributes, effects, warnings, anomaly } = e.payload, l = this.d.terraform ||= {}, t = Date.parse(e.created_at || e.timestamp || '') || this.now(); if (e.id) this.d.cursor = e.id; if (l[body] && (l[body].id === e.id || l[body].t >= t)) return false;
-    l[body] = { id: e.id, t, payload: { body, attributes, effects, warnings, anomaly } }; this.save(); return true;
+    l[body] = { id: e.id, t, payload: { body, attributes, effects, warnings, anomaly }, course: longer((l[body] || {}).course, t, attributes) }; this.save(); return true;
   }
   applyEvent(e) {
     if (e.id && this.d.events.some(x => x.id === e.id)) return false;

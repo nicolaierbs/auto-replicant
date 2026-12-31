@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { terraform, worldCommand, joins, extra, slowest, factoryOnly, BASIC } from '../terraform.js';
 import { goStudying, studyCommand } from '../study.js';
-import { HUMANS, TOOLS, inside } from '../terraform-player.js';
+import { HUMANS, TOOLS, POINTS, inside, longer } from '../terraform-player.js';
+import { worlds } from '../worlds.js';
+import { drift, nearest, plot, reads, verdict } from '../dashboard/world-view.js';
 import { Store } from '../store.js';
 import { planet } from './stand-in/planet.js';
 
@@ -36,7 +38,7 @@ function world({ start = BARREN, seed = 1, tick = 600, array = false, refuse = (
     for (const e of sp.d.reports.splice(0)) store.applyEvent(e); sp.d.terraform = store.d.terraform || {}; const s = state(); if (p.study) await goStudying(planner, s).catch(e => { if (!e.status) throw e; }); if (p.world) await terraform(planner, s, w.t).catch(e => { if (!e.status) throw e; });
   };
   const run = async (until, rounds = 12000) => { for (let i = 0; i < rounds; i++) { if (until()) return; await step(); } assert.fail('not done: ' + w.post.slice(-6).join(' | ') + ' ' + JSON.stringify({ ...p.world, no: undefined }) + JSON.stringify(v.x)); };
-  return { w, v, p, planner, tell, research, run, step, state, log: planner.log, store };
+  const tab = () => worlds(p, state(), sp, w.t); return { w, v, p, planner, tell, research, run, step, state, log: planner.log, store, tab };
 }
 const count = (l, t) => l.filter(d => d.device_type === t).length;
 
@@ -89,6 +91,22 @@ test('only the last report of a monitor is kept, and it makes nothing out of dat
   assert.equal(store.d.terraform[BODY].payload.attributes.temperature.value, 2); assert.equal(store.d.events.length, 0); assert.equal(JSON.stringify(store.d.stamp), before);
 });
 
+test('the Terraforming tab follows a planet from the order to the end', async () => {
+  const { w, v, p, tell, run, tab } = world({ array: true, tick: 60 }), step = x => (x.steps.find(q => q.now) || {}).text; assert.deepEqual(tab(), []); await tell('terraform DORA-3', true); let [x] = tab(); assert.equal(x.body, BODY); assert.equal(x.by, 'T-5'); assert.deepEqual(x.readings, []); assert.equal(step(x), 'Planet measured');
+  await run(() => p.world.x); [x] = tab(); assert.equal(x.readings.length, 7); assert.deepEqual([Math.round(x.readings[0].value), x.readings[0].low, x.readings[0].delta, x.right], [225, true, null, 1]); assert.equal(step(x), 'Devices at work'); assert.equal(plot(x.course, 0, x.readings[0], w.t), null, 'no report, no line');
+  await run(() => p.world.run && p.world.run.ticks > 6); [x] = tab(); assert.equal(step(x), 'Suits humans'); assert.ok(x.course.length >= 6 && x.course[0].length === 8); assert.ok(x.watched && x.keepers === 1 && x.tick >= 30000); const t = x.readings[0]; assert.ok(t.delta > 0 && t.eta > 0 && Math.round(t.before) === 225 && t.least < t.most, JSON.stringify(t)); assert.ok(x.crew.some(c => c.on && c.share > 0 && c.moves === 'hydrosphere' && c.up)); assert.ok(x.crew.some(c => c.type === 'filtration_array' && !c.up)); assert.ok(x.crew.some(c => c.type === 'bio_seeder' && !c.on && !c.share), 'waits until it is warm enough'); assert.equal(x.crew.reduce((a, c) => a + c.n, 0), v.dev.length);
+  await run(() => p.world.right); [x] = tab(); assert.equal(x.right, 7); assert.ok(x.steps[2].done); await run(() => tab()[0].lifts.some(l => l.load.some(q => q.type === 'atmospheric_regulator') && l.to)); [x] = tab(); assert.equal(step(x), 'Regulator on site'); assert.ok(x.steps.find(q => q.now).until > w.t);
+  await run(() => step(tab()[0]) === 'Regulator unfolded'); await run(() => !p.world); [x] = tab(); assert.ok(x.done && x.right === 7 && Math.round(x.readings[0].before) === 225 && x.crew.length && !x.steps.length); assert.ok(x.course.length > 6 && x.course.length <= POINTS); assert.equal(x.by, 'T-5');
+});
+test('the course of a planet reaches back to its first report, however long it gets', () => {
+  let c; const at = (t, value) => { c = longer(c, t, { temperature: { value }, oxygen: { value: null } }); }; for (let i = 0; i <= 5000; i++) at(1e12 + i * 30000 + (i > 2000 ? 9e7 : 0), i / 10); assert.ok(c.points.length > POINTS / 2 && c.points.length <= POINTS); assert.equal(c.points[0][0], 1e12); assert.equal(c.points[0][3], null); const gaps = c.points.slice(1).map((x, i) => x[0] - c.points[i][0]), usual = gaps.sort((a, b) => a - b)[gaps.length >> 1]; assert.ok(usual <= 32 * 30000, 'an outage does not thin it out: ' + usual); assert.ok(5000 * 30000 + 1e12 + 9e7 - c.points.at(-1)[0] <= 32 * 30000); const n = c.points.length; at(1e12, 1); assert.equal(c.points.length, n, 'nothing older comes in');
+});
+test('readings in words, and lines that show the range they have to be in', () => {
+  const x = { key: 'temperature', value: 280, delta: .5, range: [270, 300], right: true, seen: 4000 }; assert.equal(reads('temperature', 280), '280.0 K'); assert.equal(reads('pressure', 1.0604), '1.06 atm'); assert.equal(reads('oxygen', null), ''); assert.equal(drift(x), 'rises by 0.50 per report'); assert.equal(drift({ delta: -.0019 }), 'falls by 0.002 per report'); assert.equal(drift({ delta: .0001 }), 'steady'); assert.equal(drift({ delta: null }), '');
+  assert.deepEqual([{ value: null }, x, { value: 1, low: true }, { value: 1 }, { value: 95, flood: true }].map(verdict), ['Not measured', 'Right', 'Too low', 'Too high', 'Flooded']);
+  const g = plot([[1000, 225], [2000, null], [3000, 260]], 0, x, 5000); assert.deepEqual(g.points.map(q => [q.t, q.v, q.x]), [[1000, 225, 0], [3000, 260, 50], [4000, 280, 75]]); assert.ok(g.high > 0 && g.low > g.high && g.low < g.points[0].y && g.points[0].y < 100, JSON.stringify(g)); assert.match(g.line, /^M0 [\d.]+L50 [\d.]+L75 [\d.]+$/); assert.equal(nearest(g.points, 60).t, 3000); assert.equal(g.last.v, 280);
+  const one = plot([], 0, x, 4000); assert.equal(one.points.length, 1); assert.ok(Number.isFinite(one.last.x) && Number.isFinite(one.last.y)); assert.equal(plot([], 0, { ...x, value: null }, 4000), null);
+});
 test('another replicant flies to a datacentre, studies what is open and comes back', async () => {
   const { w, p, research, run, log } = world(); let open = true; w.answer = path => /scan.devices/.test(path) ? { devices: [{ device_type: 'replicant_interface', device_code: 'ABCDEF01', location: 'LAB-OBJ-1' }] } : /research$/.test(path) ? { research: [{ topic: 'echo', title: 'Echo', completed: !open }] } : {}; w.study = () => { open = false; return { unlocked_blueprints: ['processing_array'] }; };
   assert.equal(await research('research at LAB', null), null); assert.equal(await research('research at LAB', ME), null, 'that is a stop on the trail'); assert.match((await research('research at NOWHERE')).text, /don’t know the star/); assert.match((await research('research at LAB')).text, /T-5 flies to the research centre in LAB/); assert.match((await research('research')).text, /T-5 next: fly/);

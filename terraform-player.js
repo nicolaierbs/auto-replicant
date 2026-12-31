@@ -13,6 +13,14 @@ export const TOOLS = {
 const REVERSIBLE = ['atmo_processor', 'gas_separator', 'aquifer_tap'], NAMES = { oxygen: 'oxygen', temperature: 'surface temperature|temperature', pressure: 'atmospheric pressure|pressure', toxicity: 'toxicity', hydrosphere: 'hydrosphere', tectonic: 'tectonic(?: activity| index)?', biosphere: 'biosphere(?: index)?' };
 export const HUMANS = { temperature: [270, 300], pressure: [.8, 1.2], oxygen: [18, 25], toxicity: [0, 5], hydrosphere: [40, 70], tectonic: [5, 30], biosphere: [30, 70] }; // GET /species on 2026-12-30
 const KEYS = Object.keys(ATTRIBUTES), INSIDE = .25, SOON = 1.5, HOLD = 4, code = d => d.device_code, round = (x, n = 3) => Math.round(x * 10 ** n) / 10 ** n;
+// The course of a planet for the dashboard: { every, points: [[time, seven readings in the order of ATTRIBUTES], …] }. Once it gets long, every second point goes and new ones lie twice as far apart, so it always reaches back to the first report.
+export const POINTS = 240;
+export function longer(course, t, attributes) {
+  const c = course || { every: 0, points: [] }, last = c.points.at(-1); if (last && (t <= last[0] || t - last[0] < c.every * .9)) return c;
+  c.points.push([t, ...KEYS.map(k => { const v = (attributes[k] || {}).value; return Number.isFinite(v) ? round(v) : null; })]);
+  if (c.points.length > POINTS) { c.points = c.points.filter((_, i) => i % 2 === 0); const gaps = c.points.slice(1).map((x, i) => x[0] - c.points[i][0]).sort((a, b) => a - b); c.every = gaps[gaps.length >> 1]; } // the median, so that an outage counts for nothing
+  return c;
+}
 export const isMonitor = d => /terraform\w*_monitor|^monitor/.test(d.device_type), isRegulator = d => /regulator/.test(d.device_type), isTool = d => d.device_type in TOOLS, isGear = d => isMonitor(d) || isRegulator(d) || isTool(d);
 
 // The goal as the scenario words it: ranges it names itself count, then the species it names, otherwise Humans

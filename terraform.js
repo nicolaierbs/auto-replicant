@@ -16,7 +16,8 @@ const MIN = 60000, HOUR = 60 * MIN, PIN = 'terraforming', DRONE = 'survey_drone'
 const REVERSIBLE = ['atmo_processor', 'gas_separator', 'aquifer_tap'], code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, x) => (d.features || []).includes(x), sum = o => Object.values(o).reduce((a, b) => a + b, 0), gone = err => err.status >= 400 && err.status < 500 && err.status !== 429, short = (t, n = 160) => String(t || '').slice(0, n);
 const idle = d => !d.travel && /^(idle|reserved|inactive|deployed)?$/.test(d.status || ''), loose = d => idle(d) && !d.stowed_in_device_code && !d.attached_to_device_code, goal = d => (d.travel || {}).final_destination || (d.travel || {}).destination, due = d => Date.parse((d.travel || {}).final_arrives_at || (d.travel || {}).arrives_at) || null, places = d => d.attach_capacity || 1, reach = d => d.in_control_range !== false, bare = d => !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code;
 // flat: flies as it is. open, compact or changing: what has to be folded for a flight and unfolded before it works
-const shape = (u, d, now) => can(d, 'modular') ? form(d, (u.folds || {})[code(d)] || {}, now) : 'flat', offline = f => f === 'compact' || f === 'changing', keyOf = (path, b) => path + ' ' + b.command + (b.device || b.destination || '');
+export const shape = (u, d, now) => can(d, 'modular') ? form(d, (u.folds || {})[code(d)] || {}, now) : 'flat', keyOf = (path, b) => path + ' ' + b.command + (b.device || b.destination || '');
+const offline = f => f === 'compact' || f === 'changing';
 const list = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0] || '', counted = l => l.reduce((o, t) => ({ ...o, [t]: (o[t] || 0) + 1 }), {}), kinds = o => list(Object.entries(o).filter(([, n]) => n > 0).map(([t, n]) => things(t, n)));
 // No other automation uses what belongs to it, and its pilot takes no other orders: the devices only listen to somebody on site
 export const joins = (p, d) => !!p.world && [...p.world.codes, ...p.world.parts, ...p.world.lifts, p.world.drone].includes(code(d));
@@ -111,7 +112,7 @@ async function steer(planner, s, now) {
   if (t.ticks % AGAIN === 0 && !u.ending) grow(planner, s, t.x, t.base);
 }
 function finish(planner, u, now) {
-  const p = planner.p; (p.worlds ||= []).push({ body: u.body, at: now, ticks: u.run.ticks }); u.ending = true; delete u.held; delete u.rests; planner.sp.save(); planner.decision(u.body + ' is terraformed: everything suits humans, and the Atmospheric Regulator holds it', 'You ordered it');
+  const p = planner.p; (p.worlds ||= []).push({ body: u.body, at: now, ticks: u.run.ticks, name: u.name, since: u.since, x: u.x }); u.ending = true; delete u.held; delete u.rests; planner.sp.save(); planner.decision(u.body + ' is terraformed: everything suits humans, and the Atmospheric Regulator holds it', 'You ordered it');
 }
 // More devices, as long as they make it faster and leave enough in stock
 function grow(planner, s, x, base) {

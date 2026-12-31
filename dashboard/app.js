@@ -3,6 +3,7 @@ import { createDemo } from './demo.js';
 import { layout, systems, brief } from './star-chart.js';
 import { Space, unpack, typeOf } from './space.js';
 import { devices, groups, isIn, STATES, WAY, WORN } from './fleet-view.js';
+import { READINGS, reads, goalText, drift, verdict, plot, nearest } from './world-view.js';
 import { isPrinting, RES, RES_NAME, LEVEL, items, inventory, everywhere, total, stations, stationOf, starOf, rates, shortfall, eta, distribute, commands, fleet, typeName, printRuns, reserveText, stopwatch } from './model.js';
 
 const $ = id => document.getElementById(id);
@@ -240,10 +241,10 @@ function glyph(s) {
   return html`<svg viewBox="0 0 90 90"><circle cx="45" cy="45" r="${r}" fill="${a}"/><path d="M45 ${45 - r}a${r} ${r} 0 0 1 0 ${2 * r}a${r * 1.5} ${r * 1.5} 0 0 0 0 ${-2 * r}" fill="${b}"/><circle cx="45" cy="45" r="${r}" fill="none" stroke="var(--ink)" stroke-width="5"/></svg>`;
 }
 // --- Tabs: each shows one thing, the address names the one that is open, and the browser remembers it. What belongs to the plan is only there with the service.
-const TABS = [['map', 'Star map', () => [drawHolds, drawLine, drawPlace, drawStars, drawChart]], ['fleet', 'Fleet', () => [drawFleet]], ['plan', 'Orders', () => [drawNext, drawRecs, drawJobs, drawAuto], true], ['defense', 'Defense', () => [drawShield, drawThreats, drawPushers, drawFended], true], ['print', 'Printing', () => [drawQueue, drawMake]], ['stock', 'Resources', () => [drawTiles, drawStock, drawSites]], ['log', 'Log', () => [drawTalk, drawLog, drawMail, drawGoal]], ['leaderboards', 'Leaderboards', () => [drawRuns, drawJobbers, drawBuilders], true]];
+const TABS = [['map', 'Star map', () => [drawHolds, drawLine, drawPlace, drawStars, drawChart]], ['fleet', 'Fleet', () => [drawFleet]], ['plan', 'Orders', () => [drawNext, drawRecs, drawJobs, drawAuto], true], ['defense', 'Defense', () => [drawShield, drawThreats, drawPushers, drawFended], true], ['terraforming', 'Terraforming', () => [drawPlanet, drawSteps, drawGauges, drawCrew, drawLifts, drawEarlier], true], ['print', 'Printing', () => [drawQueue, drawMake]], ['stock', 'Resources', () => [drawTiles, drawStock, drawSites]], ['log', 'Log', () => [drawTalk, drawLog, drawMail, drawGoal]], ['leaderboards', 'Leaderboards', () => [drawRuns, drawJobbers, drawBuilders], true]];
 const tabs = () => TABS.filter(([, , , plan]) => !plan || S.plan), tabNow = () => { const l = tabs(), k = [location.hash.slice(2), store.get(localStorage, TAB)].find(k => l.some(x => x[0] === k)); return k || 'map'; };
 // Counts that are worth a look, next to the name of the tab
-const tabCount = { defense: () => dangers().length, plan: () => S.plan.recommendations.length, log: () => S.unread };
+const tabCount = { defense: () => dangers().length, terraforming: () => { const w = worldNow(); return w && !w.done && w.readings.length ? w.readings.length - w.right : 0; }, plan: () => S.plan.recommendations.length, log: () => S.unread };
 function drawTabs() {
   const now = tabNow(), stopped = S.plan && (!S.plan.on || S.plan.waiting); put('tabs', html`${tabs().map(([k, t]) => { const n = tabCount[k] ? tabCount[k]() : 0; return html`<a href="#/${k}" ${k === now ? html`aria-current="page"` : ''}>${t}${k === 'plan' && stopped ? html` <b class="n stop">${S.plan.on ? 'waits' : 'paused'}</b>` : n ? html` <b class="n">${n}</b>` : ''}</a>`; })}`);
   for (const el of document.querySelectorAll('.tab')) el.hidden = el.dataset.tab !== now;
@@ -581,6 +582,65 @@ function drawPushers() {
 }
 function drawFended() {
   const l = S.plan.defense.past; $('fended').hidden = !l.length; put('fended', html`<h2>How it ended <small>${l.length}</small></h2><div class="scrolly">${l.map(o => html`<div class="job"><span><b>${o.object}</b> <small>${o.hit ? 'hit' : 'missed'} ${o.target}${o.size ? ', ' + o.size : ''}</small></span><span>${o.hit ? html`<span class="state bad">Impact</span>` : html`<span class="state ok">Diverted</span>`} <small>${new Date(o.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${when(o.at)}</small></span></div>`)}</div>`);
+}
+// --- Terraforming: the planet that is being made fit for humans, or the last one that was
+const worldNow = () => (S.plan.terraforming || [])[0] || null, dayTime = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ', ' + clock(t), stamp = t => Date.now() - t < 20 * 3600000 ? clock(t) : dayTime(t);
+const kindsText = l => l.map(x => x.n > 1 ? x.n + ' ' + typeName(x.type) + 's' : typeName(x.type)).join(', ');
+function drawPlanet() {
+  const w = worldNow(), tile = (t, v, more, bad) => html`<div class="tile"><small>${t}</small><b>${v}</b><small class="${bad ? 'err' : ''}">${more}</small></div>`; $('planet').classList.toggle('none', !w);
+  if (!w) return put('planet', html`<h2>Terraforming</h2><p>No planet is being terraformed. “NAME: terraform PLANET” orders one: a Survey Drone measures it, the base prints the devices, and a replicant with a vessel steers them on site.</p>`);
+  const n = w.readings.length, wrong = w.readings.filter(x => !x.right), slow = Math.max(0, ...wrong.map(x => x.eta || 0)), next = w.steps.find(x => x.now) || {};
+  put('planet', html`<div class="tile world">${glyph({ kind: 'planet', type: w.type || '' })}<span><b>${w.body}</b><small>${[w.type, w.gravity === null ? '' : w.gravity.toFixed(2) + ' g', w.moons ? counted(w.moons, 'moon') : ''].filter(Boolean).join(', ')}</small></span></div>
+    ${tile('Suits humans', n ? w.right + ' of ' + n : 'not known yet', !n ? 'the planet is not measured yet' : wrong.length ? 'not yet: ' + wrong.map(x => READINGS[x.key][0].toLowerCase()).join(', ') : 'all readings are right', wrong.length)}
+    ${w.done ? tile('Finished', new Date(w.done).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), 'at ' + clock(w.done)) : tile('Next step', next.until ? left(new Date(next.until).toISOString()) : slow ? span(slow / 1000) : next.text ? 'under way' : 'done', next.until ? html`${next.text}, at ${when(next.until)}` : slow ? 'until all is right at this pace' : next.text || '')}
+    ${tile('Reports so far', num(w.ticks), w.tick ? 'one every ' + span(w.tick / 1000) : w.ticks ? 'until it was finished' : 'none yet')}${tile('Last report', w.seen ? clock(w.seen) : 'none', w.seen && !w.done && Date.now() - w.seen > Math.max(1800000, 4 * (w.tick || 0)) ? 'the monitor is silent' : w.watched ? 'the Terraform Monitor reports' : 'no monitor there yet', w.seen && !w.done && Date.now() - w.seen > Math.max(1800000, 4 * (w.tick || 0)))}
+    ${tile('Steered by', w.by || 'nobody', w.since ? (w.done ? 'took ' + span((w.done - w.since) / 1000) : 'since ' + stamp(w.since)) : '')}`);
+}
+function drawSteps() {
+  const w = worldNow(); $('steps').hidden = !w || !w.steps.length; if ($('steps').hidden) return;
+  put('steps', html`<ol class="stages">${w.steps.map(x => html`<li class="${x.done ? 'did' : x.now ? 'now' : ''}" ${x.now ? html`aria-current="step"` : ''}><b>${x.text}</b><small>${x.done ? 'done' : x.until ? html`${when(x.until)}` : x.now ? 'now' : 'later'}</small></li>`)}</ol>
+    <div class="job"><span>${w.text.replace(/^./, c => c.toUpperCase())}${w.until ? html` <small>until ${when(w.until)}</small>` : ''}</span><span>${w.held ? btn('ask', 'go on with the terraforming', 'Try again') : ''} ${w.ending ? '' : btn('ask', 'cancel terraforming', 'Cancel', { c: 'link', sure: true })}</span></div>
+    ${w.anomaly || w.warnings.length ? html`<p class="warned"><b>The monitor warns:</b> ${[...(w.anomaly && !w.warnings.some(x => x.includes(w.anomaly.label)) ? [w.anomaly.label + (w.anomaly.severity ? ', ' + w.anomaly.severity : '') + (w.anomaly.ahead ? ', in ' + counted(w.anomaly.ahead, 'report') : '')] : []), ...w.warnings].join('. ')}</p>` : ''}`);
+}
+// Each reading by itself, because every one has its own scale. The green band is where it has to be.
+const plots = new Map();
+function gauge(w, x, i) {
+  const g = plot(w.course, i, { ...x, seen: w.seen }, w.seen || Date.now()), name = READINGS[x.key][0], v = verdict(x); plots.set(x.key, g);
+  return html`<article class="gauge" data-gauge="${x.key}"><header><h3>${name}</h3><span class="state ${x.right ? 'ok' : x.flood ? '' : 'bad'}">${v}</span></header>
+    <p><b>${reads(x.key, x.value)}</b> <small>needs ${goalText(x.key, x.range)}</small></p>
+    ${g ? html`<div class="plot" tabindex="0" role="img" aria-label="${name}, course since ${stamp(g.from)}: now ${reads(x.key, x.value)}, lowest ${reads(x.key, x.least)}, highest ${reads(x.key, x.most)}, needs ${goalText(x.key, x.range)}">
+      <i class="band" style="top:${g.high}%;height:${Math.round((g.low - g.high) * 100) / 100}%"></i><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${g.line}" vector-effect="non-scaling-stroke"/></svg><i class="spot" style="left:${g.last.x}%;top:${g.last.y}%"></i>
+      ${g.low - g.high < 28 ? html`<small class="mid" style="top:${(g.high + g.low) / 2}%">${x.range.join(' to ')}</small>` : html`<small style="top:${g.high}%">${x.range[1]}</small><small class="below" style="top:${g.low}%">${x.range[0]}</small>`}<i class="cross" hidden></i><i class="spot at" hidden></i><output hidden></output></div>
+      <div class="axis"><small>${stamp(g.from)}</small><small>${clock(g.to)}</small></div>` : html`<p><small>No report yet.</small></p>`}
+    <small>${[drift(x), x.eta ? 'right in about ' + span(x.eta / 1000) : x.flood ? 'the ocean calms the crust' : '', x.before !== null && x.before !== undefined ? 'was ' + reads(x.key, x.before) + ' at first' : ''].filter(Boolean).join(', ')}</small></article>`;
+}
+function drawGauges() {
+  const w = worldNow(); $('gauges').hidden = !w || !w.readings.length; if ($('gauges').hidden) return; plots.clear();
+  put('gauges', html`<h2>Readings <small><i class="key"></i> where humans can live</small></h2><div class="gauges">${w.readings.map((x, i) => gauge(w, x, i))}</div>
+    ${fold('readings', html`<b>As a table</b>`, () => html`<div class="wide"><table class="ranks"><thead><tr><th>Reading</th>${['Now', 'Needs', 'At first', 'Lowest', 'Highest', 'Per report'].map(t => html`<th>${t}</th>`)}</tr></thead><tbody>${w.readings.map(x => html`<tr><th>${READINGS[x.key][0]}</th><td>${reads(x.key, x.value)}</td><td>${goalText(x.key, x.range)}</td><td>${reads(x.key, x.before)}</td><td>${reads(x.key, x.least)}</td><td>${reads(x.key, x.most)}</td><td>${drift(x).replace(' per report', '')}</td></tr>`)}</tbody></table></div>${w.course.length ? html`<small>Lowest and highest since ${stamp(w.course[0][0])}.</small>` : ''}`)}`); hover();
+}
+// Pointing at a line shows what it was then, with the arrow keys too. The page draws the tab again with every report, so where you point is remembered.
+let pointed = null; function hover() {
+  for (const el of document.querySelectorAll('.gauge .plot')) {
+    const key = el.closest('.gauge').dataset.gauge, g = plots.get(key), on = pointed && g && tabNow() === 'terraforming', [cross, spot, out] = [el.querySelector('.cross'), el.querySelector('.at'), el.querySelector('output')]; for (const x of [cross, spot, out]) x.hidden = !on; if (!on) continue;
+    const q = nearest(g.points, pointed.x); cross.style.left = spot.style.left = q.x + '%'; spot.style.top = q.y + '%'; out.replaceChildren(Object.assign(document.createElement('b'), { textContent: reads(key, q.v) }), ' ' + stamp(q.t)); out.style.left = q.x + '%'; out.className = q.x > 50 ? 'before' : '';
+  }
+}
+$('gauges').addEventListener('pointermove', e => { const el = e.target.closest('.plot'); if (!el) { if (pointed) { pointed = null; hover(); } return; } const b = el.getBoundingClientRect(); pointed = { x: (e.clientX - b.left) / b.width * 100 }; hover(); });
+$('gauges').addEventListener('pointerleave', () => { pointed = null; hover(); });
+$('gauges').addEventListener('focusout', () => { pointed = null; hover(); });
+$('gauges').addEventListener('keydown', e => { const el = e.target.closest('.plot'), step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!el || !step) return; e.preventDefault(); const g = plots.get(el.closest('.gauge').dataset.gauge), i = g.points.indexOf(nearest(g.points, pointed ? pointed.x : 100)); pointed = { x: g.points[Math.max(0, Math.min(g.points.length - 1, pointed ? i + step : i))].x }; hover(); });
+function drawCrew() {
+  const w = worldNow(); $('crew').hidden = !w; if (!w) return; const busy = w.crew.filter(x => x.share !== null), other = w.crew.filter(x => x.share === null);
+  put('crew', html`<h2>Devices there <small>${w.crew.reduce((a, x) => a + x.n, 0)}</small></h2>${busy.length ? html`<div>${busy.map(x => html`<div class="job"><span>${x.n > 1 ? x.n + ' × ' : ''}${typeName(x.type)} <small>${x.on ? (x.up ? 'raises ' : 'lowers ') + READINGS[x.moves][0].toLowerCase() : 'switched off for now'}${x.worn < 90 ? ', worn, ' + num(x.worn) + '%' : ''}</small></span><b>${x.on ? Math.max(1, Math.round(x.share * 100)) + '%' : 'off'}</b><div class="bar"><i style="width:${Math.round(x.share * 100)}%"></i></div></div>`)}</div>` : html`<p>Nothing is there yet.</p>`}
+    ${other.length || w.keepers ? html`<p><small>${[kindsText(other), w.keepers ? kindsText([{ type: 'maintenance_drone', n: w.keepers }]) + ' in the system for repairs' : ''].filter(Boolean).join('. ')}.</small></p>` : ''}`);
+}
+function drawLifts() {
+  const w = worldNow(); $('lifts').hidden = !w || !w.lifts.length; if ($('lifts').hidden) return;
+  put('lifts', html`<h2>Carriers <small>${w.lifts.length}</small></h2><div>${w.lifts.map(x => html`<div class="job"><span><b>${typeName(x.type)}</b> <small>${x.code}${x.load.length ? ', carries ' + kindsText(x.load) : ', empty'}</small></span><span>${x.to ? html`to ${x.to}, ${when(x.until || Date.now())}` : 'at ' + (x.at || 'an unknown place')}</span></div>`)}</div>`);
+}
+function drawEarlier() {
+  const l = (S.plan.terraforming || []).slice(1); $('earlier').hidden = !l.length; if (l.length) put('earlier', html`<h2>Done before <small>${l.length}</small></h2><div>${l.map(w => html`<div class="job"><span><b>${w.body}</b> <small>${w.ticks ? counted(w.ticks, 'report') : ''}</small></span><span>${w.done ? dayTime(w.done) : ''}</span></div>`)}</div>`);
 }
 // --- Leaderboards: fetched when the tab opens and at most once an hour; the service answers from its memory and asks the game server after six hours
 async function askBoards() {
