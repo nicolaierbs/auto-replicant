@@ -41,7 +41,7 @@ function needOf(s, u, o, made = 0) {
 }
 // Whether the plan can do a job in good time, and how long it takes about: { hours } or { no: why }
 export function judge(s, u, j, now) {
-  const o = j.goal, star = M.starOf(u.place), plan = t => s.L.plans.find(b => b.device_type === t), far = x => M.starOf(x) !== star, level = REPUTATION[j.tier || 1], b = plan(o.type); if (!o.kind) return { no: 'nobody knows how' };
+  const o = j.goal, star = M.starOf(u.place), plan = t => s.L.plans.find(b => b.device_type === t), far = x => M.starOf(x) !== star, level = REPUTATION[j.tier || 1], b = plan(o.type); if (!o.kind) return { no: 'nobody knows how' }; if (u.bound && o.to && far(o.to)) return { no: 'leads away from ' + star };
   if (level === undefined || ((u.rep || {})[j.faction] || 0) < level) return { no: 'needs ' + (level || 'more') + ' reputation' }; if (o.kind === 'scan' && (far(o.place) || !s.costs[SURVEY])) return { no: 'is too far away' };
   if (o.kind === 'deploy') { if (!b) return { no: 'its blueprint is missing' }; if (Object.keys(b.components || {}).length) return { no: 'needs components' }; if (far(o.place) || !(can(b, 'cruise') || can(b, 'stow'))) return { no: 'can’t be taken there' }; }
   if (o.kind === 'courier' && !(b && (can(b, 'surge') || can(b, 'stow') || (can(b, 'cruise') && !far(o.to))))) return { no: 'doesn’t fit aboard' };
@@ -51,8 +51,8 @@ export function judge(s, u, j, now) {
   return hours > (j.hours || 24) * SHARE ? { no: 'takes too long' } : { hours };
 }
 export const pick = (s, u, now) => (u.board || []).filter(j => !(u.no || {})[j.id]).map(j => ({ j, x: judge(s, u, j, now) })).filter(({ x }) => !x.no).sort((a, b) => a.x.hours - b.x.hours || (a.j.tier || 1) - (b.j.tier || 1))[0] || null;
-// Enough: as many as ordered, otherwise until it leads the station's list, and at least those without a waiting time
-const reached = u => !!u.stats && (u.goal ? (u.done || []).length >= u.goal : (u.done || []).length >= LEAST && !!u.rank && u.rank.mine > u.rank.best);
+// Enough: as many as ordered, otherwise until it leads the station's list, and at least those without a waiting time. On a tour the lead is enough.
+const reached = u => !!u.stats && (u.goal ? (u.done || []).length >= u.goal : (u.tour || (u.done || []).length >= LEAST) && !!u.rank && u.rank.mine > u.rank.best);
 
 // What the replicant does next: { text } with act: [path, body, message], or ask, look, accept, complete, expired, finished, mark
 export function nextStep(p, s, now) {
@@ -73,7 +73,7 @@ export function nextStep(p, s, now) {
     if (u.stats.next && u.stats.next > now) return { text: 'the stations have no new job for ' + who + ' yet, ' + count(u) + ' done', until: u.stats.next };
     if (!u.board || now - (u.looked || 0) > LOOK) return { text: who + ' looks at the job board', look: true };
     const x = pick(s, u, now); if (x) return { text: 'next: ' + who + ' takes the job “' + x.j.title + '”', accept: x.j };
-    return { text: 'none of the ' + u.board.length + ' jobs on the board can be done' + (u.board.length ? ' (' + u.board.slice(0, 4).map(j => '“' + j.title + '”: ' + ((u.no || {})[j.id] || judge(s, u, j, now).no)).join(', ') + ')' : '') + ', ' + who + ' looks again', until: u.looked + LOOK };
+    return { text: 'none of the ' + u.board.length + ' jobs on the board can be done' + (u.board.length ? ' (' + u.board.slice(0, 4).map(j => '“' + j.title + '”: ' + ((u.no || {})[j.id] || judge(s, u, j, now).no)).join(', ') + ')' : '') + ', ' + who + ' looks again', until: u.looked + LOOK, none: true };
   }
 
   // The job under way
@@ -130,6 +130,9 @@ export function nextLoad(p, s, now) {
   if (ending || amount(missing)) return order({ command: 'travel', destination: u.home }, 'send ' + name(f) + ' home' + (ending ? '' : ' for ' + amounts(missing)), { home: true }); return { text: 'its freighter waits at ' + f.location };
 }
 
+// The order for one station. goal: how many jobs, without one until a replicant of ours leads its list.
+export const stopAt = (e, x, home, goal, now) => ({ who: e.code, name: e.rep.name, ship: e.rep.hosted_device_code, home, slug: x.slug, station: x.name, place: x.place, goal, since: now, done: [], job: null, stats: null, board: null, no: {}, freight: null, sent: null });
+
 const listOf = r => (r.jobs || []).filter(x => x && Number.isInteger(x.id)), stationsOf = r => ((r || {}).stations || []).filter(x => plain(x.slug) && plain(x.location)).map(x => ({ slug: x.slug, name: short(x.name, 40), place: x.location, jobs: x.available_jobs || 0 }));
 export const stations = async sp => stationsOf(await sp.get('/stations'));
 // A contract as the plan keeps it
@@ -142,13 +145,13 @@ const begin = (planner, u, x, s, posts, known, said) => {
 export async function doJobs(planner, s, now) {
   const p = planner.p, u = p.jobs, sp = planner.sp; if (!u) return; const e = s.all.find(x => x.code === u.who); if (e) { u.name = e.rep.name; u.ship = e.rep.hosted_device_code; u.there = !e.rep.travel && M.starOf(e.rep.location) === M.starOf(u.place) && !waitsForSim(p); }
   const n = nextStep(p, s, now), known = s.L.plans.map(b => b.device_type); if (n.ending && !u.ending) { u.ending = true; sp.save(); }
-  if (n.finished) { const r = u.rank; p.jobs = null; sp.save(); return planner.decision('The station jobs at ' + u.station + ' are over: ' + (u.name || 'its replicant') + ' did ' + count(u) + (r ? ', place ' + r.place + ' on the station’s list' : '') + ' and stays where it is', 'You ordered them'); }
+  if (n.finished) { const r = u.rank; p.jobs = null; sp.save(); return planner.decision('The station jobs at ' + u.station + ' are over: ' + (u.name || 'its replicant') + ' did ' + count(u) + (r ? ', place ' + r.place + ' on the station’s list' : '') + (u.tour && p.tour ? '' : ' and stays where it is'), 'You ordered them'); }
   if (n.expired) { const j = u.job; u.job = u.held = u.stats = u.board = null; sp.expire(['boards']); sp.save(); return planner.decision('“' + j.title + '” at ' + u.station + ' ran out of time, that costs reputation there', 'Its deadline has passed'); }
   if (n.ask) {
     const r = await sp.get('/jobs'), x = listOf(r).find(x => x.status === 'accepted' || !x.status), t = r.stats || {}, mine = Object.entries(((r.reputation || {})[u.slug] || {}).factions || {}); u.rep = Object.fromEntries(mine.map(([k, v]) => [k, v.reputation || 0])); u.stats = { next: t.next_available_at ? Date.parse(t.next_available_at) : null, window: t.jobs_in_window || 0, done: t.jobs_completed || 0 }; u.total = u.stats.done;
     if (x && x.station_slug === u.slug) return begin(planner, u, x, s, await stations(sp), known); // its contract, if the reply got lost
     if (x) { u.held = 'Another job is still open, “' + short(x.title, 60) + '” at ' + short(x.station_name, 40) + ', and only one at a time is allowed.'; planner.decision(u.held, 'The jobs at ' + u.station + ' wait for it'); }
-    const c = ((await sp.get('/stations/' + u.slug)).contributors || []).map(x => ({ n: x.jobs_completed || 0, mine: s.all.some(e => e.code === x.replicant_code), name: short(x.replicant_name, 40) })), own = c.filter(x => x.mine).reduce((a, x) => a + x.n, 0), rest = c.filter(x => !x.mine); u.rank = { mine: own, best: Math.max(0, ...rest.map(x => x.n)), place: rest.filter(x => x.n > own).length + 1 }; sp.save(); return;
+    const c = ((await sp.get('/stations/' + u.slug)).contributors || []).map(x => ({ n: x.jobs_completed || 0, mine: s.all.some(e => e.code === x.replicant_code), name: short(x.replicant_name, 40) })), own = Math.max(0, ...c.filter(x => x.mine).map(x => x.n)), rest = c.filter(x => !x.mine); u.rank = { mine: own, best: Math.max(0, ...rest.map(x => x.n)), place: rest.filter(x => x.n > own).length + 1 }; sp.save(); return;
   }
   if (n.look) {
     const posts = await stations(sp), l = listOf(await sp.get('/stations/' + u.slug + '/jobs')); u.board = []; u.looked = now; for (const id in u.refused || {}) if (now - u.refused[id] >= HOUR) { delete u.no[id]; delete u.refused[id]; }

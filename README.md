@@ -75,6 +75,7 @@ Everything works in the prompt box of the dashboard, and in the terminal with `n
 | `NAME: terraform PLANET` | Has a colony world measured, prints the terraforming devices, brings them on Surge Carriers and steers them until humans can live there |
 | `NAME: research at STAR` | Another replicant flies to a datacentre, studies every open topic for new blueprints and comes back |
 | `do station jobs at Thalassa` | Another replicant flies to that colony station and takes one contract after another off its job board, until it leads the list of helpers there |
+| `station tour` | The same at one station after another, until one of your replicants leads every list and the overall one; the stations allow about one job a day |
 | `next foothold` | Finds the next system itself, scouting new stars if needed, and sets one up |
 | `deliver 3 survey drones to SYSTEM` | Prints them at the base and flies them over |
 | `bring spare drones home` | Footholds without an open site keep a small crew, the other drones come back to the base |
