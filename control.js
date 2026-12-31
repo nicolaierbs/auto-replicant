@@ -16,6 +16,7 @@ import { runCommand } from './commands.js';
 import { Advisor, isFreeText } from './advisor.js';
 import { DecisionLog, runAs } from './decisions.js';
 import { Catalogue } from './catalogue.js';
+import { unpack } from './dashboard/space.js';
 import { leaderboards } from './leaderboards.js';
 import { mailbox, clerk } from './mailbox.js';
 import { importMemory, isIngress, isLoopback, isSameSite, keyFromOptions } from './home-assistant.js';
@@ -59,7 +60,7 @@ export function settle(sp, planner, home) {
 export const slept = (before, now, tick = 10000) => now - before > tick * 6;
 
 export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = process.env.CONTROL_ROOM_AWAKE === '1', { ingress = null, home = 'computer', mail = null } = {}) {
-  const listeners = new Set(), planner = new Planner(sp), catalogue = new Catalogue(sp, join(dirname(sp.file), 'stars.bin')), atOnce = () => { if (sp.every > 1000) sp.writeOut(); }; settle(sp, planner, home); // what the user orders is never lost, even if the file is written rarely
+  const listeners = new Set(), planner = new Planner(sp), catalogue = new Catalogue(sp, join(dirname(sp.file), 'stars.bin')), atOnce = () => { if (sp.every > 1000) sp.writeOut(); }; settle(sp, planner, home); planner.sky = async () => { const f = await catalogue.get(); return unpack(f.buffer.slice(f.byteOffset, f.byteOffset + f.length)); }; // what the user orders is never lost, even if the file is written rarely
   const calls = e => { for (const r of listeners) r.write((e.id ? 'id: ' + e.id + '\n' : '') + 'data: ' + JSON.stringify(e) + '\n\n'); };
   let refreshTimer = null;
   const refresh = (ms = 2500) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => sp.summary().catch(e => console.error('Status: ' + e.message)), ms); };

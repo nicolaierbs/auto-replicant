@@ -7,6 +7,7 @@ import { amount, amounts, free, incoming, missing, canHelp, isTransporter, inter
 import { orders, owed, carriers, aboard } from './delivery.js';
 import { others, atBase, unitOf, ventures } from './pilots.js';
 import { ready } from './next-foothold.js';
+import { hunts } from './bill.js';
 
 const MIN = 60000;
 export const starsOf = s => new Set([...(s.present ? [M.starOf(s.here)] : []), ...s.devices.filter(d => /^(ftl_relay|system_hub)$/.test(d.device_type) && !d.travel && d.location && running(d)).map(d => M.starOf(d.location))]);
@@ -25,7 +26,7 @@ export function sources(p, s, h, need) {
 }
 // Who hands over: another replicant with a vessel first, so that the vessel of the plan stays free. It has to be at the base, on its way back there, or on a foothold or tour that it then finishes first. Whoever the user has sent elsewhere stays there.
 export function helper(p, s) {
-  const own = e => [...ventures(p), p.scouting].some(o => o && o.who === e.code) || (p.departures || {})[e.code] === p.place, l = others(s).filter(e => canHelp(e) && (p.shop || {}).who !== e.code && (p.sim || {}).who !== e.code && (p.jobs || {}).who !== e.code && (p.tour || {}).who !== e.code && (p.quest || {}).who !== e.code && (p.world || {}).who !== e.code && (p.study || {}).who !== e.code && !(p.helps || {})[e.code] && (atBase(p, s, e) || own(e)));
+  const own = e => [...ventures(p), p.scouting].some(o => o && o.who === e.code) || (p.departures || {})[e.code] === p.place, l = others(s).filter(e => canHelp(e) && (p.shop || {}).who !== e.code && (p.sim || {}).who !== e.code && (p.jobs || {}).who !== e.code && (p.tour || {}).who !== e.code && (p.quest || {}).who !== e.code && (p.world || {}).who !== e.code && (p.study || {}).who !== e.code && !hunts(p, e.code) && !(p.helps || {})[e.code] && (atBase(p, s, e) || own(e)));
   return l.find(e => atBase(p, s, e)) || (canHelp(s.E) && ready(p, s, s.E) ? s.E : null) || l[0] || null;
 }
 export function requestStatus(p, s, id) {

@@ -4,6 +4,7 @@
 import * as M from './dashboard/model.js';
 import { mainOnly, mainFoothold } from './pilots.js';
 import { nextStudy, study, place as lab, ORDER, PLAIN, CANCEL, HOME } from './study.js';
+import { hunts } from './bill.js';
 import { nextLook, atBeacons, place as beacons } from './megastructure.js';
 
 export const TITLE = 'The Long Way Home';
@@ -56,7 +57,7 @@ export function firstLog(sp) {
   return l.sort((a, b) => b.t - a.t)[0] || null;
 }
 
-const before = (p, s) => p.assist ? 'starts once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : mainFoothold(p) ? 'comes after the foothold at ' + mainFoothold(p).star : mainOnly(p.scouting) ? 'comes after the scouting tour' : p.departure ? 'comes after the trip to ' + p.departure : p.sol && (p.sol.ready || p.sol.sent) ? 'comes after the trip to Sol' : null;
+const before = (p, s) => p.assist ? 'starts once “' + ((p.helpRequests[p.assist] || {}).title || 'the request') + '” is completed' : mainFoothold(p) ? 'comes after the foothold at ' + mainFoothold(p).star : mainOnly(p.scouting) ? 'comes after the scouting tour' : p.departure ? 'comes after the trip to ' + p.departure : p.sol && (p.sol.ready || p.sol.sent) ? 'comes after the trip to Sol' : hunts(p, s.E.code) ? 'comes after the search for Bill' : null;
 const goalOf = s => (s.rep.travel || {}).final_destination || (s.rep.travel || {}).destination || null, towards = (k, s) => !!goalOf(s) && [k.next, (k.stop || {}).star].includes(M.starOf(goalOf(s)));
 const either = l => l.map(x => '“take the path to ' + x.star + '”').join(' or ');
 // What comes next: { text } and at most one of scan, go, done. wait: only the user can go on.
