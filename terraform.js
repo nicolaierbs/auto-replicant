@@ -3,16 +3,20 @@
 // Terraforming devices can't be stowed (no feature “stow”), so they hang on something with a surge drive and several places. Nothing reaches a system without a relay from home, so the replicant has to be there and also sends the carriers back.
 // What every barren planet needs gets printed at once, the rest once the planet is measured: as much as makes the slowest attribute faster and leaves the base part of its stock. If an attribute doesn't move later on, another device follows.
 // The Atmospheric Regulator, which ends it, takes one of each device as a component, and a Processing Array. As long as nobody knows how to make that one, the devices hold the planet where it is.
+// It is too large for any carrier, so it flies folded like a System Hub and is unfolded on site (seen on 2026-12-31: “Cannot attach a large device”). What is refused three times rests until the user says “go on”, and only that: until 1.12.0 everything stood still then, and the planet drifted off.
 import * as M from './dashboard/model.js';
 import { HUMANS, TOOLS, conditions, inside, isGear, isMonitor, isRegulator, level, nextSettings } from './terraform-player.js';
 import { largeLoad } from './transport.js';
 import { aboard, orders } from './delivery.js';
 import { things } from './contribute.js';
+import { form } from './hub-move.js';
 
 export const BASIC = { terraform_monitor: 1, atmo_processor: 1, gas_separator: 1, filtration_array: 1, aquifer_tap: 1, bio_seeder: 1 }, REGULATOR = 'atmospheric_regulator';
 const MIN = 60000, HOUR = 60 * MIN, PIN = 'terraforming', DRONE = 'survey_drone', KEEPER = 'maintenance_drone', CARRIER = 'surge_carrier', PLACES = 4, LIFTS = 3, MOST = 13, EACH = 3, SHARE = .6, QUICK = 40, AHEAD = 24, AGAIN = 6, TRIES = 3, BATCH = 8, LATE = 45000;
 const REVERSIBLE = ['atmo_processor', 'gas_separator', 'aquifer_tap'], code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, x) => (d.features || []).includes(x), sum = o => Object.values(o).reduce((a, b) => a + b, 0), gone = err => err.status >= 400 && err.status < 500 && err.status !== 429, short = (t, n = 160) => String(t || '').slice(0, n);
-const idle = d => !d.travel && /^(idle|reserved|inactive|deployed)?$/.test(d.status || ''), loose = d => idle(d) && !d.stowed_in_device_code && !d.attached_to_device_code, goal = d => (d.travel || {}).final_destination || (d.travel || {}).destination, due = d => Date.parse((d.travel || {}).final_arrives_at || (d.travel || {}).arrives_at) || null, places = d => d.attach_capacity || 1, reach = d => d.in_control_range !== false;
+const idle = d => !d.travel && /^(idle|reserved|inactive|deployed)?$/.test(d.status || ''), loose = d => idle(d) && !d.stowed_in_device_code && !d.attached_to_device_code, goal = d => (d.travel || {}).final_destination || (d.travel || {}).destination, due = d => Date.parse((d.travel || {}).final_arrives_at || (d.travel || {}).arrives_at) || null, places = d => d.attach_capacity || 1, reach = d => d.in_control_range !== false, bare = d => !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code;
+// flat: flies as it is. open, compact or changing: what has to be folded for a flight and unfolded before it works
+const shape = (u, d, now) => can(d, 'modular') ? form(d, (u.folds || {})[code(d)] || {}, now) : 'flat', offline = f => f === 'compact' || f === 'changing', keyOf = (path, b) => path + ' ' + b.command + (b.device || b.destination || '');
 const list = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0] || '', counted = l => l.reduce((o, t) => ({ ...o, [t]: (o[t] || 0) + 1 }), {}), kinds = o => list(Object.entries(o).filter(([, n]) => n > 0).map(([t, n]) => things(t, n)));
 // No other automation uses what belongs to it, and its pilot takes no other orders: the devices only listen to somebody on site
 export const joins = (p, d) => !!p.world && [...p.world.codes, ...p.world.parts, ...p.world.lifts, p.world.drone].includes(code(d));
@@ -37,13 +41,15 @@ export function extra(x, range, count, { base, costs, stock, open = {} }) {
 }
 
 // What comes next, several things at once: { text, until } with acts [[path, body, message]], pick, print, release, lacks and finished for the plan. recipe: the components of the regulator
-export function nextStep(p, s, recipe = {}) {
-  const u = p.world, e = s.all.find(x => x.code === u.who); if (!e) return { text: 'waits until its replicant reports again' }; if (u.held) return { text: 'stands still. ' + u.held + ' Type “go on with the terraforming” to try again', held: true };
+export function nextStep(p, s, recipe = {}, now = Date.now()) {
+  const u = p.world, e = s.all.find(x => x.code === u.who); if (!e) return { text: 'waits until its replicant reports again' };
   const fleet = [...s.devices, ...s.remote], find = c => fleet.find(d => code(d) === c), mine = l => l.map(find).filter(Boolean), gear = mine(u.codes), lifts = mine(u.lifts), drone = u.drone ? find(u.drone) : null, load = t => fleet.filter(d => aboard(d, code(t))), there = d => !d.travel && M.starOf(d.location) === u.star, atHome = d => d.location === u.home && !d.travel;
-  const out = { text: '', acts: [], print: [], pick: {}, release: [] }, say = [], tell = (d, b, text) => out.acts.push(['/devices/' + code(d), b, text]), pend = t => Math.max(p.prints.filter(x => x === t).length, s.printer.reduce((a, x) => a + x.waitingPrints.filter(q => q === t).length, 0)) + s.running.filter(x => x.type === t).length, spare = t => fleet.filter(d => d.device_type === t && atHome(d) && reach(d) && loose(d) && !d.stays && !d.delivery && !d.reserved && !d.kept && !d.busy && !d.tracking_site && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !joins(p, d));
+  const rests = u.rests || [], alone = rests.includes('pilot'), out = { text: '', acts: [], print: [], pick: {}, release: [] }, say = [], tell = (d, b, text) => out.acts.push(['/devices/' + code(d), b, text]), pend = t => Math.max(p.prints.filter(x => x === t).length, s.printer.reduce((a, x) => a + x.waitingPrints.filter(q => q === t).length, 0)) + s.running.filter(x => x.type === t).length, spare = t => fleet.filter(d => d.device_type === t && atHome(d) && reach(d) && loose(d) && !d.stays && !d.delivery && !d.reserved && !d.kept && !d.busy && !d.tracking_site && !p.pinned[code(d)] && !p.repairs.includes(code(d)) && !joins(p, d));
   // On site: carriers unload at the planet and fly home, the drone measures it
   for (const t of lifts.filter(d => there(d) && reach(d) && idle(d))) { const l = load(t); if (!l.length) tell(t, { command: 'travel', destination: u.home }, name(t) + ' flies home empty'); else if (t.location !== u.body) tell(t, { command: 'travel', destination: u.body }, name(t) + ' flies on to ' + u.body); else tell(t, { command: 'detach' }, 'set down ' + kinds(counted(l.map(d => d.device_type))) + ' at ' + u.body); }
-  for (const d of [...gear, drone].filter(d => d && there(d) && reach(d) && loose(d) && d.location !== u.body)) tell(d, { command: 'travel', destination: u.body }, name(d) + ' flies to ' + u.body);
+  for (const d of [...gear, drone].filter(d => d && there(d) && reach(d) && bare(d))) {
+    const f = shape(u, d, now); if (f === 'compact') { if (!u.ending) tell(d, { command: 'unfurl' }, 'unfold ' + name(d)); } else if (f === 'changing') { say.push(name(d) + ' is being unfolded'); out.until = u.folds[code(d)]?.until || null; } else if (idle(d) && d.location !== u.body) tell(d, { command: 'travel', destination: u.body }, name(d) + ' flies to ' + u.body);
+  }
   if (drone && !u.x && drone.location === u.body && !drone.travel && !drone.attached_to_device_code) { if (loose(drone) && reach(drone)) tell(drone, { command: 'scan' }, name(drone) + ' measures ' + u.body); else say.push(name(drone) + ' measures ' + u.body); }
   // At the base
   if (!u.ending) {
@@ -61,10 +67,12 @@ export function nextStep(p, s, recipe = {}) {
       }
     }
     // Loading: the drone first and at once, then the monitor. A carrier waits for what is being printed or can be, but not for materials.
-    const rank = d => d === drone ? 0 : isMonitor(d) ? 1 : isRegulator(d) ? 3 : 2, wait = [...(drone && !u.x ? [drone] : []), ...gear].filter(d => atHome(d) && reach(d) && loose(d)).sort((a, b) => rank(a) - rank(b)), soon = !u.x || coming || Object.keys(missing).some(t => s.running.some(x => x.type === t) || M.RES.every(r => ((s.costs[t] || {})[r] || 0) <= (s.stock[r] || 0))), base = lifts.filter(d => atHome(d) && reach(d) && idle(d)).sort((a, b) => load(b).length - load(a).length);
+    const rank = d => d === drone ? 0 : isMonitor(d) ? 1 : isRegulator(d) ? 3 : 2, here = [...(drone && !u.x ? [drone] : []), ...gear].filter(d => atHome(d) && reach(d) && bare(d)), wait = here.filter(d => { const f = shape(u, d, now); return f === 'compact' || (f === 'flat' && idle(d)); }).sort((a, b) => rank(a) - rank(b)), folding = here.filter(d => ['open', 'changing'].includes(shape(u, d, now)));
+    for (const d of folding) if (shape(u, d, now) === 'changing') { say.push(name(d) + ' is being folded for the flight'); out.until = ((u.folds || {})[code(d)] || {}).until || null; } else if (idle(d)) tell(d, { command: 'compact' }, 'fold ' + name(d) + ' for the flight');
+    const soon = !u.x || coming || folding.length > 0 || Object.keys(missing).some(t => s.running.some(x => x.type === t) || M.RES.every(r => ((s.costs[t] || {})[r] || 0) <= (s.stock[r] || 0))); const base = lifts.filter(d => atHome(d) && reach(d) && idle(d)).sort((a, b) => load(b).length - load(a).length);
     for (const t of base) {
       const l = load(t), next = wait.splice(0, places(t) - l.length); for (const d of next) tell(t, { command: 'attach', device: code(d) }, 'attach ' + name(d) + ' to ' + name(t));
-      if (!next.length && l.length && (l.some(d => code(d) === u.drone) || l.length >= places(t) || !soon)) tell(t, { command: 'travel', destination: u.body }, name(t) + ' flies to ' + u.body + ' with ' + kinds(counted(l.map(d => d.device_type)))); else if (!next.length && !l.length && u.x && !sum(missing) && !out.pick.codes) out.release.push(code(t));
+      if (!next.length && l.length && (l.some(d => code(d) === u.drone) || l.length >= places(t) || !soon)) tell(t, { command: 'travel', destination: u.body }, name(t) + ' flies to ' + u.body + ' with ' + kinds(counted(l.map(d => d.device_type)))); else if (!next.length && !l.length && u.x && !sum(missing) && !folding.length && !out.pick.codes) out.release.push(code(t));
     }
     const free = s.devices.filter(d => can(d, 'surge') && can(d, 'attach') && !can(d, 'cradle') && atHome(d) && d.status === 'idle' && !d.busy && !d.worn && !d.delivery && !d.stowed_in_device_code && !d.attached_to_device_code && !load(d).length && !p.pinned[code(d)] && !largeLoad(p, code(d), true) && !orders(p).some(a => a.carrier === code(d)) && !joins(p, d)).sort((a, b) => places(a) - places(b)), fit = free.filter(d => places(d) >= PLACES || (wait.length === 1 && wait[0] === drone));
     if (wait.length && u.lifts.length < LIFTS && fit.length) out.pick.lift = code(wait[0] === drone && wait.length === 1 ? fit[0] : fit.find(d => places(d) >= wait.length + sum(missing)) || fit.at(-1));
@@ -76,7 +84,7 @@ export function nextStep(p, s, recipe = {}) {
   if (blind) { const other = (p.jobs || {}).who === u.who || (p.sim || {}).who === u.who || (p.departures || {})[u.who]; if (e.rep.travel || other) say.push('waits until ' + e.rep.name + ' is at ' + u.star); else out.acts.push(['/replicants/' + u.who + '/travel', { destination: u.body }, e.rep.name + ' flies to ' + u.body]); }
   const flight = lifts.filter(d => d.travel).sort((a, b) => due(a) - due(b))[0]; if (flight) { say.unshift(name(flight) + ' is on its way ' + (M.starOf(goal(flight)) === u.star ? 'to ' + u.body : 'home')); out.until = due(flight); }
   if (u.ending && !lifts.length) return { text: 'is over', finished: true }; if (u.run && u.run.text) say.unshift(u.run.text); else if (u.x && gear.some(d => d.location === u.body && loose(d))) say.unshift('waits for the first report about ' + u.body);
-  out.acts = out.acts.slice(0, BATCH); out.text = [out.acts.length ? 'next: ' + out.acts[0][2] : '', ...say].filter(Boolean).slice(0, 3).join('; ') || 'waits'; return out;
+  out.acts = out.acts.filter(([path, b]) => !rests.includes(keyOf(path, b)) && !(alone && path.startsWith('/replicants/'))).slice(0, BATCH); if (u.held && !u.ending) return { ...out, text: (alone ? 'its replicant is not sent anywhere. ' : 'one step does not work. ') + u.held + ' Everything else goes on. Type “go on with the terraforming” ' + (alone ? 'to change that' : 'to try it again'), held: true }; out.text = [out.acts.length ? 'next: ' + out.acts[0][2] : '', ...say].filter(Boolean).slice(0, 3).join('; ') || 'waits'; return out;
 }
 
 // The setting of the devices, once per report. Without a Harmonic Dampener only an ocean over more than 90% calms the crust (guide), so the water rises first in that case and is drained afterwards.
@@ -84,7 +92,7 @@ function sea(u, x, gear) {
   const [lo, hi] = u.range.tectonic; if (!x || gear.some(d => d.device_type === 'harmonic_dampener')) return u.range; if (x.tectonic > hi) u.flood = true; else if (x.tectonic < lo + (hi - lo) * .4) u.flood = false; return u.flood ? { ...u.range, hydrosphere: [94, 100] } : u.range;
 }
 async function steer(planner, s, now) {
-  const p = planner.p, u = p.world, sp = planner.sp, fleet = [...s.devices, ...s.remote], gear = fleet.filter(d => u.codes.includes(code(d)) && d.location === u.body && !d.travel && !d.attached_to_device_code && reach(d)); if (!gear.some(isMonitor)) return;
+  const p = planner.p, u = p.world, sp = planner.sp, fleet = [...s.devices, ...s.remote], gear = fleet.filter(d => u.codes.includes(code(d)) && d.location === u.body && !d.travel && !d.attached_to_device_code && reach(d) && !offline(shape(u, d, now))); if (!gear.some(isMonitor)) return;
   const t = u.run ||= { body: u.body, range: u.range, holds: true, on: {}, set: {} }, no = u.no ||= {}, last = (sp.d.terraform || {})[u.body]; u.began ||= now; let report = null;
   if (last && last.t > (u.reported || 0)) { if (u.reported) u.tick = last.t - u.reported; u.reported = last.t; report = last.payload; }
   else if (now - Math.max(u.reported || 0, u.began, u.asked || 0) > Math.max(2 * HOUR, 3 * (u.tick || 0))) { // silent for long: the map says where the planet stands, and the monitor gets switched on once more
@@ -103,7 +111,7 @@ async function steer(planner, s, now) {
   if (t.ticks % AGAIN === 0 && !u.ending) grow(planner, s, t.x, t.base);
 }
 function finish(planner, u, now) {
-  const p = planner.p; (p.worlds ||= []).push({ body: u.body, at: now, ticks: u.run.ticks }); u.ending = true; planner.sp.save(); planner.decision(u.body + ' is terraformed: everything suits humans, and the Atmospheric Regulator holds it', 'You ordered it');
+  const p = planner.p; (p.worlds ||= []).push({ body: u.body, at: now, ticks: u.run.ticks }); u.ending = true; delete u.held; delete u.rests; planner.sp.save(); planner.decision(u.body + ' is terraformed: everything suits humans, and the Atmospheric Regulator holds it', 'You ordered it');
 }
 // More devices, as long as they make it faster and leave enough in stock
 function grow(planner, s, x, base) {
@@ -117,8 +125,9 @@ const recipeOf = sp => { const c = (sp.costsNow('components') || {})[REGULATOR];
 export async function terraform(planner, s, now) {
   const p = planner.p, u = p.world, sp = planner.sp; if (!u) return; const e = s.all.find(x => x.code === u.who); if (e) u.name = e.rep.name; for (const c of u.lifts) p.pinned[c] = PIN;
   if (!u.x && !u.held) { const b = await sp.get('/locations/' + u.body).catch(() => null), x = conditions((b || {}).planet || (b || {}).moon); if (x) { u.x = x; u.drone = null; sp.save(); planner.decision(u.body + ' is measured: ' + words(x), 'The terraforming needs it'); grow(planner, s, x); } }
-  if (!u.held) await steer(planner, s, now); const n = nextStep(p, s, recipeOf(sp)), short_ = u.short ||= {};
-  if (n.finished) { p.world = null; for (const c in p.pinned) if (p.pinned[c] === PIN) delete p.pinned[c]; sp.save(); planner.note('The terraforming of ' + u.body + ' is over, all carriers are home'); return; } if (n.held) return;
+  for (const d of [...s.devices, ...s.remote]) if (u.codes.includes(code(d)) && /^(compact|unfurl)/.test(d.status || '')) ((u.folds ||= {})[code(d)] ||= {}).form = /^compact/.test(d.status) ? 'compact' : 'open'; // even if the reply to the command was lost
+  await steer(planner, s, now); const n = nextStep(p, s, recipeOf(sp), now), short_ = u.short ||= {};
+  if (n.finished) { p.world = null; for (const c in p.pinned) if (p.pinned[c] === PIN) delete p.pinned[c]; sp.save(); planner.note('The terraforming of ' + u.body + ' is over, all carriers are home'); return; }
   // What is picked gets marked at once, otherwise another automation takes it in the same round (seen on 2026-12-30: the drone went to search the belt)
   for (const c of n.release) { u.lifts = u.lifts.filter(x => x !== c); delete p.pinned[c]; } if (n.pick.drone) u.drone = n.pick.drone; for (const c of [n.pick.drone, n.pick.lift, ...(n.pick.codes || []), ...(n.pick.parts || [])]) { const d = s.devices.find(x => code(x) === c); if (d) Object.assign(d, { kept: true, busy: true, status: 'reserved' }); } if (n.pick.codes) { u.codes.push(...n.pick.codes); if (n.pick.codes.some(c => s.devices.some(d => code(d) === c && isRegulator(d)))) u.parts = []; } if (n.pick.parts) u.parts.push(...n.pick.parts); if (n.pick.lift) { u.lifts.push(n.pick.lift); p.pinned[n.pick.lift] = PIN; } if (n.release.length || Object.keys(n.pick).length) sp.save();
   // Something just printed can be missing in the list for a moment, so nothing is ordered before it was missing for a while
@@ -126,19 +135,19 @@ export async function terraform(planner, s, now) {
   if (n.lacks && String(u.lacks) !== String(n.lacks)) { u.lacks = n.lacks; sp.save(); planner.decision('The Atmospheric Regulator for ' + u.body + ' has to wait: nobody knows the blueprint of ' + list(n.lacks.map(M.typeName)), 'Until then the devices hold the planet where it is'); }
   if (!n.acts.length || now - (planner.movedAt.world || 0) < 9000) return; planner.movedAt.world = now;
   for (const [path, b, text] of n.acts) {
-    const k = path + ' ' + b.command + (b.device || b.destination || '');
-    try { await sp.act('POST', path, b, 'You ordered the terraforming of ' + u.body); if (b.destination) planner.note(text); if (u.stumbled) delete u.stumbled[k]; }
-    catch (err) { sp.expire(['devices', 'replicant']); if (gone(err)) { const c = (u.stumbled ||= {}); c[k] = (c[k] || 0) + 1; if (c[k] >= TRIES) { delete u.stumbled; u.held = 'The server refused “' + text + '”: ' + short(err.message) + '.'; planner.decision('The terraforming stands still. ' + u.held, 'It was refused ' + TRIES + ' times'); } sp.save(); } throw err; }
+    const k = keyOf(path, b), turned = r => { if (b.command === 'compact' || b.command === 'unfurl') { (u.folds ||= {})[path.split('/')[2]] = { form: b.command === 'compact' ? 'compact' : 'open', until: Date.parse((r || {}).completes_at) || now + MIN }; planner.note(text[0].toUpperCase() + text.slice(1)); } };
+    try { turned(await sp.act('POST', path, b, 'You ordered the terraforming of ' + u.body)); if (b.destination) planner.note(text); if (u.stumbled) delete u.stumbled[k]; }
+    catch (err) { sp.expire(['devices', 'replicant']); if (gone(err)) { const c = (u.stumbled ||= {}); c[k] = (c[k] || 0) + 1; if (c[k] >= TRIES) { delete c[k]; (u.rests ||= []).push(k); u.held = 'The server refused “' + text + '”: ' + short(err.message) + '.'; planner.decision('One step of the terraforming does not work. ' + u.held, 'It was refused ' + TRIES + ' times'); } sp.save(); } throw err; }
   }
   sp.expire(['devices', 'replicant']); sp.save();
 }
 
 export function callOff(p) {
   const u = p.world, s = u.lifts.length; for (const c of [...u.codes, ...u.parts]) delete p.pinned[c]; if (!s) { p.world = null; return 'The terraforming is called off. What is printed stays where it is.'; }
-  u.ending = true; delete u.held; return 'The terraforming is called off. Its carriers come home, what is at ' + u.body + ' stays there.';
+  u.ending = true; delete u.held; delete u.rests; return 'The terraforming is called off. Its carriers come home, what is at ' + u.body + ' stays there.';
 }
 // For the dashboard and the prompt box, from memory only
-export const view = (p, s, sp) => ({ ...nextStep(p, s, recipeOf(sp)), body: p.world.body, name: p.world.name });
+export const view = (p, s, sp) => ({ ...nextStep(p, s, recipeOf(sp), sp.now()), body: p.world.body, name: p.world.name });
 export const status = (p, s, sp, clock) => { const u = p.world, n = view(p, s, sp); return 'Terraforming of ' + u.body + ', steered by ' + u.name + '. Now: ' + n.text.replace(/^next: /, 'next, ') + (n.until ? ' until ' + clock(n.until) : '') + '.' + (u.x ? ' Measured before it began: ' + words(u.x) + '.' : '') + ' Devices: ' + kinds(u.kit) + '.' + (u.tick ? ' The planet changes every ' + Math.max(1, Math.round(u.tick / MIN)) + ' min.' : ''); };
 
 // What the prompt box understands about it. null: the text is about something else.
@@ -146,7 +155,7 @@ export async function worldCommand(text, { sp, planner, s, who, ok, pausedNote, 
   const p = planner.p, t = text.replace(/[.!?]+$/, ''), k = t.toLowerCase(), m = t.match(/^terraform (?:the (?:planet|moon|world) )?([A-Z]+-\d+(?:-\d+)?)(?: for (?:the )?humans)?$/i);
   if (/^(?:the |my |show )?terraforming$/.test(k)) return { text: p.world ? status(p, s, sp, clock) : 'No terraforming is ordered. “NAME: terraform PLANET” orders one.' + ((p.worlds || []).length ? ' Done: ' + list(p.worlds.map(w => w.body)) + '.' : '') };
   if (/^(?:cancel|stop|end) (?:the |my )?terraforming$/.test(k)) { if (!p.world) return { text: 'No terraforming is ordered.' }; const r = callOff(p); sp.save(); return { text: r }; }
-  if (/^(?:go on|continue|resume)(?: with)?(?: the)? terraforming$/.test(k)) { if (!p.world) return { text: 'No terraforming is ordered.' }; delete p.world.held; delete p.world.stumbled; p.world.no = {}; sp.save(); return { text: status(p, s, sp, clock) }; }
+  if (/^(?:go on|continue|resume)(?: with)?(?: the)? terraforming$/.test(k)) { if (!p.world) return { text: 'No terraforming is ordered.' }; delete p.world.held; delete p.world.rests; delete p.world.stumbled; p.world.no = {}; sp.save(); return { text: status(p, s, sp, clock) }; }
   if (!m) return null; if (p.world) return { text: status(p, s, sp, clock) }; const body = m[1].toUpperCase(), star = M.starOf(body), lack = Object.keys(BASIC).filter(x => !s.costs[x]); if (lack.length) return { text: 'You don’t know the blueprint of ' + list(lack.map(M.typeName)) + ' yet. “Terraforming Training” unlocks them, type “run Terraforming Training”.' };
   const b = await sp.get('/locations/' + body).catch(() => null), q = (b || {}).planet || (b || {}).moon; if (!q) return { text: 'I don’t know the planet or moon “' + body + '”.' }; if (/gas|giant/i.test(q.type || '')) return { text: body + ' is a gas giant, nobody can live there.' }; const x = conditions(q); if (x && inside(x, HUMANS).length === 7) return { text: body + ' suits humans already: ' + words(x) + '.' };
   const pilots = s.all.filter(e => e !== s.E && e.host && /_vessel$/.test(e.host.device_type)), e = who && who !== s.E ? who : pilots.find(e => M.starOf(e.rep.location) === star); if (!e || !pilots.includes(e)) return { text: 'Who steers it on site? Nothing reaches ' + star + ' from home, so another replicant with a vessel has to be there: “NAME: terraform ' + body + '”.' };
