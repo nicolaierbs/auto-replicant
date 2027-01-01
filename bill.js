@@ -9,7 +9,7 @@ import { vesselWaits, LIMIT } from './wear.js';
 import { active as onTrail } from './trail.js';
 
 export const KEEPER = 'A8F48B26', SHOP = '3BF0ED09', PIN = 'bill', KIT = ['ftl_beacon', 'maintenance_drone', 'maintenance_drone', 'compute_core', 'ftl_beacon', 'compute_core', 'compute_core', 'ftl_beacon']; // KEEPER and SHOP: Bill and the controller of his shop, as the list of all shops names them. KIT: the most important first, a Racing Vessel only has room for four
-const HOUR = 3600000, MIN = 60000, SOL = 'SOL', BEACON = 'ftl_beacon', BOT = 'maintenance_drone', CORE = 'compute_core', FREIGHT = 'cargo_freighter', TRIES = 3, EVERY = 10 * MIN, STAYS = 20 * HOUR, ARRIVES = 90 * MIN, LONG = 26 * HOUR, ENOUGH = 4 * 24 * HOUR, COPY = 4 * HOUR, PATIENCE = 2 * MIN, LEAST = 400, TURN = 1, EXACT = .55, FAR = 400, BAND = [20, 80]; // LEAST: so many units have to lie there before a freighter flies for hours to fetch them
+const HOUR = 3600000, MIN = 60000, SOL = 'SOL', BEACON = 'ftl_beacon', BOT = 'maintenance_drone', CORE = 'compute_core', FREIGHT = 'cargo_freighter', TRIES = 3, EVERY = 10 * MIN, STAYS = 20 * HOUR, ARRIVES = 90 * MIN, LONG = 26 * HOUR, ENOUGH = 4 * 24 * HOUR, COPY = 4 * HOUR, PATIENCE = 2 * MIN, LEAST = 400, TURN = 1, EXACT = .55, FAR = 400; // LEAST: so many units have to lie there before a freighter flies for hours to fetch them
 const code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, x) => (d.features || []).includes(x), plain = t => /^[\w-]{1,60}$/.test(t || ''), gone = e => e.status >= 400 && e.status < 500 && e.status !== 429, tally = (l, t) => l.filter(x => x === t).length;
 const goal = r => (r.travel || {}).final_destination || (r.travel || {}).destination || null, due = r => Date.parse((r.travel || {}).final_arrives_at || (r.travel || {}).arrives_at) || null, idle = d => /^(idle|inactive|deployed|monitoring|reserved)?$/.test(d.status || ''), list = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0] || '';
 const loose = (d, at) => !!at && d.location === at && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && idle(d), things = l => list([...new Set(l)].map(t => tally(l, t) + ' ' + M.typeName(t) + (tally(l, t) > 1 ? 's' : '')));
@@ -17,19 +17,17 @@ const loose = (d, at) => !!at && d.location === at && !d.travel && !d.stowed_in_
 export const hunts = (p, c) => !!p.hunt && p.hunt.who === c;
 export const mayPrint = p => p.hunt.started || p.hunt.over ? [] : [BEACON, CORE, BOT];
 
-// The stars in a direction. The log gives it with two decimals, so it is off by half a degree at most (EXACT). All stops he has named so far were 33 to 56 light years from SOL, so stars in that range (BAND) come first, and then the closest, because few lie in such a narrow cone by chance. On 2027-01-01 a star 7 light years from SOL lay on his way, and he only flew past it.
-export function along({ names, positions }, from, v, turn = TURN, max = 4) {
+// The stars in a direction. The log gives it with two decimals, so it is off by half a degree at most (EXACT). Those that fit that well come first, and among them the closest: about 0.004 stars per cubic light year make one 7 light years away turn up there by chance only once in several thousand times.
+export function along({ names, positions }, from, v, turn = TURN) {
   const at = names.indexOf(from), n = Math.hypot(...v), out = []; if (at < 0 || !(n > 0)) return out; const [x, y, z] = positions.subarray(at * 3, at * 3 + 3);
   for (let i = 0; i < names.length; i++) {
     const a = positions[i * 3] - x, b = positions[i * 3 + 1] - y, c = positions[i * 3 + 2] - z, ly = Math.hypot(a, b, c); if (i === at || !(ly > .1) || ly > FAR) continue;
-    const off = Math.acos(Math.min(1, (a * v[0] + b * v[1] + c * v[2]) / ly / n)) * 180 / Math.PI; if (off <= turn) out.push({ star: names[i], ly: Math.round(ly * 10) / 10, off: Math.round(off * 100) / 100, late: (off > EXACT ? 2 : 0) + (ly < BAND[0] || ly > BAND[1] ? 1 : 0) });
+    const off = Math.acos(Math.min(1, (a * v[0] + b * v[1] + c * v[2]) / ly / n)) * 180 / Math.PI; if (off <= turn) out.push({ star: names[i], ly: Math.round(ly * 10) / 10, off: Math.round(off * 100) / 100, late: off > EXACT ? 1 : 0 });
   }
-  return out.sort((a, b) => a.late - b.late || a.ly - b.ly).slice(0, max).map(({ star, ly, off }) => ({ star, ly, off }));
+  return out.sort((a, b) => a.late - b.late || a.ly - b.ly).slice(0, 4).map(({ star, ly, off }) => ({ star, ly, off }));
 }
-// Does a star fit without any doubt? If none does, the one he flew to may be newer than the catalogue, which is kept for a week and grows whenever any player finds stars. Then a new one is fetched.
-// On 2027-01-01 only one 7 light years from SOL and one further off his direction were known, and the vessel set off for the first.
-const sure = q => !!q && q.off <= EXACT && q.ly >= BAND[0] && q.ly <= BAND[1];
-async function aim(planner, from, v, now) { const l = along(await planner.sky(), from, v); return sure(l[0]) ? l : along(await planner.sky(now - HOUR), from, v); }
+// If no star fits well, the one he flew to may be newer than the catalogue, which is kept for a week and grows whenever any player finds stars. Then a new one is fetched.
+async function aim(planner, from, v, now) { const l = along(await planner.sky(), from, v); return l.length && l[0].off <= EXACT ? l : along(await planner.sky(now - HOUR), from, v); }
 // What the log of a beacon says about him: his last departure to another star, or stays, if he arrived and did not leave again. A flight within the system has no direction.
 export function track(audit, after, now) {
   const l = ((audit || {}).audit || []).filter(x => x.replicant_code === KEEPER).map(x => ({ t: Date.parse(x.logged_at), away: x.travel_type === 'departure', v: x.vector ? (Array.isArray(x.vector) ? x.vector : String(x.vector).split(',')).map(Number) : null })).filter(x => x.t > after).sort((a, b) => b.t - a.t);
@@ -86,7 +84,7 @@ export function nextStep(p, s, now) {
   }
 
   if (u.shop) { // he is found: everything he trades for is set down, then each offer that is worth it
-    if (at !== u.shop.at) return leave(u.shop.at); if (!u.offers) return { text: 'next: read what Bill offers at ' + at, ask: true };
+    if (at !== u.shop.at) return leave(u.shop.at); if (!u.offers) return { text: u.empty ? who + ' waits at ' + at + ' until Bill opens his shop' : 'next: read what Bill offers at ' + at, ask: true };
     const x = choose(p, s, u, [...aboard, ...here]), out = x ? Object.entries(x.wants).flatMap(([t, n]) => aboard.filter(d => d.device_type === t).slice(0, Math.max(0, n - here.filter(d => d.device_type === t).length))) : [];
     const l = open(out.map(d => on(d, { command: 'deploy' }, name(d) + ' is set down for Bill'))); if (l.length) return few('set down what Bill gets', l); if (x && !out.length) return { text: 'next: trade ' + tells(x), buy: x };
     if ((u.got || []).some(t => !fleet.some(d => d.device_type === t)) && now - (u.bought || 0) < PATIENCE) return { text: who + ' waits for the delivery at ' + at };
@@ -126,19 +124,25 @@ async function see(planner, u, now) {
   const t = now - Math.max(u.spot.t || 0, u.last || 0, u.since); if (t > LONG && !u.told) { u.told = true; sp.save(); planner.decision('Bill has not passed ' + u.spot.star + ' for a day, ' + u.name + ' keeps waiting', 'His announcements on BobNet say that he moves about once a day'); }
   if (t > ENOUGH) { if (u.started) u.done = now; else u.over = true; sp.save(); planner.decision('The search for Bill ends, he has not passed ' + u.spot.star + ' for four days', 'The beacon stays there and keeps its log'); }
 }
-// A search that set off with a version before 1.16.3 may be on its way to a star he only flew past: its direction is read from the log once more
-async function aimAgain(planner, u, now) {
-  const p = planner.p, sp = planner.sp, r = await sp.get('/devices/' + u.spot.code + '/audit?latest=true&limit=50&replicant_code=' + KEEPER), x = track(r, u.trace.t - MIN, now), was = u.trace.stars[0].star; if (!x || !x.v) { u.trace.v = null; sp.save(); return; }
-  const l = await aim(planner, u.spot.star, x.v, now); u.trace = { ...u.trace, t: x.t, v: x.v, stars: l.length ? l : u.trace.stars }; if (p.bill && p.bill.at && !(p.bill.offers || []).length) { delete p.bill.at; delete p.bill.star; } sp.save();
-  if (l.length && l[0].star !== was) planner.decision('Bill is more likely in ' + l[0].star + ', ' + l[0].ly + ' light years from ' + u.spot.star + ', than in ' + was + '. ' + u.name + ' flies there next', 'A new catalogue of all stars shows it in his direction, ' + x.v.join(', '));
-}
 // The vessel can be there before him, so nobody counts as missing until he has had the time to arrive
 async function look(planner, s, u, now) {
   if (now < (u.trace.next || 0)) return; const p = planner.p, sp = planner.sp, star = u.trace.stars[0].star, fits = l => (l || []).find(x => x.owner_replicant_code === KEEPER && plain(x.controller_code) && /^[A-Z0-9-]+$/.test(x.location || '') && M.starOf(x.location) === star), key = '/locations/' + star; let x = fits(((await sp.get('/replicants/' + u.who + '/traders').catch(refused)) || {}).traders);
   if (!x) { await sp.act('POST', '/replicants/' + u.who + '/scan', {}, 'Bill flew in this direction, and a scan shows shops'); if (sp.d.responses[key]) sp.d.responses[key].t = 0; x = fits(((await sp.get(key).catch(refused)) || {}).shops); }
-  if (!x && (((await sp.get('/devices/' + SHOP + '/trades').catch(refused)) || {}).trades || []).length) x = { controller_code: SHOP, location: s.all.find(q => q.code === u.who).rep.location }; // he trades here, only his place stays hidden. An empty list says nothing: that is what the server sends while he is still flying (seen on 2027-01-01)
-  if (x) { u.shop = { code: x.controller_code, at: x.location, star, t: now }; p.bill = { ...(p.bill || {}), star, at: x.location, t: now }; sp.save(); return planner.decision('Bill is found, his shop is at ' + x.location, 'It lies in the direction he left ' + u.spot.star + ' in'); }
-  if (now < u.trace.t + ARRIVES) { u.trace.next = now + EVERY; sp.save(); return; } u.trace.next = 0; const empty = u.trace.empty = [...(u.trace.empty || []), star], l = u.trace.v ? await aim(planner, u.spot.star, u.trace.v, now) : u.trace.stars; u.trace.stars = l.filter(q => !empty.includes(q.star)); const next = u.trace.stars[0]; if (!next) u.trace = null; sp.save(); planner.decision('Bill is not in ' + star + (next ? ', next is ' + next.star : ', ' + u.name + ' goes back to ' + u.spot.star + ' and waits for his next move'), 'Neither the list of shops nor a scan shows him there');
+  if (!x && await sp.get('/devices/' + SHOP + '/trades').catch(refused)) x = { controller_code: SHOP, location: s.all.find(q => q.code === u.who).rep.location }; // his place stays hidden, but the server only answers this to somebody in the same system
+  if (x) { u.shop = { code: x.controller_code, at: x.location, star, t: now }; u.empty = 0; u.asked = 0; sp.save(); return planner.decision('Bill is found, his shop is at ' + x.location, 'It lies in the direction he left ' + u.spot.star + ' in'); }
+  if (now < u.trace.t + ARRIVES) { u.trace.next = now + EVERY; sp.save(); return; } return elsewhere(planner, u, star, now);
+}
+async function elsewhere(planner, u, star, now) {
+  const empty = u.trace.empty = [...(u.trace.empty || []), star], l = u.trace.v ? await aim(planner, u.spot.star, u.trace.v, now) : u.trace.stars; u.trace.next = 0; u.trace.stars = l.filter(q => !empty.includes(q.star)); const next = u.trace.stars[0]; if (!next) u.trace = null; planner.sp.save();
+  planner.decision('Bill is not in ' + star + (next ? ', next is ' + next.star : ', ' + u.name + ' goes back to ' + u.spot.star + ' and waits for his next move'), 'Neither the list of shops nor a scan shows him there');
+}
+// Right after his arrival the shop answers but offers nothing. On 2027-01-01 Nico-1 was there 10 minutes after he had passed SOL, got an empty list four times and flew home, and minutes later Bill announced that he had settled in. So it waits as long as he usually stays.
+async function ask(planner, u, now) {
+  const p = planner.p, sp = planner.sp; if (now - (u.asked || 0) < EVERY && u.empty) return; u.asked = now; const r = await sp.get('/devices/' + u.shop.code + '/trades').catch(refused), unread = t => t.current_stock !== 0 && !offer(t);
+  if (!r) { const star = u.shop.star; u.shop = null; u.empty = 0; return elsewhere(planner, u, star, now); } const l = r.trades || [];
+  if (!l.length && now < u.trace.t + STAYS) { u.empty = (u.empty || 0) + 1; sp.save(); if (u.empty === 1) planner.decision(u.name + ' waits at ' + u.shop.at + ' until Bill opens his shop', 'The server answers about his shop only in the same system, so he is there, but he offers nothing yet'); return; }
+  if (l.some(unread)) planner.note('Bill has an offer the plan can’t read: ' + JSON.stringify(l.find(unread)).slice(0, 300));
+  u.offers = l.map(offer).filter(Boolean); p.bill = { ...(p.bill || {}), star: u.shop.star, at: u.shop.at, t: now, offers: u.offers }; sp.save(); planner.decision('Bill offers: ' + (u.offers.map(tells).join('; ') || 'nothing right now'), 'You had ' + u.name + ' track him down');
 }
 async function trade(planner, u, o, now) {
   const sp = planner.sp, had = u.got || [], goods = u.goods; (u.trades ||= {})[o.code] = (u.trades[o.code] || 0) + 1; u.bought = now; u.got = [...new Set([...had, ...Object.keys(o.gives)])]; u.goods = { ...goods }; for (const [r, n] of Object.entries(o.brings)) u.goods[r] = (u.goods[r] || 0) + n; sp.save(); // before the command: a lost reply must not buy it twice
@@ -151,7 +155,6 @@ export async function findBill(planner, s, now) {
   const p = planner.p, u = p.hunt, sp = planner.sp, e = s.all.find(x => x.code === u.who); if (!e) return; u.name = e.rep.name; const at = e.rep.travel ? goal(e.rep) : e.rep.location;
   if (!u.started && u.flown && at && at !== u.home) { u.started = now; sp.save(); }
   if (u.lost && now - u.bought > PATIENCE) { const o = u.lost, l = Object.keys(o.gives); u.lost = null; if (l.length && !l.some(t => [...s.devices, ...s.remote].some(d => d.device_type === t))) { u.trades[o.code]--; u.got = u.got.filter(t => !l.includes(t)); } sp.save(); } // the reply was lost, and nothing came of it
-  if (u.trace && u.trace.v === undefined && u.spot && !u.shop) await aimAgain(planner, u, now);
   const n = nextStep(p, s, now); if (n.held) return;
   if (n.finished) { if (u.freight && p.pinned[u.freight] === PIN) delete p.pinned[u.freight]; p.hunt = null; sp.save(); return planner.decision(u.over && !u.started ? 'The search for Bill is called off' : u.shop ? u.name + ' is back from Bill’s shop' + ((u.got || []).length ? ' with ' + list(u.got.map(M.typeName)) : '') : u.name + ' is back from the search for Bill', 'You ordered it'); }
   if (n.print) { for (const t of n.print) await planner.addPrint(t, true); return planner.decision(things(n.print) + ' go to the front of the print list', 'Bill trades for them, and one FTL Beacon has to log his route'); }
@@ -159,7 +162,7 @@ export async function findBill(planner, s, now) {
   if (n.close) { u.done = now; sp.save(); return; } if (n.leave) { const left = u.goods; u.goods = null; sp.save(); return planner.decision(amounts(left) + ' stay at ' + u.shop.at, 'No Cargo Freighter could fetch them'); }
   if (n.hire) { u.freight = n.hire; p.pinned[n.hire] = PIN; sp.save(); return; }
   if (n.see) return see(planner, u, now); if (n.look) return look(planner, s, u, now); if (n.buy) return trade(planner, u, n.buy, now);
-  if (n.ask) { if (now - (u.asked || 0) < EVERY && u.empty) return; u.asked = now; const r = await sp.get('/devices/' + u.shop.code + '/trades').catch(refused); if (!r) { u.shop = null; u.trace = null; sp.save(); return planner.decision('Bill has left before ' + u.name + ' arrived', 'His shop doesn’t answer any more'); } const l = r.trades || []; if (!l.length && (u.empty = (u.empty || 0) + 1) < 4) { sp.save(); return; } if (l.some(t => t.current_stock !== 0 && !offer(t))) planner.note('Bill has an offer the plan can’t read: ' + JSON.stringify(l.find(t => t.current_stock !== 0 && !offer(t))).slice(0, 300)); u.offers = l.map(offer).filter(Boolean); p.bill = { ...(p.bill || {}), offers: u.offers }; sp.save(); return planner.decision('Bill offers: ' + (u.offers.map(tells).join('; ') || 'nothing right now'), 'You had ' + u.name + ' track him down'); }
+  if (n.ask) return ask(planner, u, now);
   if (!n.acts) return; let failed = null;
   for (const [path, b, text] of n.acts) {
     const key = path + ' ' + (b.command || ''); if (now - (planner.movedAt[key] || 0) < 9000) continue; planner.movedAt[key] = now;
@@ -171,10 +174,10 @@ export async function findBill(planner, s, now) {
 
 const ORDER = /^(?:please\s+)?(?:find|follow|visit|look\s+for|search\s+for|hunt(?:\s+for|\s+down)?|track(?:\s+down)?|shop\s+at)\s+(?:the\s+)?(?:bill(?:[’']?s)?(?:\s+(?:shop|skunkworks))?|skunkworks)$/i, STATUS = /^(?:where\s+is\s+|the\s+search\s+for\s+)?(?:the\s+)?(?:bill|skunkworks)(?:[’']s\s+shop)?$/i, CANCEL = /^(?:cancel|stop|end)\s+(?:the\s+)?(?:search\s+for|hunt\s+for|looking\s+for|tracking(?:\s+down)?)?\s*(?:bill|skunkworks)$/i, GO = /^go\s+on\s+with\s+the\s+(?:search|hunt)(?:\s+for\s+bill)?$/i;
 const last = (p, clock) => p.bill && p.bill.at ? ' He was last seen at ' + p.bill.at + ', ' + clock(p.bill.t) + '.' + ((p.bill.offers || []).length ? ' His offers there: ' + p.bill.offers.map(tells).join('; ') + '.' : '') : '';
-// For “Bill”: what lies in his direction, also a bit beside it, and how old the catalogue is
+// For “Bill”: what lies in his direction, and how old the catalogue is
 async function around(planner, u, now) {
-  if (!u.trace || !u.trace.v || u.shop) return ''; const sky = await planner.sky().catch(() => null), l = sky ? along(sky, u.spot.star, u.trace.v, 2, 8) : []; if (!l.length) return '';
-  return ' In his direction from ' + u.spot.star + ' lie ' + list(l.map(x => x.star + ' (' + x.ly + ' light years, ' + x.off + '° beside it)')) + ', by a catalogue of ' + sky.names.length + ' stars that is ' + Math.round(Math.max(0, now - sky.t) / HOUR) + ' h old.';
+  if (!u.trace || !u.trace.v || u.shop) return ''; const sky = await planner.sky().catch(() => null), l = sky ? along(sky, u.spot.star, u.trace.v) : []; if (!l.length) return '';
+  return ' In his direction from ' + u.spot.star + (l.length > 1 ? ' lie ' : ' lies ') + list(l.map(x => x.star + ' (' + x.ly + ' light years, ' + x.off + '° beside it)')) + ', by a catalogue of ' + sky.names.length + ' stars that is ' + Math.round(Math.max(0, now - sky.t) / HOUR) + ' h old.';
 }
 const taken = (p, s, e) => e === s.E ? mainFoothold(p) || mainOnly(p.scouting) || p.departure || p.assist || p.sol || (onTrail(p) && !p.trail.over) || (p.helps || {})[e.code] : [p.shop, p.sim, p.jobs, p.tour, p.gift, p.quest, p.world, p.study, p.scouting, ...ventures(p)].some(o => (o || {}).who === e.code) || (p.helps || {})[e.code] || (p.departures || {})[e.code];
 export async function billCommand(raw, { sp, planner, s, who, ok, pausedNote, clock }) {
