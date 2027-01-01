@@ -294,3 +294,7 @@ test('what is between the stars counts for its delivery: nothing is taken from a
   const p = { delivery: order('ANNA', { carrier: P2 }), deliveries: [order('BEN')], pinned: {}, repairs: [], prints: [] }, flies = drone('F1', far), here = drone('F2'); assert.deepEqual([...assignedDevices(p, [flies, here])], [['F2', 'BEN']]);
   const s = { devices: [{ ...here, delivery: 'BEN' }], remote: [flies] }; assert.equal(owed(p, everyDevice(s), 'maintenance_drone'), 0); assert.equal(owed(p, s.devices, 'maintenance_drone'), 1, 'only all devices tell the truth');
 });
+test('a worn plate that waits for its repair is nobody’s carrier until then', () => {
+  const p = { place: B, delivery: null, deliveries: ['ANNA', 'BEN'].map(x => ({ star: x, goal: x + '-BELT-1', home: B, open: { survey_drone: 1 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: 0 })), pinned: {}, repairs: [], freight: {}, prints: [] }, s = { now: 0, running: [], printer: [], remote: [], devices: [plateAt(P2, B, { worn: true, status: 'waits for repair' }), { ...device('survey_drone', B), delivery: 'ANNA' }, { ...device('survey_drone', B), delivery: 'BEN' }] };
+  for (const a of p.deliveries) { const n = nextDelivery(p, s, a); assert.equal(n.text, 'waits for a free Surge Plate, 1 Survey Drone to go'); assert.equal(n.carrier, undefined); } Object.assign(s.devices[0], { worn: false, status: 'idle' }); assert.equal(nextDelivery(p, s, p.deliveries[0]).carrier, P2);
+});
