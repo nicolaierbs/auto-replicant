@@ -2,7 +2,7 @@
 // Acts only while the plan is on and a replicant is in the system of the base. Touches only printers, Mining Drones, transporters and the Maintenance Drone.
 import * as M from './dashboard/model.js';
 import { runAs } from './decisions.js';
-import { amounts, amount, isTransporter, incoming, runTransports, learnRequests, learnRequest, assist, requestTips, interstellar, move, helping, helpOut, helpStatus, promised, wanted } from './transport.js';
+import { amounts, amount, isTransporter, isStray, incoming, runTransports, learnRequests, learnRequest, assist, requestTips, interstellar, move, helping, helpOut, helpStatus, promised, wanted } from './transport.js';
 import { meetRequests, requestList, handled } from './requests.js';
 import { replicate, readyToClone, waitsFor, into } from './replicate.js';
 import { addVessels } from './fleet.js';
@@ -203,7 +203,7 @@ export class Planner {
     if (p.auto.worlds && p.tour && p.jobs && p.place) await this.attempt('Terraforming near a station', 5 * MIN, () => settle(this, s, now), 'auto terraforming');
     if ((p.auto.recall || Object.keys(p.recall || {}).length) && p.place) await this.attempt('Bringing spare drones home', 5 * MIN, () => recallDrones(this, s, now), 'auto recall'); // after everything that orders deliveries, because they come first. Switched off, it still lets go of those that were to leave
     if (orders(p).length) await this.attempt('The delivery', MIN, () => deliver(this, s, now));
-    if (p.transports.length) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));
+    if (p.transports.length || s.devices.some(d => isStray(p, s, d))) await this.attempt('The transport', MIN, () => runTransports(this, s, now, p.prints.length ? demand([p.prints[0]], s.costs, s.stock) : {}));
     let missingList; const gaps = async () => missingList ??= await findGaps(this, s);
     if (p.auto.dropSites && p.auto.explore) await this.attempt('Giving up a site', 10 * MIN, async () => dropSites(this, s, now, await gaps()), 'drop sites');
     if (p.auto.explore && s.belt && s.present) await this.attempt('Exploring', 10 * MIN, () => explore(this, s, now, this.shortage(s), this.shortOf(s).length > 0), 'explore');

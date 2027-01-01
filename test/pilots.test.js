@@ -13,7 +13,7 @@ import { ready } from '../next-foothold.js';
 import { helper } from '../requests.js';
 import { limits } from '../printer.js';
 import { setsOut, nextStep, hired } from '../shop.js';
-import { largeLoad, learnRequest, wanted } from '../transport.js';
+import { largeLoad, learnRequest, wanted, runTransports } from '../transport.js';
 import { bringHome } from '../automation.js';
 import { nextType, waiting } from '../fleet.js';
 import { ventures } from '../pilots.js';
@@ -233,6 +233,13 @@ test('Cargo Vessel: stays ready for Propulsors, for its replicant and with drone
   const matrix = { device_type: 'empty_replicant_matrix', location: B }, copy = { place: B, clone: { goal: null, want: 'cargo_vessel' } }; assert.equal(keepsReady(copy, d, [], now), false, 'the matrix is still being printed'); assert.equal(keepsReady(copy, d, [matrix], now), true); assert.equal(keepsReady({ ...copy, clone: { goal: null, want: 'heaven_vessel' } }, d, [matrix], now), false);
   await still(u => { u.w.dev.push({ ...u.w.dev.find(d => d.device_type === 'autofactory'), device_code: 'E0E0E0E0', device_type: 'empty_replicant_matrix', features: ['stow'] }); u.planner.p.clone = { goal: null, want: 'cargo_vessel', since: u.w.t }; });
   await still(u => { u.planner.p.delivery = { star: 'X', goal: 'X-BELT-1', home: B, open: { survey_drone: 1 }, fetch: {}, delivered: {}, carrier: CV, borrowed: [], since: u.w.t }; }); await still(() => {}, { stowed_devices: [{ device_code: 'S', device_type: 'survey_drone' }] });
+});
+test('Cargo Vessel: it always gets unloaded at the base, even if its order got lost or it is needed for something else right after loading', async () => {
+  const full = { cargo_used: 60, cargo: { structural: 60 } }, u = world({ dev: [LINK, cargoVessel(B, full)] }); await u.run(8); assert.equal(u.w.store.structural, 60); assert.equal(u.w.dev.find(d => d.device_code === CV).cargo_used, 0); calm(u);
+  const v = world({ dev: [LINK, cargoVessel(B, full)] }); v.planner.p.pinned[CV] = 'manual'; await v.run(8); assert.equal(v.w.dev.find(d => d.device_code === CV).cargo_used, 60, 'loaded by the user');
+  // Right after loading the list still shows an empty hold, and an asteroid turns up
+  const now = Date.parse('2026-01-01T12:00:00Z'), ship = { ...cargoVessel(ZB)[2], device_type: 'cargo_vessel', location: ZB, status: 'idle' }, order = { id: 1, from: ZB, to: B, open: {}, delivered: {}, codes: [CV], remote: true }, step = async (d, t) => { const p = { transports: [structuredClone(order)], freight: { [CV]: { job: 1, l: { structural: 60 }, t } }, pinned: {} }; await runTransports({ p, movedAt: {}, sp: { act: async () => ({}), save() {}, outage: () => false }, decision() {}, note() {} }, { devices: [d], remote: [], here: B, L: { inv: {} }, present: true }, now); return p; };
+  assert.ok((await step({ ...ship, busy: true }, now - 20000)).freight[CV], 'it keeps its order'); assert.equal((await step({ ...ship, busy: true }, now - 600000)).freight[CV], undefined, 'the hold is really empty');
 });
 test('Cargo Vessel: if the server does not let it fly without a replicant, materials go back and the others carry on', async () => {
   const no = u => { u.w.refused = (b, d) => !!d && d.device_type === 'cargo_vessel' && b.command === 'travel'; };

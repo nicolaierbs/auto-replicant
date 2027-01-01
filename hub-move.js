@@ -23,6 +23,8 @@ export function nextStep(p, s, now, u = p.hubMove) {
   if (h.location === u.goal) return f === 'compact' ? launch(h, { command: 'unfurl' }, 'unfold it', { carrier: null, form: 'open' }) : running(h) || !hub ? { hub: code(h), text: 'is active', finished: true } : { ...launch(h, { command: 'activate' }, 'activate it', { carrier: null }), switchOn: true };
   if (M.starOf(h.location) === star) return launch(h, { command: 'travel', destination: u.goal }, 'fly to ' + u.goal, { carrier: null });
   if (f !== 'compact') return launch(h, { command: 'compact' }, 'fold it for the flight', { form: 'compact' });
+  // Between the stars nobody can steer the one it has called, so it isn't among the devices in reach. It is still coming: until 1.16.1 another one was called every minute, and on 2027-01-01 four carriers flew to one Observatory.
+  const called = u.carrier && lookup(u.carrier); if (called && called.travel) return pause('waits until ' + name(called) + ' has finished its trip', { carrier: code(called) });
   // A carrier with nothing on it, or only transporters that can wait meanwhile. What the user has placed is left alone.
   const last = x => (x.attached_devices || []).map(y => lookup(code(y)) || y), rank = x => (code(x) === u.carrier ? 0 : 4) + (x.location === h.location ? 0 : 2) + (last(x).length ? 1 : 0);
   const z = s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && code(x) !== (p.shop || {}).lift && !rest.some(o => [o.carrier, (o.borrowed || {}).carrier].includes(code(x))) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((a, b) => rank(a) - rank(b))[0], l = z ? last(z) : [];

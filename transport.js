@@ -3,7 +3,7 @@ import * as M from './dashboard/model.js';
 import { taken, holds, grounded, onlyPrints } from './delivery.js';
 import { others, flies, ventures } from './pilots.js';
 
-const LOW = 10; // less is not worth a flight
+const MIN = 60000, LOW = 10; // less is not worth a flight
 export const amounts = m => M.RES.filter(r => m[r] > 0).map(r => Math.floor(m[r]) + ' ' + M.RES_NAME[r]).join(', ');
 export const amount = m => M.RES.reduce((a, r) => a + Math.max(0, Math.floor((m || {})[r] || 0)), 0);
 // A Cargo Vessel has a hold for materials too. It takes them only while no drones are aboard and nothing needs it (busy, set by the plan from keepsReady), and Cargo Freighters go first, because they are faster and take more.
@@ -18,6 +18,9 @@ export const interstellar = (d, devices) => ((move(d, devices) || {}).features |
 // Only what has a surge drive or hangs on one flies between stars
 export const canReach = (d, devices, ...places) => { const z = move(d, devices); return !!z && (interstellar(d, devices) || places.every(o => M.starOf(o) === M.starOf(z.travel ? z.travel.final_destination || z.travel.destination : z.location))); };
 const plus = (a, b) => { for (const r in b) a[r] = (a[r] || 0) + b[r]; return a; };
+
+// A transporter that stands loaded at the base although no order knows about it and the user has not steered it. On 2026-12-31 a Cargo Vessel stood like that for a whole day.
+export const isStray = (p, s, d) => isTransporter(d) && d.cargo_used > 0 && !d.travel && d.location === s.here && !p.pinned[d.device_code] && !p.transports.some(a => a.id === (p.freight[d.device_code] || {}).job);
 
 // Fills the hold, the most urgent first
 export function cargoLoad(open, supplies, placeInfo, priority = {}) {
@@ -50,11 +53,13 @@ export async function runTransports(planner, s, now, priority) {
   const fly = async (d, goal, a) => { planner.movedAt[d.device_code] = now; await act(move(d, s.devices).device_code, { command: 'travel', destination: goal }, a); };
   for (const c of Object.keys(p.freight)) { const f = p.freight[c]; if ([...s.devices, ...s.remote].some(d => d.device_code === c)) delete f.dismissed; else if (!s.present) delete f.dismissed; else if (now - (f.dismissed ??= now) > 600000) delete p.freight[c]; } // briefly not reported does not mean lost
   const release = c => { delete p.freight[c]; for (const a of p.transports) if (a.remote && a.codes.includes(c)) a.open = {}; };
-  for (const d of s.devices) if (d.busy) release(d.device_code); // a Cargo Vessel that is needed for something else by now, or the freighter of the shopping at Sol
+  // A Cargo Vessel that is needed for something else by now, or the freighter of the shopping at Sol. Right after loading the device list may still show the hold empty: then it keeps its order, otherwise nobody would ever unload it.
+  for (const d of s.devices) { const f = p.freight[d.device_code]; if (d.busy && !(holds(d) && f && f.l && !(d.cargo_used > 0) && now - f.t < 5 * MIN)) release(d.device_code); }
   const step = async d => {
     const c = d.device_code, z = move(d, s.devices); const held = d.worn || z.worn; /* stays for its repair (wear.js), but unloads before that */ if (d.travel || z.travel || (d.status !== 'idle' && !d.worn) || (z.status !== 'idle' && !z.worn) || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && (p.delivery || {}).carrier === c)) return;
     const f = p.freight[c]; let a = f && p.transports.find(x => x.id === f.job);
     if (d.cargo_used > 0) {
+      if (!a && isStray(p, s, d)) { const since = (planner.strays ??= {})[c] ??= now; if (now - since < MIN) return; delete planner.strays[c]; planner.movedAt[c] = now; await planner.sp.act('POST', '/devices/' + c, { command: 'deposit_resources' }, 'It stood loaded at the base without an order'); delete p.freight[c]; return; }
       if (!a || !canReach(d, s.devices, a.to)) return; // loaded or detached by hand: do not touch
       if (holds(d) && grounded(p, d) && d.location === a.from) { await act(c, { command: 'deposit_resources' }, a); if (!a.remote) plus(a.open, f.l || {}); return release(c); } // it can’t fly, so the materials go back
       if (d.location !== a.to) { if (!held) await fly(d, a.to, a); return; }
@@ -72,7 +77,7 @@ export async function runTransports(planner, s, now, priority) {
     const here = storage[a.from] ||= { ...(s.L.inv[a.from] || {}) }; if (a.remote) a.open = resupply(planner, s, a.from, d.cargo_capacity, here, a); // demand and stock have changed since departure
     const l = cargoLoad(a.open, here, d.cargo_capacity, a.to === s.here ? priority : {});
     if (!amount(l)) { planner.decision('Transport from ' + a.from + ' to ' + a.to + ' ends early', a.remote ? 'Not enough is there yet' : 'Nothing is left there of ' + amounts(a.open)); a.open = {}; delete p.freight[c]; return; }
-    await act(c, { command: 'collect_resources', resources: l }, a); loaded.add(c); p.freight[c].l = l; for (const r in l) { here[r] -= l[r]; a.open[r] -= l[r]; } planner.sp.save();
+    await act(c, { command: 'collect_resources', resources: l }, a); loaded.add(c); Object.assign(p.freight[c], { l, t: now }); for (const r in l) { here[r] -= l[r]; a.open[r] -= l[r]; } planner.sp.save();
     await fly(d, a.to, a);
   };
   for (const d of all) {

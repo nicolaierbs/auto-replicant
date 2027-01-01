@@ -577,7 +577,8 @@ export async function execute(raw, { sp, planner, ok = false }) {
   if ((m = k.match(/^(?:show |list )?(?:the )?(?:last (\d+) )?(?:decisions?|decision log)\b/)) || (/^why\b/.test(k) && codes.length)) {
     if (!sp.decisionLog) return { text: 'Decisions are not being recorded.' };
     const l = await sp.decisionLog.latest({ device: codes[0] || null, howMany: Number((m && m[1]) || (k.match(/\b(\d{1,3})\b/) || [])[1]) || 10 });
-    return { text: l.map(z => clock(Date.parse(z.at)) + ' ' + (z.automation || z.source) + ': ' + (z.kind === 'action' ? [z.device, z.command, z.target].filter(Boolean).join(' ') : z.command) + (z.reason && !/^Ordered: /.test(z.reason) ? ', because: ' + z.reason : '') + (!z.ok ? ' (' + z.result + ')' : /^Waits for your confirmation/.test(z.result || '') ? ' (only asked, not confirmed)' : '')).join('\n') || 'No decision is recorded for that yet.' };
+    const date = t => new Date(t).toLocaleDateString('en-GB', { timeZone: tz, day: 'numeric', month: 'short' }), when = t => (date(t) === date(s.now) ? '' : date(t) + ', ') + clock(t); // an old decision must not look like one of today
+    return { text: l.map(z => when(Date.parse(z.at)) + ' ' + (z.automation || z.source) + ': ' + (z.kind === 'action' ? [z.device, z.command, z.target].filter(Boolean).join(' ') : z.command) + (z.reason && !/^Ordered: /.test(z.reason) ? ', because: ' + z.reason : '') + (!z.ok ? ' (' + z.result + ')' : /^Waits for your confirmation/.test(z.result || '') ? ' (only asked, not confirmed)' : '')).join('\n') || 'No decision is recorded for that yet.' };
   }
   if (/recommend|suggest|what (should|next|now)|advice/.test(k)) { const e = (await planner.snapshot()).recommendations; return { text: e.length ? e.map(x => x.text + ' (since ' + clock(x.t) + (x.dueAt ? ', possible from ' + clock(x.dueAt) : '') + ')').join('\n') : 'No recommendations right now.' }; }
   if (/\b(plan|schedule|queue|jobs|when)\b/.test(k)) {
