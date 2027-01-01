@@ -11,6 +11,7 @@ import { isFreeText } from '../advisor.js';
 import { needsConsent } from '../control.js';
 import * as M from '../dashboard/model.js';
 import { waitsFor } from '../replicate.js';
+import { withWhole } from './stand-in/whole.js';
 
 const S = 'TESTA', B = S + '-BELT-1', L5 = S + '-2-L5', A = 'AAAA0001', K = 'BBBB0002', SHIP = '5A1B0001', HUB = '5B0B0001', D1 = 'D0000001', D2 = 'D0000002', D3 = 'D0000003', BOT = 'F0000001';
 function world({ clone = true } = {}) {
@@ -35,7 +36,7 @@ function world({ clone = true } = {}) {
     if (b.command === 'change_owner') { if (w.strict === g.device_code) throw new Error('Device is busy'); g.replicant_code = b.target; }
     if (b.command === 'start_mining' || b.command === 'retarget') { g.mining = { resource_type: b.resource_type }; g.status = 'mining'; } if (b.command === 'deactivate') { g.mining = null; g.status = 'idle'; } return {};
   };
-  const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'clone-')), 'state.json'), () => w.t); sp.live = true;
+  const sp = new Store({ get: withWhole(get), post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'clone-')), 'state.json'), () => w.t); sp.live = true;
   const planner = new Planner(sp); return { w, sp, planner, tell: (t, ok) => runCommand(t, { sp, planner, ok }), advance: async (ms = 80000) => { w.t += ms; for (const a of Object.values(sp.d.responses)) a.t = 0; await planner.tick(); } };
 }
 const moves = (w, c) => w.post.filter(([p]) => p === '/devices/' + c).map(([, b]) => b);
@@ -161,7 +162,7 @@ function hubWorld() {
     if (b.command === 'stow') { assert.equal(dev(b.target).location, x.location); Object.assign(x, { stowed_in_device_code: b.target, location: null }); } if (b.command === 'travel') x.location = b.destination; if (b.command === 'change_owner') x.replicant_code = b.target;
     if (b.command === 'replicate') { const m = dev(b.target); assert.equal(dev(m.stowed_in_device_code).location, x.device_code === Q ? w.away ? null : B : L5, 'cradle and original have to be at the same place'); Object.assign(m, { device_type: 'replicant_matrix', replicant_code: T3 }); w.third = true; return w.silent ? {} : { new_replicant_code: T3, new_replicant_name: 'T-3' }; } return {};
   };
-  const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'copy-')), 'state.json'), () => w.t); sp.live = true; const planner = new Planner(sp); planner.p.auto = {}; Object.assign(planner.p, { on: true, place: B, replicant: A });
+  const sp = new Store({ get: withWhole(get), post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'copy-')), 'state.json'), () => w.t); sp.live = true; const planner = new Planner(sp); planner.p.auto = {}; Object.assign(planner.p, { on: true, place: B, replicant: A });
   const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); }, advance = async (n = 1, ms = 10000) => { for (let i = 0; i < n; i++) { w.t += ms; old(); await planner.tick(); } };
   return { w, sp, planner, tell, advance, dev, NEW, KQ };
 }

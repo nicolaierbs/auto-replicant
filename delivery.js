@@ -154,7 +154,7 @@ async function step(planner, s, now, a) {
   try { await planner.sp.act('POST', '/devices/' + c, x, n.guard ? 'It looks after your devices in ' + a.star : n.rehomed ? 'A second Surge Plate is free, so it need not wait for the delivery' : a.what ? 'It is needed to divert the asteroid' : a.recall ? 'No site is open in its system, so it is not needed there' : a.help ? 'The inhabitants of ' + a.star + ' have asked for it' : 'You ordered ' + (a.beacon ? 'an FTL Beacon' : 'drones') + ' for ' + a.star); if (n.vessel && p.grounded) delete p.grounded[n.vessel]; } catch (e) {
     if (gaveUp(e)) return; if (!n.vessel || planner.sp.outage() || e.status === 429 || onlyPrints(e)) throw e; const k = (p.grounded ??= {})[n.vessel] = ((p.grounded || {})[n.vessel] || 0) + 1; planner.sp.save(); if (k < 3) throw e;
     planner.note('Cargo Vessel ' + n.vessel + ' stays where it is, the server refused three times: ' + e.message + '. Surge Plates take the drones instead.'); return;
-  } finally { planner.sp.expire(['devices']); }
+  }
   if (n.rehomed) a.borrowed = a.borrowed.filter(y => y !== n.rehomed);
   if (n.guard) a.patrol = a.patrol.filter(y => y !== n.guard);
   if (n.present) for (const d of n.present) { if (a.fetch) delete a.fetch[code(d)]; if (d.device_type === 'maintenance_drone' && !a.help) a.patrol = [...(a.patrol || []), code(d)]; a.open[d.device_type]--; a.delivered[d.device_type] = (a.delivered[d.device_type] || 0) + 1; } if (n.back) { a.borrowed = []; if (!toGoText(a.open)) a.carrier = null; }

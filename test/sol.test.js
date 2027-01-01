@@ -10,6 +10,7 @@ import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { permitted } from '../control.js';
 import { dropSites } from '../automation.js';
+import { withWhole } from './stand-in/whole.js';
 
 const ME = 'AAAAAAAA', TWO = 'EEEEEEEE', SHIP = 'BBBBBBBB', FAR = 'BBBBBBB2', HUB = 'CCCCCCCC', SLING = 'FD000001', BACK = 'FD000002', MATRIX = 'AB000001', EMPTY = 'AB000002', B1 = 'F0000001', B2 = 'F0000002', B = 'HOME-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 function world({ second = true, shared = true, bots = [B1, B2], backLink = MATRIX, solBot = false, tired = false, kit = [], cost = { conductive: 80 }, sites = [{ conductive: 300, structural: 300, rares: 300 }] } = {}) {
@@ -43,7 +44,7 @@ function world({ second = true, shared = true, bots = [B1, B2], backLink = MATRI
     if (w.lost === what) { w.lost = null; throw new Error('timeout'); } return {};
   };
   const patch = async (p, b) => { w.post.push('PATCH ' + p + ' ' + JSON.stringify(b)); w.shared = b.replicant_cooperation === 'shared'; return {}; };
-  const sp = new Store({ get, post, patch, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'sol-')), 'state.json'), () => w.t); sp.live = true;
+  const sp = new Store({ get: withWhole(get), post, patch, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'sol-')), 'state.json'), () => w.t); sp.live = true;
   const planner = new Planner(sp); planner.p.auto = {}; Object.assign(planner.p, { on: true, place: B }); const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const run = async n => { for (let i = 0; i < n; i++) { w.t += 10000; if (w.jump && w.jump.until <= w.t) { w.place = w.jump.place; w.host = w.jump.host; w.jump.worn.operational_capacity = 5; w.jump = null; } if (w.flight && Date.parse(w.flight.arrives_at) <= w.t) { w.place = dev(w.host).location = w.flight.destination; w.flight = null; }
     if (w.print && Date.parse(w.print.completes_at) <= w.t) { w.dev.push(d((0xD0000000 + w.dev.length).toString(16).toUpperCase(), w.print.device_type, { location: w.place, hidden: w.slow })); w.print = null; } for (const x of w.dev) if (x.hidden) x.hidden--;

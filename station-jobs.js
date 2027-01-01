@@ -179,7 +179,7 @@ export async function doJobs(planner, s, now) {
     const o = (u.job || {}).goal || {}, moon = /^([A-Z]+-\d+)-\d+$/.exec(o.kind === 'scan' ? o.place : ''); if (!gone(err)) throw err;
     if (moon && b.destination === o.place && !u.job.parent) { u.job.parent = moon[1]; sp.save(); return; } // a moon nobody has seen yet: its planet first
     if (u.job && (u.stumbled = (u.stumbled || 0) + 1) >= 2 * TRIES) { u.stumbled = 0; u.held = 'The server refused to ' + text.charAt(0).toLowerCase() + text.slice(1) + ': ' + short(err.message, 200) + '.'; planner.decision(u.held, 'It was refused several times'); } sp.save(); throw err;
-  } finally { sp.expire(['devices', 'replicant', 'supplies']); }
+  }
   planner.note(text);
 }
 export async function loadJobs(planner, s, now) {
@@ -189,7 +189,6 @@ export async function loadJobs(planner, s, now) {
   if (!n.act || now - (planner.movedAt[n.key] || 0) < 9000) return; const [path, b, text] = n.act; planner.movedAt[n.key] = now;
   try { const r = await sp.act('POST', path, b, 'You ordered the station jobs'); if (n.sent || n.home) { const t = due(r); if (t > now && t - now < 12 * HOUR) u.leg = t - now; } if (n.sent) u.sent = now; if (n.home && u.ending) u.freight = null; u.loaded = false; sp.save(); }
   catch (err) { if (gone(err) && (u.balks = (u.balks || 0) + 1) === TRIES && u.sent && b.command !== 'collect_resources') planner.decision('The freighter of the station jobs doesn’t obey: ' + short(err.message, 200), 'It was refused ' + TRIES + ' times'); throw err; }
-  finally { sp.expire(['devices', 'supplies']); }
   delete u.balks; planner.note(text);
 }
 

@@ -10,6 +10,7 @@ import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { namesIn, logsIn, parseSolo, leadsHome } from '../trail.js';
 import { TEXT } from '../megastructure.js';
+import { withWhole } from './stand-in/whole.js';
 
 const ME = 'AAAAAAAA', TWO = 'EEEEEEEE', SHIP = 'BBBBBBBB', HUB = 'CCCCCCCC', B = 'HOME-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 // Light years from home. Everything beyond 20,000 lies on the other side of the wormhole.
@@ -50,7 +51,7 @@ function world(logs = {}) {
     }
     w.post.push(what); if (what === 'scan') { assert.ok(!w.flight); w.scanned.add(star(w.place)); return sys(star(w.place)); } return {};
   };
-  const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'trail-')), 'state.json'), () => w.t); sp.live = true;
+  const sp = new Store({ get: withWhole(get), post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'trail-')), 'state.json'), () => w.t); sp.live = true;
   const planner = new Planner(sp); planner.p.auto = {}; planner.p.minimum = {}; Object.assign(planner.p, { on: true, place: B });
   const old = () => { for (const [k, a] of Object.entries(sp.d.responses)) if (!/^\/locations\/[^/-]+$/.test(k)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const run = async n => { for (let i = 0; i < n; i++) { w.t += 10000; if (w.flight && Date.parse(w.flight.arrives_at) <= w.t) { w.place = w.flight.destination.includes('-') ? w.flight.destination : w.flight.destination + '-2-L4'; w.flight = null; } old(); await planner.tick(); } };

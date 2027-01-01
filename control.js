@@ -63,9 +63,10 @@ export function service(sp, port = PORT, advisor = new Advisor(), keepAwake = pr
   const listeners = new Set(), planner = new Planner(sp), catalogue = new Catalogue(sp, join(dirname(sp.file), 'stars.bin')), atOnce = () => { if (sp.every > 1000) sp.writeOut(); }; settle(sp, planner, home); planner.sky = async after => { const f = await catalogue.get(after); return unpack(f.buffer.slice(f.byteOffset, f.byteOffset + f.length)); }; // what the user orders is never lost, even if the file is written rarely
   const calls = e => { for (const r of listeners) r.write((e.id ? 'id: ' + e.id + '\n' : '') + 'data: ' + JSON.stringify(e) + '\n\n'); };
   let refreshTimer = null;
+  // The status report is written once a minute and after every order. Until 1.17.1 each event wrote it anew, and with 30 events a minute that asked the game server almost as often as the plan.
   const refresh = (ms = 2500) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => sp.summary().catch(e => console.error('Status: ' + e.message)), ms); };
   const feed = () => ({ event: 'state.stream', payload: { state: sp.live ? 'live' : 'offline' } });
-  const openFeed = () => sp.source.stream(e => { if (sp.applyEvent(e)) { calls(e); refresh(); } }, s => { sp.live = s === 'live'; calls(feed()); }, sp.d.cursor);
+  const openFeed = () => sp.source.stream(e => { if (sp.applyEvent(e)) calls(e); }, s => { sp.live = s === 'live'; calls(feed()); }, sp.d.cursor);
   let stop = openFeed(), lastTick = Date.now(), guard = null;
   planner.keepAwake = keepAwake;
   const alarm = () => { // caffeinate only prevents sleep, not the display from turning off, and ends with the service at the latest

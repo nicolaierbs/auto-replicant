@@ -45,16 +45,16 @@ test('a second status report needs no request at all', async () => {
   await s.summary(); assert.equal(w.calls.length, n);
 });
 test('an event only renews what it concerns', async () => {
-  let t = 1e12; const w = world(), s = fresh(w, () => t); await s.summary(); w.calls.length = 0; t += 20000;
+  let t = 1e12; const w = world(), s = fresh(w, () => t); await s.summary(); w.calls.length = 0; t += 30000;
   s.applyEvent({ id: '1', event: 'mining.started', category: 'mining', created_at: '2026-01-01T00:00:00Z' }); t += 10; await s.summary();
-  assert.deepEqual(w.calls.map(r => r.split('?')[0]), ['GET /devices'], 'the stock is the same when mining starts'); w.calls.length = 0; t += 31000;
+  assert.deepEqual(w.calls.map(r => r.split('?')[0]), ['GET /devices'], 'the stock is the same when mining starts'); w.calls.length = 0; t += 61000;
   s.applyEvent({ id: '2', event: 'mining.stopped', category: 'mining' }); t += 10; await s.summary(); assert.deepEqual(w.calls.map(r => r.split('?')[0]).sort(), ['GET /devices', 'GET /inventory']);
   assert.equal(s.applyEvent({ id: '1', event: 'mining.started' }), false, 'duplicate events do not count');
 });
-test('an arrival time triggers exactly one new request', async () => {
+test('an arrival time triggers exactly one new request, and only if the event about it stays away', async () => {
   let t = 1e12; const w = world(), s = fresh(w, () => t); w.travel = { destination: B, departed_at: new Date(t).toISOString(), arrives_at: new Date(t + 40000).toISOString() };
   await s.summary(); w.calls.length = 0; t += 30000; await s.get('/replicants/AAAA0001'); assert.equal(w.calls.length, 0);
-  t += 12000; w.travel = null; w.place = B; assert.equal((await s.get('/replicants/AAAA0001')).location, B); await s.get('/replicants/AAAA0001'); assert.equal(w.calls.length, 1);
+  t += 12000; await s.get('/replicants/AAAA0001'); assert.equal(w.calls.length, 0, 'the event is due any moment'); t += 14000; w.travel = null; w.place = B; assert.equal((await s.get('/replicants/AAAA0001')).location, B); await s.get('/replicants/AAAA0001'); assert.equal(w.calls.length, 1);
 });
 test('a scan is remembered at once and our own commands renew the state', async () => {
   const w = world(), s = fresh(w); assert.match(await s.summary(), /not scanned/); await s.act('POST', '/replicants/AAAA0001/scan', {}); w.calls.length = 0;
@@ -84,7 +84,7 @@ test('outage: saved state without a request, the plan waits and stays on', async
 });
 test('events only renew the place they concern and not the account', async () => {
   let t = 1e12; const w = world(), s = fresh(w, () => t), P = '/locations/' + S + '-1', Q = '/locations/' + S + '-2'; w.place = B; await s.summary();
-  s.remember(P, { moons: [] }); s.remember(Q, { moons: [] }); w.calls.length = 0; t += 20000;
+  s.remember(P, { moons: [] }); s.remember(Q, { moons: [] }); w.calls.length = 0; t += 30000;
   s.applyEvent({ id: '1', event: 'travel.arrived', category: 'travel', device_code: 'D0000001', payload: { origin: S + '-1', destination: B } }); t += 10; await s.summary(); assert.deepEqual(w.calls.map(r => r.split('?')[0]), ['GET /devices']);
   s.applyEvent({ id: '2', event: 'scan.completed', category: 'scan', device_code: 'D0000001', payload: { scan_target: S + '-1-2' } }); t += 10; assert.ok(!s.isFresh(P), 'the planet knows its moons'); assert.ok(s.isFresh(Q));
   s.applyEvent({ id: '3', event: 'mining.resource_depleted', category: 'mining', payload: { location: S + '-2', site: S + '-2-SAL-1' } }); t += 10; assert.ok(!s.isFresh(Q));

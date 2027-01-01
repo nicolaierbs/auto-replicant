@@ -123,12 +123,12 @@ export async function buildFoothold(planner, all, now, k = planner.p.foothold) {
   if (n.stuck && k.reported !== n.text) { k.reported = n.text; planner.note('The foothold at ' + k.star + ' ' + n.text); sp.save(); } // otherwise nobody notices that it is stuck
   if (n.finished) {
     dropVenture(p, k); sp.save(); planner.decision('The foothold at ' + k.star + ' is set up' + (n.connected ? '' : ', but its FTL Relay has no link to your other systems yet'), order);
-    if (k.home && k.home !== s.place) { await sp.act('POST', '/replicants/' + s.E.code + '/travel', { destination: k.home }, 'The foothold at ' + k.star + ' is set up, back to the base'); sp.expire(['replicant', 'devices']); planner.note(upper(vessel(s, k)) + ' flies to ' + k.home); }
+    if (k.home && k.home !== s.place) { await sp.act('POST', '/replicants/' + s.E.code + '/travel', { destination: k.home }, 'The foothold at ' + k.star + ' is set up, back to the base'); planner.note(upper(vessel(s, k)) + ' flies to ' + k.home); }
     return;
   }
   for (const [path, b, text] of n.act || []) {
     const c = path.split('/')[2]; if (now - (planner.movedAt[c] || 0) < 9000) continue; planner.movedAt[c] = now;
-    try { await sp.act('POST', path, b, order); } catch (e) { if (b.command === 'change_owner' && !sp.outage()) (k.kept ??= {})[c] = true; if (b.command === 'stow' && !sp.outage()) (k.refused ??= {})[c] = (k.refused[c] || 0) + 1; throw e; } finally { sp.expire(['replicant', 'devices']); }
+    try { await sp.act('POST', path, b, order); } catch (e) { if (b.command === 'change_owner' && !sp.outage()) (k.kept ??= {})[c] = true; if (b.command === 'stow' && !sp.outage()) (k.refused ??= {})[c] = (k.refused[c] || 0) + 1; throw e; }
     if (b.destination && !k.visited.includes(s.place)) k.visited.push(s.place); if (n.searching) k.searching = true; planner.note(text); sp.save();
   }
 }

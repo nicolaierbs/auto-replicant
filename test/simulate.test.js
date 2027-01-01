@@ -13,6 +13,7 @@ import { kindOf, left, worth, nextMoves } from '../simulation-player.js';
 import { HUMANS } from '../terraform-player.js';
 import { planet } from './stand-in/planet.js';
 import { cluster, COSTS, TIME, fail } from './stand-in/cluster.js';
+import { withWhole } from './stand-in/whole.js';
 
 const ME = 'AAAAAAAA', TWO = 'EEEEEEEE', FIVE = '55555555', SHIP = 'BBBBBBBB', HUB = 'CCCCCCCC', FAST = 'FA57FA57', FACTORY = 'FAC70001', B = 'HOME-BELT-1', RI = 'AB000001', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const DENSE = { density: 'dense', resources: { structural: 'high', silicates: 'high', conductive: 'moderate', carbon: 'moderate', rares: 'low', volatiles: 'low' } }, THIN = { density: 'sparse', resources: { structural: 'moderate', silicates: 'low', conductive: 'low', carbon: 'low', rares: 'scarce', volatiles: 'low' } };
@@ -58,7 +59,7 @@ function world(maps = { VIRTUA: DENSE, VIRTUB: THIN, VIRTUC: DENSE }) {
     if (b.command === 'change_owner') x.replicant_code = b.target; if (b.command === 'stow') { assert.equal(b.target, FAST); assert.equal(x.replicant_code, FIVE); if (w.dev.filter(y => y.stowed_in_device_code === FAST).length >= 5) fail(409, 'No room'); x.stowed_in_device_code = FAST; x.location = null; } if (b.command === 'deploy') { x.stowed_in_device_code = null; x.location = w.at; } return {};
   };
   const del = async p => { if (/\/simulate\/\d+$/.test(p)) { w.post.push('give up'); w.runs.push({ id: w.sim.id, scenario_code: w.sim.scenario, abandoned_at: iso(w.t) }); w.sim.over = true; return {}; } assert.match(p, /\/mine$/); w.sim.ship.mining = null; w.sim.ship.status = 'idle'; return {}; };
-  const sp = w.sp = new Store({ get, post, del, patch: async (p, b) => w.sim.patch(p.split('/')[2], b), stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'simulate-')), 'state.json'), () => w.t); sp.live = true; w.event = e => assert.equal(sp.applyEvent(e), false, 'nothing from in there counts outside');
+  const sp = w.sp = new Store({ get: withWhole(get), post, del, patch: async (p, b) => w.sim.patch(p.split('/')[2], b), stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'simulate-')), 'state.json'), () => w.t); sp.live = true; w.event = e => assert.equal(sp.applyEvent(e), false, 'nothing from in there counts outside');
   const planner = new Planner(sp); planner.p.auto = {}; planner.p.minimum = {}; Object.assign(planner.p, { on: true, place: B });
   const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const seconds = n => { for (let i = 0; i < n; i++) { w.t += 1000; if (w.flight && Date.parse(w.flight.arrives_at) <= w.t) { w.at = w.flight.destination; w.flight = null; } const v = w.sim; if (v && !v.over) { v.step(); if (v.ended || (w.t - v.t0 > 4 * 3600e3)) { v.over = true; w.runs.push(v.ended ? { id: v.id, scenario_code: v.scenario, completed_at: iso(w.t), score_seconds: Math.round((v.ended - v.t0) / 1000), resources_mined: v.mined, devices_printed: v.printed } : { id: v.id, scenario_code: v.scenario, timed_out_at: iso(w.t) }); } } } };

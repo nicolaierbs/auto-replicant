@@ -168,7 +168,7 @@ export function helpStatus(p, s, c) {
 export async function helpOut(planner, s, now, gone = false) {
   const p = planner.p, sp = planner.sp, home = (c, h) => { if (p.place && p.place !== h.place && ![...ventures(p), p.scouting].some(o => o && (o.who || s.E.code) === c)) (p.departures ??= {})[c] = p.place; };
   for (const [c, id] of Object.entries(p.helps || {})) {
-    const h = p.helpRequests[id], e = s.all.find(x => x.code === c), fly = async (goal, why) => { try { await sp.act('POST', '/replicants/' + c + '/travel', { destination: goal }, why); } finally { sp.expire(['replicant', 'devices']); } };
+    const h = p.helpRequests[id], e = s.all.find(x => x.code === c), fly = (goal, why) => sp.act('POST', '/replicants/' + c + '/travel', { destination: goal }, why);
     if (h && h.settled && e && e.rep.location === h.place) home(c, h); // completed, only the reply was lost
     if (!h || h.settled || !e || (e === s.E && (gone || p.departure))) { delete p.helps[c]; sp.save(); continue; } // the vessel of the plan has other orders by now
     if (!helping(p, s, c) || e.rep.travel || !e.rep.location || e.rep.printing || (e.rep.print_queue || []).length || now - (planner.movedAt[c] || 0) < 9000) continue; planner.movedAt[c] = now;

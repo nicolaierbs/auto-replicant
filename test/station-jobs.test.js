@@ -9,6 +9,7 @@ import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import * as M from '../dashboard/model.js';
 import { read, KIT } from '../station-jobs.js';
+import { withWhole } from './stand-in/whole.js';
 
 const ME = 'AAAAAAAA', TWO = 'EEEEEEEE', FIVE = '55555555', SHIP = 'BBBBBBBB', HUB = 'CCCCCCCC', FAST = 'FA57FA57', FACTORY = 'FAC70001', B = 'HOME-BELT-1', PORT = 'PORTIA-OBJ-1', FAR = 'FARAWA-OBJ-2', HOUR = 3600e3, iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const COSTS = { survey_drone: { structural: 60, conductive: 30, silicates: 15, carbon: 10, rares: 5 }, solar_collector: { structural: 40, silicates: 20 }, ftl_relay: { structural: 90 }, cargo_freighter: { structural: 300 }, colony_shuttle: { structural: 900 }, compute_core: { rares: 15 } }, TIME = { survey_drone: 300, solar_collector: 600, ftl_relay: 900, cargo_freighter: 3000, colony_shuttle: 9000, compute_core: 200 };
@@ -78,7 +79,7 @@ function world({ board = [GATHER], others = 0, away = 0, freighters = 3, credit 
     if (b.command === 'scan') { x.scan = { completes_at: iso(w.t + 240e3) }; x.status = 'scanning'; return x.scan; } if (b.command === 'activate') { x.on = true; return {}; } fail(400, 'Unknown command ' + b.command);
   };
   const del = async p => { const j = w.active; assert.equal(p, '/jobs/' + j.id); w.post.push('abandon ' + j.title); w.active = null; w.failed++; return {}; };
-  const sp = w.sp = new Store({ get, post, del, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'jobs-')), 'state.json'), () => w.t); sp.live = true;
+  const sp = w.sp = new Store({ get: withWhole(get), post, del, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'jobs-')), 'state.json'), () => w.t); sp.live = true;
   const planner = new Planner(sp); planner.p.auto = {}; planner.p.minimum = {}; Object.assign(planner.p, { on: true, place: B });
   const old = () => { for (const [p, a] of Object.entries(sp.d.responses)) if (!/^\/stations/.test(p)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const pass = ms => {

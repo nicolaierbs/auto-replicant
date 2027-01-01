@@ -223,6 +223,6 @@ export async function divert(planner, s, now, k = planner.p.divert) {
   if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
   try { await sp.act('POST', '/devices/' + c, x, wish); }
   catch (e) { if (!(n.on && /already/i.test(e.message)) && !(x.command === 'deactivate' && /nothing to deactivate/i.test(e.message))) { // the server switches them off itself once the asteroid is off its course (seen 2026-12-28)
-      if ('index' in n && e.status >= 400 && e.status < 500 && e.status !== 429) { k.refused = (k.refused || 0) + 1; sp.save(); } throw e; } } finally { sp.expire(['devices']); }
+      if ('index' in n && e.status >= 400 && e.status < 500 && e.status !== 429) { k.refused = (k.refused || 0) + 1; sp.save(); } throw e; } }
   if (n.on) { (k.on ||= {})[c] = now; const a = sp.d.responses['/locations/' + k.object]; if (a) a.t = 0; } if (x.command === 'deactivate' && k.on) delete k.on[c]; if ('index' in n) p.prints.splice(n.index, 1); planner.note(k.object + ': ' + text); sp.save();
 }

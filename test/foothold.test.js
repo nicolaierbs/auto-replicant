@@ -11,6 +11,7 @@ import { isFreeText } from '../advisor.js';
 import { unguarded } from '../guard.js';
 import { staying } from '../foothold.js';
 import { candidates } from '../next-foothold.js';
+import { withWhole } from './stand-in/whole.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', B = 'HOME-BELT-1', XB = 'ANNA-BELT-1', Z = 'BERTA', ZP = 'BERTA-2-L4', ZB = 'BERTA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const POS = { HOME: 0, ANNA: 5, BERTA: 7, CARLA: 40, DORA: 9, EMMA: 3 }, COST = { ftl_relay: [800, { conductive: 120 }], survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], system_hub: [57600, { conductive: 1500 }], ftl_beacon: [100, { conductive: 15 }] };
@@ -57,7 +58,7 @@ function world({ dev = [], conductive = 600, sites = {} } = {}) {
     }
     return {};
   };
-  const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'foothold-')), 'state.json'), () => w.t); sp.live = true;
+  const sp = new Store({ get: withWhole(get), post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'foothold-')), 'state.json'), () => w.t); sp.live = true;
   const planner = new Planner(sp); planner.p.auto = {}; planner.p.minimum = {}; const old = () => { for (const a of Object.values(sp.d.responses)) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const run = async n => { for (let i = 0; i < n; i++) { w.t += 10000; if (w.flight && Date.parse(w.flight.arrives_at) <= w.t) { w.place = w.flight.destination; w.flight = null; w.dev[0].location = w.place; } if (w.print && Date.parse(w.print.completes_at) <= w.t) { w.dev.push(device(w.print.device_type, w.place, { status: out(w.print.device_type), created_at: iso(w.t) })); w.print = null; } old(); await planner.tick(); } };
   const moves = () => w.post.map(x => x.slice(0, 3).join(' ').trim()), at = o => w.dev.filter(d => d.location === o).map(d => d.device_type).sort();

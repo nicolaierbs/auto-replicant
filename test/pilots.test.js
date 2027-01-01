@@ -18,6 +18,7 @@ import { bringHome } from '../automation.js';
 import { nextType, waiting } from '../fleet.js';
 import { ventures } from '../pilots.js';
 import { footholdWaits, forFoothold } from '../delivery.js';
+import { withWhole } from './stand-in/whole.js';
 
 const ONE = 'AAAAAAAA', TWO = 'BBBB0002', SHIP = { [ONE]: '5A000001', [TWO]: '5A000002' }, AF = 'AF000001', B = 'HOME-BELT-1', Z = 'BERTA', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const FEATURES = { colony_shuttle: ['cruise', 'surge', 'modular'], aperture_shard: ['construction'], small_box: ['cruise', 'stow'] }; // as seen at Riker's shop on 2026-12-28, the box is made up
@@ -66,7 +67,7 @@ function world({ dev = [], shared = true, two = B } = {}) {
     if (b.command === 'search') Object.assign(d, { status: 'searching', search: { completes_at: iso(w.t + 6e7) } });
     return {};
   };
-  const sp = new Store({ get, post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'pilots-')), 'state.json'), () => w.t); sp.live = true;
+  const sp = new Store({ get: withWhole(get), post, stream: () => () => {} }, join(mkdtempSync(join(tmpdir(), 'pilots-')), 'state.json'), () => w.t); sp.live = true;
   const planner = new Planner(sp); planner.p.auto = {}; planner.p.minimum = {}; Object.assign(planner.p, { on: true, place: B, replicant: ONE });
   const old = () => { for (const [k, a] of Object.entries(sp.d.responses)) if (!/^\/locations\/[^/-]+$/.test(k) || !w.scanned.has(k.slice(11))) a.t = 0; }, tell = (t, ok) => { old(); return runCommand(t, { sp, planner, ok }); };
   const run = async n => { for (let i = 0; i < n; i++) { w.t += 10000; for (const u of Object.values(w.unit)) if (u.flight && Date.parse(u.flight.arrives_at) <= w.t) { u.place = u.flight.destination.includes('-') ? u.flight.destination : u.flight.destination + '-2-L4'; u.flight = null; } for (const d of w.dev) if (d.travel && Date.parse(d.travel.arrives_at) <= w.t) Object.assign(d, { location: d.travel.destination, travel: null, status: 'idle' }); for (const d of w.dev.slice()) if (d.printing && Date.parse(d.printing.completes_at) <= w.t) { w.dev.push(device(d.printing.device_type, B, { created_at: iso(w.t), ...(MADE[d.printing.device_type] || {}) })); d.printing = null; } for (const [c, u] of Object.entries(w.unit)) if (u.printing && Date.parse(u.printing.completes_at) <= w.t) { w.dev.push(device(u.printing.device_type, B, { created_at: iso(w.t), replicant_code: c, ...(MADE[u.printing.device_type] || {}) })); u.printing = null; } old(); await planner.tick(); } };

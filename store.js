@@ -14,19 +14,20 @@ const AFFECTS = {
   bobnet: [], simulation: ['boards', 'account', 'replicant', 'devices'], megastructure: ['boards', 'devices'], event: ['system', 'place', 'supplies', 'devices', 'tutorial']
 };
 const ALL = ['teleport', 'story', 'replicant']; // after that nothing known counts any more
-const REST_MS = { supplies: 30000, devices: 8000, replicant: 8000, account: 2 * MIN, tutorial: 5 * MIN, messages: MIN }; // Events come in quick succession: something this young is not asked again. 8 s is less than one round of the plan, so it still decides on fresh data.
+const SOON = 8000, REST_MS = { supplies: MIN, devices: 25000, replicant: SOON, account: 2 * MIN, tutorial: 5 * MIN, messages: MIN }; // Events come in quick succession: something this young is not asked again. 8 s is less than one round of the plan. The device lists rest longer, because an arrival or a find can wait for two rounds, except after a print or when a replicant flew, whose own state must fit its vessel's. Our own commands never wait for that.
 // With hundreds of devices there is an event every few seconds, and each used to make the lists of all replicants out of date. What these devices do only changes the list of their owner. Everything else may move or change devices of others, such as a Surge Plate, a print or a repair.
-const ALONE = /_drone$|^(cargo_freighter|propulsor)$/, SHARED = ['device', 'print', 'repair', 'event', 'multiplayer'], HOSTS = /vessel|hub|matrix/;
-const SMALL = ['start_mining', 'retarget', 'deactivate', 'search', 'scan', 'system_scan', 'travel'], NO_REPLICANT = ['travel', 'collect_resources', 'deposit_resources', 'repair']; // own commands that only change the drone, and those that change no replicant
+const ALONE = /_drone$|^(cargo_freighter|propulsor)$/, SHARED = ['device', 'print', 'repair', 'event', 'multiplayer'];
+const SMALL = ['start_mining', 'retarget', 'deactivate', 'search', 'scan', 'system_scan', 'travel', 'collect_resources', 'deposit_resources', 'activate'], NO_STOCK = ['start_mining', 'retarget', 'search', 'scan', 'system_scan', 'travel', 'activate', 'stow', 'deploy', 'recall', 'attach', 'detach', 'change_owner', 'adopt', 'release', 'set_directive', 'clear_directive', 'compact', 'unfurl', 'prospect']; // own commands that only change such a device itself, and those that leave the stock alone
+const LATE = 15000, SURE = 2000; // an arrival or completion is reported by an event, only if that stays away the server is asked; an event this much younger than a list is certainly not in it yet
 const ownerIn = path => (/^\/replicants\/(\w+)$/.exec(path) || /^\/devices\?.*\breplicant_code=(\w+)/.exec(path) || [])[1] || null;
 // Places an event concerns. Sites and salvage sites belong to their belt or planet, a moon is also part of its planet's report.
 const placesOf = p => [...new Set(['location', 'scan_target', 'search_target', 'site', 'old_site', 'new_site', 'designation'].map(k => (p || {})[k]).concat(((p || {}).report || {}).site).filter(x => typeof x === 'string').map(x => x.replace(/-(SITE|SAL)-\d+$/, '')).flatMap(x => [x, x.replace(/(-\d+)-\d+$/, '$1')]))];
 
-export const LIST = '/devices?limit=200&replicant_code='; // 200 is the most the server gives at once
+export const PAGE = 200, WHOLE = '/devices?limit=' + PAGE, LIST = WHOLE + '&replicant_code='; // 200 is the most the server gives at once. Without a replicant it lists the devices of the whole account.
 
 export class Store {
   constructor(source, file, now = Date.now, every = 300) { // every: milliseconds in which changes are gathered before the file is written
-    this.source = source; this.file = file; this.now = now; this.every = every; this.live = false; this.decisionLog = null; this.open = new Map(); this.timer = null;
+    this.source = source; this.file = file; this.now = now; this.every = every; this.live = false; this.decisionLog = null; this.open = new Map(); this.cuts = {}; this.timer = null;
     this.d = { version: 1, updated: null, goal: 'mining_drone', cursor: null, responses: {}, events: [], history: [], asked: {}, stamp: {} }; // stamp: when an event made a part or a place out of date, kept because the event itself is not sent again after a restart
     try { const old = JSON.parse(readFileSync(file, 'utf8')); if (old.version === 1) this.d = { ...this.d, ...old }; } catch { /* first start */ }
     for (const a of Object.values(this.d.responses)) if (DYNAMIC.includes(a.kind)) a.t = 0; // check again after a restart
@@ -46,7 +47,7 @@ export class Store {
     if (/^\/stations\/\w+\/jobs$/.test(p)) return ['other', 0]; // station-jobs.js asks for the board only when it wants to take a job
     if (/^\/(leaderboards|stations)(\/|$)/.test(p) || p === '/accounts/simulations') return ['boards', 6 * HOUR];
     if (/^\/locations\/[^/-]+$/.test(p)) { const a = this.d.responses[path]; return ['system', a && a.data.system_scanned === false ? 10 * MIN : 7 * 24 * HOUR]; }
-    if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 10 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
+    if (/^\/locations\/[^/]+$/.test(p)) return ['place', this.atWork(p.split('/')[2]) ? 20 * MIN : 30 * MIN]; // sites only shrink where someone mines; the server reports when one is depleted
     return ['other', 0];
   }
   devices() { return Object.entries(this.d.responses).flatMap(([p, a]) => p.startsWith('/devices?') ? a.data.devices : []); }
@@ -57,9 +58,9 @@ export class Store {
     const a = this.d.responses[path]; if (!a) return false;
     let [kind, ttl] = this.kind(path); const age = this.now() - a.t, owner = ownerIn(path), stamp = k => this.d.stamp[k] || 0;
     if (!this.live && DYNAMIC.includes(kind)) ttl = Math.min(ttl, MIN); // without the event stream only young data is reliable
-    if (age >= ttl) return false; const late = a.overdue && this.now() > a.overdue + 1000;
+    if (age >= ttl) return false; const late = a.overdue && this.now() > a.overdue + (this.live ? LATE : 1000);
     if (!late && a.t > Math.max(stamp(kind), stamp(path), owner ? stamp(kind + ' ' + owner) : 0)) return true;
-    return age < (REST_MS[kind] || 0);
+    return age < (kind === 'devices' && (late || stamp('soon') > a.t) ? SOON : REST_MS[kind] || 0);
   }
 
   // While a replicant is plugged into a simulation (simulate.js), the server reports the virtual star cluster under its own paths. What was known before plugging in stands in for it, so that nothing from in there counts outside.
@@ -79,52 +80,84 @@ export class Store {
     const single = /^\/locations\/([^/]+)\/inventory$/.exec(path); // is part of the list of all storages already
     if (single) return (await this.all('/inventory?limit=50', 'locations')).find(l => l.location === single[1]) || { items: [], location: single[1], location_name: null };
     if (this.isFresh(path)) return this.d.responses[path].data;
-    if (!this.open.has(path)) this.open.set(path, this.fetch(path).finally(() => this.open.delete(path)));
-    return this.open.get(path);
+    if (path.startsWith(LIST) && !path.includes('&cursor=') && this.together()) { await this.once(WHOLE, () => this.fetchLists()).catch(() => null); if (this.isFresh(path)) return this.d.responses[path].data; }
+    return this.once(path, () => this.fetch(path));
+  }
+  once(path, ask) { if (!this.open.has(path)) this.open.set(path, ask().finally(() => this.open.delete(path))); return this.open.get(path); }
+  // The lists of all replicants in one go if that takes fewer requests: with 578 devices of seven replicants three instead of nine (2027-01-01, the same devices in both). Not during a simulation, because nobody has seen what the server lists then.
+  owners() { return (((this.d.responses['/accounts/me'] || {}).data || {}).replicants || []).map(r => r.replicant_code); }
+  together() {
+    const codes = this.owners(), o = this.outage(); if (codes.length < 2 || this.simulation() || (o && o.wait > 0)) return false; const size = Object.fromEntries(codes.map(c => [c, 0])), pages = n => Math.max(1, Math.ceil(n / PAGE));
+    for (const [p, a] of Object.entries(this.d.responses)) if (p.startsWith(LIST) && ownerIn(p) in size) size[ownerIn(p)] += a.data.devices.length;
+    return pages(codes.reduce((n, c) => n + size[c], 0)) < codes.filter(c => !this.isFresh(LIST + c)).reduce((n, c) => n + pages(size[c]), 0);
+  }
+  async fetchLists() {
+    const t = this.now(), cut = this.cuts.devices, codes = this.owners(), list = [];
+    for (let c = null, i = 0; i < 50; i++) { this.tally('devices'); const r = withoutMail(await this.source.get(WHOLE + (c === null ? '' : '&cursor=' + encodeURIComponent(c)))); list.push(...r.devices || []); c = r.next_cursor ?? null; if (c === null || c === '' || !(r.devices || []).length) break; }
+    for (const c of codes) this.remember(LIST + c, { devices: list.filter(d => d.replicant_code === c), next_cursor: null }, t, cut); this.save();
   }
   async fetch(path) {
-    const t = this.now(), old = this.d.responses[path], outageNow = this.outage(); if (outageNow && outageNow.wait > 0 && old) return old.data;
+    const t = this.now(), old = this.d.responses[path], cut = this.cuts[this.kind(path)[0]], outageNow = this.outage(); if (outageNow && outageNow.wait > 0 && old) return old.data;
     if (!outageNow || !outageNow.wait) this.tally(this.kind(path)[0]);
     try {
       const data = withoutMail(await this.source.get(path)); if (path.startsWith('/inventory') && data && data.locations) data.locations = data.locations.filter(l => !this.isVirtual(M.starOf(l.location)));
       if (/^\/events\?/.test(path)) this.d.events = data.events || [];
-      else this.remember(path, data, t);
+      else this.remember(path, data, t, cut);
       this.save(); return data;
     } catch (e) { if (old && !(e.status >= 400 && e.status < 500 && e.status !== 429)) return old.data; throw e; } // server down: last known state
   }
-  remember(path, data, t = this.now()) {
+  remember(path, data, t = this.now(), cut = this.cuts[this.kind(path)[0]]) { // cut: how often this kind was made out of date when the question went out. If a command came in between, the answer may be older than that.
     const [kind] = this.kind(path); if (kind === 'other') return;
     const times = []; dueTimes(data, times); const f = times.filter(z => z > t);
     if (path.startsWith(LIST) && !path.includes('&cursor=') && !data.next_cursor) for (const p in this.d.responses) if (p.startsWith(path + '&cursor=')) delete this.d.responses[p]; // everything fits on one page again
-    this.d.responses[path] = { kind, t, ...(f.length && ['replicant', 'devices'].includes(kind) ? { overdue: Math.min(...f) } : {}), data };
+    this.d.responses[path] = { kind, t: cut === this.cuts[kind] ? t : 0, ...(f.length && ['replicant', 'devices'].includes(kind) ? { overdue: Math.min(...f) } : {}), data };
   }
   // How often the game server was asked, per minute and by kind, so that the status report shows what costs most
   tally(kind) { const m = Math.floor(this.now() / MIN), l = this.d.asked ??= {}; for (const k in l) if (k <= m - 60) delete l[k]; const n = l[m] ??= {}; n[kind] = (n[kind] || 0) + 1; }
   requests() { const m = Math.floor(this.now() / MIN), kinds = {}; let total = 0; for (const [k, n] of Object.entries(this.d.asked || {})) if (k > m - 60) for (const x in n) { kinds[x] = (kinds[x] || 0) + n[x]; total += n[x]; } return { total, kinds: Object.fromEntries(Object.entries(kinds).sort((a, b) => b[1] - a[1])) }; }
 
-  // Our own commands: afterwards devices, vessel and stock count as out of date, for a Survey Drone its place too, because it keeps sites open. What only concerns a drone itself makes just the list of its owner out of date. Events report the rest; without them everything counts as out of date.
+  // Our own commands: afterwards counts as out of date what they may have changed, also after a refusal, so that the next try looks first. What only concerns a device itself makes just the list of its owner out of date, and a Survey Drone its place too, because it keeps sites open. Events report the rest; without them everything counts as out of date.
   async act(method, path, body, reason = null, inside = false) { // inside: a command within a simulation, it changes nothing out here
     const outageNow = this.outage(); if (!outageNow || !outageNow.wait) this.tally('commands'); const real = !(body && body.dry_run), logCommand = (r, e) => { if (real && this.decisionLog) this.decisionLog.action(method, path, body, reason, r, e); };
     const r = await this.source[{ POST: 'post', PATCH: 'patch', DELETE: 'del' }[method]](path, body).catch(e => {
       if (/depleted or removed/.test(e.message)) for (const o of placesOf({ site: (body || {}).target })) if (this.d.responses['/locations/' + o]) this.d.responses['/locations/' + o].t = 0; // we remembered a site that is gone: look again before the next try
-      logCommand(null, e); throw e;
+      logCommand(null, e); if (real && !inside && e.status !== 429) this.afterCommand(path, body, true); throw e;
     }); logCommand(r);
     if (inside) return r; if (real) this.afterCommand(path, body);
     if (/^\/replicants\/\w+\/scan$/.test(path) && r && r.star && r.planets) this.remember('/locations/' + r.star.designation, { location_type: 'star', system_scanned: true, ...r });
     this.save(); return r;
   }
-  expire(kinds = [...DYNAMIC, 'place']) { for (const a of Object.values(this.d.responses)) if (kinds.includes(a.kind)) a.t = 0; }
+  expire(kinds = [...DYNAMIC, 'place']) { for (const k of kinds) this.outdate(k); }
   // The lists of one replicant or, without a name, of all of them
-  outdate(kind, owner) { for (const [p, a] of Object.entries(this.d.responses)) if (a.kind === kind && (!owner || ownerIn(p) === owner)) a.t = 0; }
-  afterCommand(path, body) {
-    const [, where, code] = path.split('/'), c = (body || {}).command; if (where === 'jobs') return this.expire(['supplies', 'devices', 'account', 'boards']); if (!this.live || !['devices', 'replicants'].includes(where)) return this.expire();
-    const d = this.devices().find(d => d.device_code === code), drone = d && /_drone$/.test(d.device_type), a = drone && d.device_type === 'survey_drone' && this.d.responses['/locations/' + d.location];
-    if (a && a.kind === 'place') a.t = 0; if (drone && d.replicant_code && SMALL.includes(c)) return this.outdate('devices', d.replicant_code);
-    this.expire(['devices', 'supplies']); if (!d || HOSTS.test(d.device_type) || !NO_REPLICANT.includes(c)) this.outdate('replicant');
+  outdate(kind, owner) { this.cuts[kind] = (this.cuts[kind] || 0) + 1; for (const [p, a] of Object.entries(this.d.responses)) if (a.kind === kind && (!owner || ownerIn(p) === owner)) a.t = 0; }
+  // The replicants a device concerns: the one that lives in it, null for all. Nobody lives in a drone, and an Empty Replicant Matrix may be about to become somebody.
+  livesIn(code, type) { const a = type && Object.entries(this.d.responses).find(([, a]) => a.kind === 'replicant' && code && a.data.hosted_device_code === code); return a ? [ownerIn(a[0])] : !type || /matrix/.test(type) ? null : []; }
+  afterCommand(path, body, failed = false) {
+    const [, where, code, more] = path.split('/'), c = (body || {}).command; if (where === 'jobs') return this.expire(['supplies', 'devices', 'account', 'boards']); if (!this.live || !['devices', 'replicants', 'locations'].includes(where)) return this.expire();
+    const again = o => { const a = this.d.responses['/locations/' + o]; if (a && a.kind === 'place') a.t = 0; }, renew = l => l ? l.forEach(r => this.outdate('replicant', r)) : this.outdate('replicant');
+    if (where === 'locations') { this.expire(DYNAMIC); return placesOf({ location: code }).forEach(again); }
+    if (where === 'replicants') { this.expire(/^(scan|travel)$/.test(more || '') ? ['devices'] : ['devices', 'supplies']); return renew([code]); }
+    const d = this.devices().find(d => d.device_code === code), alone = d && d.replicant_code && ALONE.test(d.device_type); if (d && d.device_type === 'survey_drone') again(d.location);
+    if (alone && !failed && ['start_mining', 'retarget'].includes(c) && body.resource_type) { mines(d, { resource_type: body.resource_type }); return; } // the server reports it a few seconds later, and until then the plan must not take the drone for a free one
+    this.outdate('devices', alone && SMALL.includes(c) ? d.replicant_code : null); if (d && !c && !more) return; // settings of a device
+    if (!NO_STOCK.includes(c) && !(alone && c === 'deactivate')) this.outdate('supplies'); renew(!d || more ? null : this.livesIn(code, d.device_type));
+  }
+  // What a drone mines stands in the event in full, and so does what ran out for good. Both go straight into the memory instead of asking the server again. Returns false if that is not certain: the drone or the site is unknown, or its list was asked for at about the same time.
+  applyMining(e) {
+    const x = e.payload || {}, c = e.device_code; if (e.event === 'mining.resource_depleted') return !!c; if (!c || !/^mining\.(started|stopped|retargeted|relocated)$/.test(e.event)) return false; // the stop or the next site follows
+    const a = Object.entries(this.d.responses).find(([p, a]) => p.startsWith('/devices?') && a.data.devices.some(d => d.device_code === c)), t = Date.parse(e.created_at || '') || this.now(), type = x.new_resource || x.resource_type;
+    if (!a || t < a[1].t + SURE || [...this.open.keys()].some(p => p.startsWith('/devices?'))) return false; const d = a[1].data.devices.find(d => d.device_code === c);
+    if (e.event === 'mining.stopped') { delete d.mining; d.status = 'idle'; return true; } if (!type) return false;
+    mines(d, { resource_type: type, ...Object.fromEntries(['availability', 'density', 'cycle_time_seconds'].filter(k => k in x).map(k => [k, x[k]])), ...(e.event === 'mining.started' ? { belt: x.location, quantity_mined: 0, started_at: e.created_at } : {}) }); return true;
+  }
+  applyDepleted(e, place) {
+    const x = e.payload || {}, a = this.d.responses['/locations/' + place], l = (a && a.data.resource_sites) || [], q = l.find(y => y.designation === (x.old_site || x.site)), r = x.resource || x.resource_type; if (!q) return false;
+    if (e.event === 'site.depleted') { a.data.resource_sites = l.filter(y => y !== q); return true; }
+    if (!/^mining\.(resource_depleted|relocated)$/.test(e.event) || !q.resources_remaining_pct || !(r in q.resources_remaining_pct)) return false; q.resources_remaining_pct[r] = 0; return true;
   }
   // What an event makes out of date. The start of a search or of mining only changes the device, and where a drone flies does not matter for vessel, account and star list.
   affected(e, area) {
-    if (/^((scan|search|mining)\.started|mining\.relocated)$/.test(e.event)) return ['devices'];
+    if (/^((scan|search|mining)\.started|mining\.(relocated|retargeted))$/.test(e.event)) return ['devices'];
     if (area !== 'travel') return AFFECTS[area] || ['devices', 'tutorial'];
     const ship = !e.device_code || Object.values(this.d.responses).some(a => a.kind === 'replicant' && a.data.hosted_device_code === e.device_code), { origin, destination } = e.payload || {};
     return !ship ? ['devices'] : AFFECTS.travel.filter(x => x !== 'stars' || !origin || !destination || M.starOf(origin) !== M.starOf(destination));
@@ -139,20 +172,22 @@ export class Store {
     if (e.event === 'terraform.status' && !this.isInside(e) && (e.payload || {}).body && e.payload.attributes) return this.applyReport(e);
     if (this.isInside(e)) { (this.simEvents ??= []).unshift(e); this.simEvents.length = Math.min(this.simEvents.length, 60); if (e.id) this.d.cursor = e.id; return false; }
     this.d.events.unshift(withoutMail(e)); this.d.events.length = Math.min(this.d.events.length, 80); if (e.id) this.d.cursor = e.id;
-    const area = String(e.category || e.event || '').split('.')[0], kinds = ALL.includes(area) ? [] : this.affected(e, area), now = this.now(), places = placesOf(e.payload);
+    const area = String(e.category || e.event || '').split('.')[0], kinds = ALL.includes(area) ? [] : [...this.affected(e, area)], now = this.now(), places = placesOf(e.payload);
     const rock = area === 'system' && (e.payload || {}).object_designation; if (rock) { kinds.splice(0, kinds.length, ...(/diverted|impacted/.test(e.event) ? ['devices'] : [])); for (const o of [rock, M.starOf(rock)]) this.d.stamp['/locations/' + o] = now; } // an asteroid only changes its own system, not every star map
     if (ALL.includes(area)) this.expire([...DYNAMIC, 'place', 'stars']);
-    if (/depleted/.test(e.event)) kinds.push('place');
+    if (/depleted/.test(e.event)) kinds.push('place'); if (e.event === 'mining.relocated') for (const o of places) this.applyDepleted(e, o);
+    const known = this.applyMining(e); if (e.event === 'site.depleted') for (const d of this.devices()) if (d.tracking_site && d.tracking_site === (e.payload || {}).site) this.d.stamp['devices ' + d.replicant_code] = now; // the Survey Drone that kept it open is free
     const all = places.length ? places : e.location ? placesOf(e) : [], stars = [...new Set([e.star, ...all.map(M.starOf)].filter(Boolean))], alone = ALONE.test(e.device_type || '') && e.replicant_code && !SHARED.includes(area);
     // Only what the event is about: its places, their systems, the list of the owner, and the replicant that lives in the device
     for (const kind of new Set(kinds)) {
-      if (kind === 'place' && places.length) for (const o of places) this.d.stamp['/locations/' + o] = now;
+      if (kind === 'place' && places.length) { for (const o of places) if (!this.applyDepleted(e, o)) this.d.stamp['/locations/' + o] = now; }
       else if (kind === 'system' && stars.length) for (const o of stars) this.d.stamp['/locations/' + o] = now;
+      else if (kind === 'devices' && known) continue;
       else if (kind === 'devices' && alone) this.d.stamp['devices ' + e.replicant_code] = now;
-      else if (kind === 'replicant' && area !== 'device' && e.device_type && !HOSTS.test(e.device_type)) continue;
+      else if (kind === 'replicant' && this.livesIn(e.device_code, e.device_type)) for (const r of this.livesIn(e.device_code, e.device_type)) this.d.stamp['replicant ' + r] = this.d.stamp.soon = now;
       else this.d.stamp[kind] = now;
     }
-    this.save(); return true;
+    if (area === 'print' || kinds.includes('replicant') && !e.device_type) this.d.stamp.soon = now; this.save(); return true;
   }
 
   async all(path, field) {
@@ -212,6 +247,7 @@ function withoutMail(x) {
   if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).filter(([k, v]) => !(k === 'email' && typeof v === 'string')).map(([k, v]) => [k, withoutMail(v)]));
   return x;
 }
+function mines(d, x) { d.mining = { ...d.mining, ...x }; d.status = 'mining (' + d.mining.resource_type + ')'; }
 function dueTimes(x, out) { if (x && typeof x === 'object') for (const k in x) { if ((k === 'arrives_at' || k === 'completes_at') && x[k]) { const z = Date.parse(x[k]); if (z) out.push(z); } else dueTimes(x[k], out); } }
 
 // --- Status report: one page of text to derive the next move from ---

@@ -48,7 +48,7 @@ export function tourStatus(p, all) {
 
 export async function runScouting(planner, all, now) {
   const p = planner.p, k = p.scouting, sp = planner.sp, s = k ? view(all, k) : all; if (!k || s.rep.travel || !s.place || before(p, s)) return;
-  const here = M.starOf(s.place), send = async (what, x, reason) => { try { return await sp.act('POST', '/replicants/' + s.E.code + '/' + what, x, reason); } finally { sp.expire(['replicant', 'devices']); } }; // after an error too, look again first
+  const here = M.starOf(s.place), send = (what, x, reason) => sp.act('POST', '/replicants/' + s.E.code + '/' + what, x, reason); // after an error too, the store looks again first
   // If the server refuses something three times, it goes on without that star. An outage does not count.
   const step = async (star, act) => {
     try { const r = await act(); k.misses = 0; return r; }
