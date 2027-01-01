@@ -26,6 +26,10 @@ export function along({ names, positions }, from, v, turn = TURN) {
   }
   return out.sort((a, b) => a.late - b.late || a.ly - b.ly).slice(0, 4).map(({ star, ly, off }) => ({ star, ly, off }));
 }
+// Does a star fit without any doubt? If none does, the one he flew to may be newer than the catalogue, which is kept for a week and grows whenever any player finds stars. Then a new one is fetched.
+// On 2027-01-01 only one 7 light years from SOL and one further off his direction were known, and the vessel set off for the first.
+const sure = q => !!q && q.off <= EXACT && q.ly >= BAND[0] && q.ly <= BAND[1];
+async function aim(planner, from, v, now) { const l = along(await planner.sky(), from, v); return sure(l[0]) ? l : along(await planner.sky(now - HOUR), from, v); }
 // What the log of a beacon says about him: his last departure to another star, or stays, if he arrived and did not leave again. A flight within the system has no direction.
 export function track(audit, after, now) {
   const l = ((audit || {}).audit || []).filter(x => x.replicant_code === KEEPER).map(x => ({ t: Date.parse(x.logged_at), away: x.travel_type === 'departure', v: x.vector ? (Array.isArray(x.vector) ? x.vector : String(x.vector).split(',')).map(Number) : null })).filter(x => x.t > after).sort((a, b) => b.t - a.t);
@@ -115,12 +119,18 @@ async function see(planner, u, now) {
   const sp = planner.sp; if (now - (u.asked || 0) < EVERY) return; u.asked = now; sp.save(); const r = await sp.get('/devices/' + u.spot.code + '/audit?latest=true&limit=50&replicant_code=' + KEEPER), x = track(r, u.last ? u.last + HOUR : 0, now); // his vessel and what flies with him leave within the same hour
   if (x && now - x.t > STAYS) { u.last = x.t; sp.save(); return; }
   if (x) {
-    const l = x.stays ? [{ star: u.spot.star, ly: 0, off: 0 }] : along(await planner.sky(), u.spot.star, x.v); u.last = x.t; if (l.length) u.trace = { t: x.t, stars: l }; sp.save(); const when = new Date(x.t).toISOString().slice(11, 16) + ' UTC'; if (x.stays) return planner.decision('Bill arrived at ' + u.spot.star + ' at ' + when + ' and has not left again, ' + u.name + ' looks for him there', 'The FTL Beacon there logged it');
+    const l = x.stays ? [{ star: u.spot.star, ly: 0, off: 0 }] : await aim(planner, u.spot.star, x.v, now); u.last = x.t; if (l.length) u.trace = { t: x.t, v: x.v || null, stars: l }; sp.save(); const when = new Date(x.t).toISOString().slice(11, 16) + ' UTC'; if (x.stays) return planner.decision('Bill arrived at ' + u.spot.star + ' at ' + when + ' and has not left again, ' + u.name + ' looks for him there', 'The FTL Beacon there logged it');
     if (!l.length) return planner.decision('Bill left ' + u.spot.star + ' at ' + when + ', but no known star lies in that direction', 'His direction was ' + x.v.join(', '));
     return planner.decision('Bill left ' + u.spot.star + ' at ' + when + ' towards ' + l[0].star + ', ' + l[0].ly + ' light years away. ' + u.name + ' follows' + (l.length > 1 ? ', and looks in ' + list(l.slice(1).map(q => q.star)) + ' if he is not there' : ''), 'The FTL Beacon there logged his direction, ' + x.v.join(', '));
   }
   const t = now - Math.max(u.spot.t || 0, u.last || 0, u.since); if (t > LONG && !u.told) { u.told = true; sp.save(); planner.decision('Bill has not passed ' + u.spot.star + ' for a day, ' + u.name + ' keeps waiting', 'His announcements on BobNet say that he moves about once a day'); }
   if (t > ENOUGH) { if (u.started) u.done = now; else u.over = true; sp.save(); planner.decision('The search for Bill ends, he has not passed ' + u.spot.star + ' for four days', 'The beacon stays there and keeps its log'); }
+}
+// A search that set off with a version before 1.16.3 may be on its way to a star he only flew past: its direction is read from the log once more
+async function aimAgain(planner, u, now) {
+  const p = planner.p, sp = planner.sp, r = await sp.get('/devices/' + u.spot.code + '/audit?latest=true&limit=50&replicant_code=' + KEEPER), x = track(r, u.trace.t - MIN, now), was = u.trace.stars[0].star; if (!x || !x.v) { u.trace.v = null; sp.save(); return; }
+  const l = await aim(planner, u.spot.star, x.v, now); u.trace = { ...u.trace, t: x.t, v: x.v, stars: l.length ? l : u.trace.stars }; if (p.bill && p.bill.at && !(p.bill.offers || []).length) { delete p.bill.at; delete p.bill.star; } sp.save();
+  if (l.length && l[0].star !== was) planner.decision('Bill is more likely in ' + l[0].star + ', ' + l[0].ly + ' light years from ' + u.spot.star + ', than in ' + was + '. ' + u.name + ' flies there next', 'A new catalogue of all stars shows it in his direction, ' + x.v.join(', '));
 }
 // The vessel can be there before him, so nobody counts as missing until he has had the time to arrive
 async function look(planner, s, u, now) {
@@ -128,7 +138,7 @@ async function look(planner, s, u, now) {
   if (!x) { await sp.act('POST', '/replicants/' + u.who + '/scan', {}, 'Bill flew in this direction, and a scan shows shops'); if (sp.d.responses[key]) sp.d.responses[key].t = 0; x = fits(((await sp.get(key).catch(refused)) || {}).shops); }
   if (!x && (((await sp.get('/devices/' + SHOP + '/trades').catch(refused)) || {}).trades || []).length) x = { controller_code: SHOP, location: s.all.find(q => q.code === u.who).rep.location }; // he trades here, only his place stays hidden. An empty list says nothing: that is what the server sends while he is still flying (seen on 2027-01-01)
   if (x) { u.shop = { code: x.controller_code, at: x.location, star, t: now }; p.bill = { ...(p.bill || {}), star, at: x.location, t: now }; sp.save(); return planner.decision('Bill is found, his shop is at ' + x.location, 'It lies in the direction he left ' + u.spot.star + ' in'); }
-  if (now < u.trace.t + ARRIVES) { u.trace.next = now + EVERY; sp.save(); return; } u.trace.next = 0; u.trace.stars.shift(); const next = u.trace.stars[0]; if (!next) u.trace = null; sp.save(); planner.decision('Bill is not in ' + star + (next ? ', next is ' + next.star : ', ' + u.name + ' goes back to ' + u.spot.star + ' and waits for his next move'), 'Neither the list of shops nor a scan shows him there');
+  if (now < u.trace.t + ARRIVES) { u.trace.next = now + EVERY; sp.save(); return; } u.trace.next = 0; const empty = u.trace.empty = [...(u.trace.empty || []), star], l = u.trace.v ? await aim(planner, u.spot.star, u.trace.v, now) : u.trace.stars; u.trace.stars = l.filter(q => !empty.includes(q.star)); const next = u.trace.stars[0]; if (!next) u.trace = null; sp.save(); planner.decision('Bill is not in ' + star + (next ? ', next is ' + next.star : ', ' + u.name + ' goes back to ' + u.spot.star + ' and waits for his next move'), 'Neither the list of shops nor a scan shows him there');
 }
 async function trade(planner, u, o, now) {
   const sp = planner.sp, had = u.got || [], goods = u.goods; (u.trades ||= {})[o.code] = (u.trades[o.code] || 0) + 1; u.bought = now; u.got = [...new Set([...had, ...Object.keys(o.gives)])]; u.goods = { ...goods }; for (const [r, n] of Object.entries(o.brings)) u.goods[r] = (u.goods[r] || 0) + n; sp.save(); // before the command: a lost reply must not buy it twice
@@ -141,6 +151,7 @@ export async function findBill(planner, s, now) {
   const p = planner.p, u = p.hunt, sp = planner.sp, e = s.all.find(x => x.code === u.who); if (!e) return; u.name = e.rep.name; const at = e.rep.travel ? goal(e.rep) : e.rep.location;
   if (!u.started && u.flown && at && at !== u.home) { u.started = now; sp.save(); }
   if (u.lost && now - u.bought > PATIENCE) { const o = u.lost, l = Object.keys(o.gives); u.lost = null; if (l.length && !l.some(t => [...s.devices, ...s.remote].some(d => d.device_type === t))) { u.trades[o.code]--; u.got = u.got.filter(t => !l.includes(t)); } sp.save(); } // the reply was lost, and nothing came of it
+  if (u.trace && u.trace.v === undefined && u.spot && !u.shop) await aimAgain(planner, u, now);
   const n = nextStep(p, s, now); if (n.held) return;
   if (n.finished) { if (u.freight && p.pinned[u.freight] === PIN) delete p.pinned[u.freight]; p.hunt = null; sp.save(); return planner.decision(u.over && !u.started ? 'The search for Bill is called off' : u.shop ? u.name + ' is back from Bill’s shop' + ((u.got || []).length ? ' with ' + list(u.got.map(M.typeName)) : '') : u.name + ' is back from the search for Bill', 'You ordered it'); }
   if (n.print) { for (const t of n.print) await planner.addPrint(t, true); return planner.decision(things(n.print) + ' go to the front of the print list', 'Bill trades for them, and one FTL Beacon has to log his route'); }

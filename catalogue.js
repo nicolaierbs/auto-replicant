@@ -18,9 +18,10 @@ export function pack(stars, t) {
 
 export class Catalogue {
   constructor(sp, file) { this.sp = sp; this.file = file; this.busy = null; }
-  async get() {
+  // after: whoever needs the newest stars gets a new one, if the file is older than that. If that fails, the old one has to do.
+  async get(after = 0) {
     let age = null; try { age = this.sp.now() - statSync(this.file).mtimeMs; } catch { /* never fetched */ }
-    if (age === null) return this.fetch(); if (age > KEEP) this.fetch().catch(() => {}); return readFileSync(this.file);
+    if (age === null) return this.fetch(); if (after && this.sp.now() - age < after) try { return await this.fetch(); } catch { return readFileSync(this.file); } if (age > KEEP) this.fetch().catch(() => {}); return readFileSync(this.file);
   }
   fetch() { return this.busy ||= this.load().finally(() => { this.busy = null; }); }
   async load() {

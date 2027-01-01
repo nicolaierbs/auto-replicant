@@ -102,6 +102,12 @@ test('a star on his way is not his hideout, and he is found although his place s
   const c = world({ hides: true }); await c.tell('find Bill', true); await c.run(() => !c.p.hunt); assert.ok(c.w.known.includes('service_bot') && c.w.known.includes('information_beacon'), c.log.slice(-9).join('\n'));
 });
 
+test('a star newer than the catalogue is found too, also by a search that is already on its way to the wrong one', async () => {
+  const old = ['HOME', 'SOL', 'PASSED', 'OTHER', 'THIRD'], a = world({ stars: old }), asked = []; a.planner.sky = async after => { asked.push(after); return sky(after ? [...old, 'WAYNE'] : old); };
+  await a.tell('find Bill', true); await a.run(() => a.p.hunt.trace); assert.equal(a.p.hunt.trace.stars[0].star, 'WAYNE'); assert.deepEqual(asked.map(Boolean), [false, true], 'the old one first, and only then a new one'); await a.run(() => !a.p.hunt); assert.ok(a.w.known.includes('service_bot'));
+  const b = world({ stars: old }); await b.tell('find Bill', true); await b.run(() => b.p.hunt.trace); assert.equal(b.p.hunt.trace.stars[0].star, 'PASSED'); delete b.p.hunt.trace.v; b.p.bill = { ...b.p.bill, at: 'PASSED-1', star: 'PASSED', t: 1 }; b.planner.sky = async after => sky(after ? [...old, 'WAYNE'] : old);
+  await b.run(() => b.p.hunt.shop); assert.equal(b.p.hunt.shop.star, 'WAYNE'); assert.ok(b.log.some(t => /^Bill is more likely in WAYNE, .* than in PASSED/.test(t))); await b.run(() => !b.p.hunt); assert.ok(b.w.known.includes('service_bot'));
+});
 test('a second search sets off at once if the beacon has logged him within the day', async () => {
   const { w, p, tell, run } = world({ leaves: 6 * HOUR }); await tell('find Bill', true); await run(() => p.hunt.trace); await tell('cancel search for Bill'); await run(() => !p.hunt); const t = w.t; await tell('find Bill', true); await run(() => p.hunt.shop); assert.ok(w.t - t < 4 * HOUR); assert.equal(p.hunt.shop.at, 'WAYNE-5'); assert.ok(!w.post.slice(w.post.lastIndexOf('replicants travel HOME-BELT-1')).includes('replicants travel SOL'), 'straight to his star');
 });
