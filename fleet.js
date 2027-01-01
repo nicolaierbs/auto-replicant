@@ -3,7 +3,7 @@
 import * as M from './dashboard/model.js';
 import { demand } from './planner.js';
 import { amount, amounts, allThere, helping } from './transport.js';
-import { nextDelivery } from './delivery.js';
+import { nextDelivery, orders } from './delivery.js';
 import { handled, helper, openRequests } from './requests.js';
 import { candidates, due, pilot, room } from './next-foothold.js';
 import { available } from './replicate.js';
@@ -26,7 +26,7 @@ export function waiting(p, s, sp) {
   if (room(p, s) && !needsVessel(p, s) && !pilot(p, s)) { // more than two at once are never set up, so a third one does not lack a vessel
     const [q] = due(p, s), k = p.nextFoothold || (ventures(p).length && p.auto.footholds ? { auto: true } : null), x = q ? q.star : k ? (candidates(p, s, sp, !!k.auto).find(c => c.inReach) || {}).name : null; if (x) out.push({ key: 'foothold', what: 'The foothold at ' + x });
   }
-  const a = p.delivery; if (a && !a.recall && nextDelivery(p, s).busy) out.push({ key: 'delivery ' + a.star, what: 'The delivery to ' + a.star, cargo: true }); return out;
+  for (const a of orders(p)) if (!a.recall && (!a.beacon || a.what) && nextDelivery(p, s, a).busy) out.push({ key: 'delivery ' + a.star, what: 'The delivery to ' + a.star, cargo: true }); return out; // a beacon never goes in a Cargo Vessel
 }
 const parts = (p, s, t) => t === CARGO ? [CARGO] : [HEAVEN, MATRIX].filter(x => !available(p, s, x) && !printed(p, s, x));
 const lacks = (p, s, l) => demand([...p.prints, ...l, ...l], s.costs, s.stock);

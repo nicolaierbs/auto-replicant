@@ -4,7 +4,7 @@
 // Everything left at the asteroid is lost in the end, so nothing sets off for it in the last 40 minutes. Once it is off its course, all Propulsors but one come home.
 // From another player's notes (Sk3yNet/Replicant.Space-frontend on GitHub), not seen here yet: the likelihood never drops to 0, 1% is enough, and an asteroid can strike many hours after its time.
 import * as M from './dashboard/model.js';
-import { orders, aboard } from './delivery.js';
+import { orders, aboard, carriedBy } from './delivery.js';
 import { assignment, limits } from './printer.js';
 import { starsOf } from './requests.js';
 import { nextCopy } from './replicate.js';
@@ -89,7 +89,7 @@ export function needsVessel(p, s) {
 }
 // An empty vessel at the base has a printer of its own
 // A Cargo Vessel prints along too, but not while several Propulsors wait for it to fly them to another system or are aboard already, because it can’t fly while it prints
-const toFly = (p, s, k, d) => (p.delivery || {}).carrier === code(d) || [...s.devices, ...s.remote].some(x => x.stowed_in_device_code === code(d) && x.device_type === T) || M.starOf(s.here) !== k.star && s.devices.filter(d => d.device_type === T && loose(d) && d.location === s.here).length > 1;
+const toFly = (p, s, k, d) => !!carriedBy(p, code(d)) || [...s.devices, ...s.remote].some(x => x.stowed_in_device_code === code(d) && x.device_type === T) || M.starOf(s.here) !== k.star && s.devices.filter(d => d.device_type === T && loose(d) && d.location === s.here).length > 1;
 const helper = (p, s, k) => (k.refused || 0) < 3 && !(p.clone && nextCopy(p, s).act) ? s.devices.find(d => can(d, 'print') && can(d, 'cradle') && !(d.device_type === 'cargo_vessel' && toFly(p, s, k, d)) && loose(d) && d.location === s.here && d.status === 'idle' && !d.printing && !(d.print_queue || []).length && !p.pinned[code(d)] && !d.own && (d.device_type === 'cargo_vessel' || !s.all.some(e => e.rep.hosted_device_code === code(d)))) : null;
 
 // What comes next: { text }, with scan, act, order or finished if something is to be done

@@ -1,6 +1,6 @@
 // Transports between places and requests by other species. Acts through the planner, only with devices that carry cargo.
 import * as M from './dashboard/model.js';
-import { taken, holds, grounded, onlyPrints } from './delivery.js';
+import { taken, holds, grounded, onlyPrints, carriedBy } from './delivery.js';
 import { others, flies, ventures } from './pilots.js';
 
 const MIN = 60000, LOW = 10; // less is not worth a flight
@@ -56,7 +56,7 @@ export async function runTransports(planner, s, now, priority) {
   // A Cargo Vessel that is needed for something else by now, or the freighter of the shopping at Sol. Right after loading the device list may still show the hold empty: then it keeps its order, otherwise nobody would ever unload it.
   for (const d of s.devices) { const f = p.freight[d.device_code]; if (d.busy && !(holds(d) && f && f.l && !(d.cargo_used > 0) && now - f.t < 5 * MIN)) release(d.device_code); }
   const step = async d => {
-    const c = d.device_code, z = move(d, s.devices); const held = d.worn || z.worn; /* stays for its repair (wear.js), but unloads before that */ if (d.travel || z.travel || (d.status !== 'idle' && !d.worn) || (z.status !== 'idle' && !z.worn) || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && (p.delivery || {}).carrier === c)) return;
+    const c = d.device_code, z = move(d, s.devices); const held = d.worn || z.worn; /* stays for its repair (wear.js), but unloads before that */ if (d.travel || z.travel || (d.status !== 'idle' && !d.worn) || (z.status !== 'idle' && !z.worn) || p.pinned[c] || now - (planner.movedAt[c] || 0) < 8000 || (cradle(d) && carriedBy(p, c))) return;
     const f = p.freight[c]; let a = f && p.transports.find(x => x.id === f.job);
     if (d.cargo_used > 0) {
       if (!a && isStray(p, s, d)) { const since = (planner.strays ??= {})[c] ??= now; if (now - since < MIN) return; delete planner.strays[c]; planner.movedAt[c] = now; await planner.sp.act('POST', '/devices/' + c, { command: 'deposit_resources' }, 'It stood loaded at the base without an order'); delete p.freight[c]; return; }
@@ -66,7 +66,7 @@ export async function runTransports(planner, s, now, priority) {
       await act(c, { command: 'deposit_resources' }, a); plus(a.delivered, f.l || {}); delete p.freight[c]; a = null; if (cradle(d) || (p.jobs && p.jobs.seeks) || (p.quest && p.quest.seeks)) return; // whether it is needed for something else is decided anew, also for the station jobs
     }
     if (held) { delete p.freight[c]; return; }
-    if (taken(p, s.devices, z.device_code) && d.location === p.delivery.home) { delete p.freight[c]; return; } // a drone is about to be attached to it
+    if (taken(p, s.devices, z.device_code) && d.location === carriedBy(p, z.device_code).home) { delete p.freight[c]; return; } // a drone is about to be attached to it
     if (largeLoad(p, z.device_code) && !(a && amount(a.open))) { delete p.freight[c]; return; } // the carrier is needed for something large
     const promised = x => [...s.devices, ...s.remote.filter(y => y.travel)].filter(y => isTransporter(y) && // those between the stars count too, although nobody can steer them there
        y.device_code !== c && (p.freight[y.device_code] || {}).job === x.id && !(y.cargo_used > 0) && !loaded.has(y.device_code)).reduce((n, y) => n + y.cargo_capacity, 0);

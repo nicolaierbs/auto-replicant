@@ -42,7 +42,7 @@ export async function recallDrones(planner, s, now) {
     if (!Object.keys(l[x].codes).length) delete l[x];
   }
   // Something else wants the carrier: with drones aboard it flies home with those, the others come with the next flight
-  if (order && orders(p).length > 1 && all.some(loaded)) for (const c of Object.keys(order.fetch)) { const d = all.find(q => code(q) === c); if (d && !loaded(d) && d.location !== (vessel || {}).location) forget(c); }
+  if (order && orders(p).some(a => a !== order && !a.carrier) && all.some(loaded)) for (const c of Object.keys(order.fetch)) { const d = all.find(q => code(q) === c); if (d && !loaded(d) && d.location !== (vessel || {}).location) forget(c); }
   for (const x of near) if (isQuiet(p, x, now) && x !== home) {
     const there = { ...s, devices: s.devices.filter(d => M.starOf(d.location) === x && !d.delivery && !d.reserved && !d.kept && !d.busy && !chosen(p, code(d)) && !((l[x] || { codes: {} }).codes[code(d)])) }, w = TYPES.flatMap(t => pickDrones(p, there, t, Infinity)); if (!w.length) continue;
     const belt = (M.stations(map(x)).find(q => q.belt) || {}).code, often = o => w.filter(d => d.location === o).length, e = l[x] ||= { place: belt || w.map(d => d.location).sort((a, b) => often(b) - often(a) || a.localeCompare(b))[0], codes: {} }; for (const d of w) e.codes[code(d)] = d.device_type;

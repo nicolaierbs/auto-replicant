@@ -2,7 +2,7 @@
 // Populated means “intelligent” or “spacefaring”: only these species ask for help (guide). In reach means that an FTL Relay or System Hub of yours is active in the system.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
-import { orders, owed, carriers } from './delivery.js';
+import { orders, owed, everyDevice, carriers } from './delivery.js';
 
 const T = 'ftl_beacon', MIN = 60000, code = d => d.device_code, POPULATED = /^(intelligent|spacefaring)$/, target = d => d.location || (d.travel || {}).final_destination || (d.travel || {}).destination || null;
 
@@ -27,7 +27,7 @@ export async function orderBeacons(planner, s, places, now) {
     const spare = s.devices.find(d => d.device_type === T && d.location === home && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !d.delivery && !p.pinned[code(d)] && !taken.has(code(d))); if (spare) a.fetch = { [code(spare)]: T };
     p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a;
   }
-  const missing = owed(p, s.devices, T) - p.prints.filter(t => t === T).length - s.running.filter(x => x.type === T).length; for (let i = 0; i < missing; i++) await planner.addPrint(T, true);
+  const missing = owed(p, everyDevice(s), T) - p.prints.filter(t => t === T).length - s.running.filter(x => x.type === T).length; for (let i = 0; i < missing; i++) await planner.addPrint(T, true);
   planner.sp.save();
 }
 export async function provideBeacons(planner, s, now) {

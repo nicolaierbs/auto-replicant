@@ -1,7 +1,7 @@
 // Automation “auto mining drones”: every system with a foothold always has at least one Mining Drone. One that has none gets a spare one from another system, otherwise a new one is printed, and a Surge Plate or Cargo Vessel takes it there (delivery.js).
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
-import { orders, owed, carriers, footholdWaits } from './delivery.js';
+import { orders, owed, everyDevice, carriers, footholdWaits } from './delivery.js';
 import { pickDrones, chosen } from './foothold.js';
 import { ventures } from './pilots.js';
 
@@ -31,7 +31,7 @@ export async function provideMiners(planner, s, now) {
     if (!old) p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a;
     planner.decision('A Mining Drone will go to ' + star + (spare ? ', ' + code(spare) + ' from ' + M.starOf(spare.location) : ''), 'Every system should always have at least one, and none is there', 'auto mining drones');
   }
-  const missing = owed(p, s.devices, T) + footholdWaits(p, s.devices, T) + due.includes(base) - p.prints.filter(t => t === T).length - s.running.filter(x => x.type === T).length;
+  const missing = owed(p, everyDevice(s), T) + footholdWaits(p, s.devices, T) + due.includes(base) - p.prints.filter(t => t === T).length - s.running.filter(x => x.type === T).length;
   if (missing > 0) { const i = p.prints.findIndex(t => (s.duration[t] || 0) > LONG); p.prints.splice(i < 0 ? p.prints.length : i, 0, ...Array(missing).fill(T)); }
   planner.sp.save();
 }

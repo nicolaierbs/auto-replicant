@@ -1,7 +1,7 @@
 // Automation “auto maintenance”: every system with a foothold gets a Maintenance Drone on patrol, and that comes before Mining Drones. A new foothold gets it with the vessel (foothold.js), the others with a delivery. The base needs one too, for the repairs of the plan.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
-import { orders, owed, carriers, footholdWaits } from './delivery.js';
+import { orders, owed, everyDevice, carriers, footholdWaits } from './delivery.js';
 import { ventures } from './pilots.js';
 import { assignment } from './printer.js';
 import { landing } from './miners.js';
@@ -26,7 +26,7 @@ export async function guard(planner, s, now) {
     fresh = true; planner.decision('A Maintenance Drone will go to ' + star, none.includes(star) ? 'None looks after your devices there' : 'The one there is worn, and it can’t repair itself', 'auto maintenance');
   }
   // One that is missing gets printed. A drone just finished can be missing from the list for a moment, so anything but a new order has to stay missing for a minute.
-  const missing = owed(p, s.devices, T) + footholdWaits(p, s.devices, T) + open.includes(base) - p.prints.filter(t => t === T).length - s.running.filter(x => x.type === T).length; if (missing <= 0) planner.guardMissing = null;
+  const missing = owed(p, everyDevice(s), T) + footholdWaits(p, s.devices, T) + open.includes(base) - p.prints.filter(t => t === T).length - s.running.filter(x => x.type === T).length; if (missing <= 0) planner.guardMissing = null;
   const who = assignment(p, s.printer, now), at = f => { const i = p.prints.findIndex((t, j) => !who[j] && f(t)); return i < 0 ? p.prints.length : i; }, mining = t => t === 'mining_drone';
   if (missing > 0 && (fresh || now - (planner.guardMissing ??= now) >= MIN)) { planner.guardMissing = null; const i = Math.min(at(mining), at(t => (s.duration[t] || 0) > LONG)); p.prints.splice(i, 0, ...Array(missing).fill(T)); planner.decision(missing + ' Maintenance Drone' + (missing > 1 ? 's' : '') + ' added to the print list', 'Every system should have one, before more Mining Drones', 'auto maintenance'); }
   else { const from = p.prints.findLastIndex((t, j) => t === T && !who[j]), to = at(mining); if (from > to) { p.prints.splice(to, 0, ...p.prints.splice(from, 1)); planner.decision('Maintenance Drone moved ahead of the Mining Drones on the print list', 'Every system should have one first', 'auto maintenance'); } }

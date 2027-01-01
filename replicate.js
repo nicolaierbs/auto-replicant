@@ -3,6 +3,7 @@
 import * as M from './dashboard/model.js';
 import { shares, atBase } from './pilots.js';
 import { namesOf, newSim } from './simulate.js';
+import { carriedBy } from './delivery.js';
 
 const type = (d, t) => d.device_type === t, hostType = k => k.want || 'system_hub', empty = 'empty_replicant_matrix', VESSEL = 'heaven_vessel', isVessel = t => /^(heaven|cargo|racing)_vessel$/.test(t || '');
 // A spare vessel in another system, such as the one at Sol, and the matrix in it are there for the way back and do not count
@@ -32,7 +33,7 @@ export function nextCopy(p, s) {
   const base = p.place || s.here, loose = d => !d.travel && !d.attached_to_device_code && !d.stowed_in_device_code && !!d.location, matrixOf = e => s.devices.find(d => type(d, 'replicant_matrix') && d.stowed_in_device_code === e.rep.hosted_device_code);
   const idle = s.devices.filter(d => fits(p, s, d) && loose(d) && !d.printing && !(d.cargo_used > 0) && !taken(s, d) && !inhabited(d)), hub = idle.find(d => M.starOf(d.location) === M.starOf(base));
   if (!hub) { // a Cargo Vessel may have ended a trip in another system, then it comes home for its replicant
-    const away = k.want !== VESSEL && available(p, s, empty) && (k.refusals || 0) < 3 && idle.find(d => !(p.freight || {})[d.device_code] && (p.delivery || {}).carrier !== d.device_code); return away ? { act: 'fly', hub: away, goal: base } : { act: null };
+    const away = k.want !== VESSEL && available(p, s, empty) && (k.refusals || 0) < 3 && idle.find(d => !(p.freight || {})[d.device_code] && !carriedBy(p, d.device_code)); return away ? { act: 'fly', hub: away, goal: base } : { act: null };
   }
   const matrix = s.devices.find(d => type(d, empty) && (d.stowed_in_device_code === hub.device_code || (loose(d) && d.location === hub.location))), aboard = !!matrix && matrix.stowed_in_device_code === hub.device_code;
   const others = shares(s) && (k.refusals || 0) < 3 ? s.all.filter(e => e !== s.E && atBase(p, s, e) && matrixOf(e)) : [], other = others.find(e => e.rep.location === hub.location) || others[0] || null, there = other && hub.location === other.rep.location, source = other && matrixOf(other);

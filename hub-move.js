@@ -27,7 +27,7 @@ export function nextStep(p, s, now, u = p.hubMove) {
   const called = u.carrier && lookup(u.carrier); if (called && called.travel) return pause('waits until ' + name(called) + ' has finished its trip', { carrier: code(called) });
   // A carrier with nothing on it, or only transporters that can wait meanwhile. What the user has placed is left alone.
   const last = x => (x.attached_devices || []).map(y => lookup(code(y)) || y), rank = x => (code(x) === u.carrier ? 0 : 4) + (x.location === h.location ? 0 : 2) + (last(x).length ? 1 : 0);
-  const z = s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && code(x) !== (p.shop || {}).lift && !rest.some(o => [o.carrier, (o.borrowed || {}).carrier].includes(code(x))) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((a, b) => rank(a) - rank(b))[0], l = z ? last(z) : [];
+  const z = s.devices.filter(x => can(x, 'surge', 'attach') && !can(x, 'cradle') && !x.stowed_in_device_code && code(x) !== (p.shop || {}).lift && !(p.deliveries || []).some(a => a.carrier === code(x)) && !rest.some(o => [o.carrier, (o.borrowed || {}).carrier].includes(code(x))) && last(x).every(d => isTransporter(d) && !p.pinned[code(d)])).sort((a, b) => rank(a) - rank(b))[0], l = z ? last(z) : [];
   if (!z) return pause('is folded and waits for a free Surge Plate', { dormant: true, carrier: null });
   const patch = { carrier: code(z) }; if (z.travel || z.status !== 'idle' || l.some(d => d.travel || d.cargo_used > 0 || d.status !== 'idle' || p.freight[code(d)])) return pause('waits until ' + name(z) + ' has finished its trip', patch);
   if (z.location !== h.location) return launch(z, { command: 'travel', destination: h.location }, 'bring ' + name(z) + ' to ' + it, patch);

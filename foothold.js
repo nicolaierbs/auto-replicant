@@ -2,7 +2,7 @@
 // It prints what is missing first. Otherwise it takes drones with nothing to do, from other systems on the way too. Every step follows what the server reports, so the order survives restarts and lost replies.
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
-import { orders, owed, footholdWaits, forFoothold } from './delivery.js';
+import { orders, owed, everyDevice, footholdWaits, forFoothold } from './delivery.js';
 import { view, vessel, upper, unitOf, ventures, dropVenture } from './pilots.js';
 import { vesselWaits } from './wear.js';
 
@@ -70,14 +70,14 @@ const present = (p, s, t) => s.devices.filter(d => d.device_type === t && (d.res
 const waitsFor = (p, devices, t, l) => l.reduce((n, k) => n + footholdWaits({ ...(p.whole || p), whole: p.whole || p, foothold: k, footholds: [] }, devices, t), 0);
 const waitsBeside = (p, devices, t) => waitsFor(p, devices, t, ventures(p.whole || p).filter(k => k !== p.foothold)), waitsBefore = (p, devices, t) => { const l = ventures(p.whole || p); return waitsFor(p, devices, t, l.slice(0, Math.max(0, l.indexOf(p.foothold)))); };
 const stillRunning = (p, s, t) => Math.max(0, s.running.filter(x => x.type === t).length - waitsBefore(p, s.devices, t));
-const expected = (p, s, t) => p.prints.filter(x => x === t).length + s.running.filter(x => x.type === t).length - owed(p, s.devices, t) - waitsBeside(p, s.devices, t); // what is printed for a delivery does not count
+const expected = (p, s, t) => p.prints.filter(x => x === t).length + s.running.filter(x => x.type === t).length - owed(p, everyDevice(s), t) - waitsBeside(p, s.devices, t); // what is printed for a delivery does not count
 export const isPrinting = (p, s) => TYPES.filter(t => missing(p.foothold, s, t) > present(p, s, t) && expected(p, s, t) > 0);
 // FTL Beacons on the print list that have their material. They take under two minutes, so the vessel prints them before it leaves: the Autofactory can be busy for hours.
 export function beaconsNow(p, s) {
   const rest = { ...s.stock }; let n = 0; for (const t of p.prints) { const k = (s.costs || {})[t] || {}, enough = M.RES.every(r => (k[r] || 0) <= (rest[r] || 0)); for (const r of M.RES) rest[r] = (rest[r] || 0) - (k[r] || 0); if (t === 'ftl_beacon' && enough) n++; } return n;
 }
 // What the vessel's printer may still start for it, each kind as often as it is missing, and Maintenance Drones for other systems too, because each system should have one. Everything else waits until it is back.
-export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(p, s, t) + (t === 'maintenance_drone' ? owed(p, s.devices, t) : 0))).fill(t)).concat(Array(beaconsNow(p, s)).fill('ftl_beacon'));
+export const stillToPrint = (p, s) => TYPES.flatMap(t => Array(Math.max(0, missing(p.foothold, s, t) - present(p, s, t) - stillRunning(p, s, t) + (t === 'maintenance_drone' ? owed(p, everyDevice(s), t) : 0))).fill(t)).concat(Array(beaconsNow(p, s)).fill('ftl_beacon'));
 
 // Mining Drones come aboard last: until the vessel has finished printing they go on mining
 export const boarding = (p, s) => !(s.E.rep.printing || (s.E.rep.print_queue || []).length || isPrinting(p, s).length);

@@ -9,7 +9,7 @@ import { Planner } from '../planner.js';
 import { runCommand } from '../commands.js';
 import { isFreeText } from '../advisor.js';
 import { beaconless } from '../beacons.js';
-import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons, carriers, onlyPrints } from '../delivery.js';
+import { parseDelivery, toGoText, nextDelivery, rotate, starName, parseBeacons, carriers, onlyPrints, assignedDevices, owed, everyDevice } from '../delivery.js';
 
 const ME = 'AAAAAAAA', SHIP = 'BBBBBBBB', PLATE = 'CCCCCCCC', HAUL = 'DDDDDDDD', B = 'HOME-BELT-1', Z = 'ANNA-BELT-1', iso = t => new Date(t).toISOString(), star = o => String(o || '').split('-')[0];
 const COST = { survey_drone: [300, { conductive: 30 }], mining_drone: [600, { conductive: 50 }], maintenance_drone: [900, { conductive: 80 }], ftl_beacon: [100, { conductive: 15 }], system_hub: [57600, { conductive: 9000 }], surge_plate: [1200, { conductive: 60 }] };
@@ -117,7 +117,7 @@ test('Mining Drones go on mining until the Surge Plate has come for them', async
   await run(300); assert.deepEqual(at(Z), ['mining_drone', 'mining_drone']); assert.equal(planner.p.delivery, null); assert.deepEqual(complaints(u), []); assert.equal(w.post.filter(x => x[1] === 'deactivate').length, 2);
 });
 test('two deliveries at once: only what is missing is printed, and one can be cancelled alone', async () => {
-  const { planner, tell, run, on: at } = world({ dev: [device('ftl_relay', 'CARLA-2-L4', { status: 'relaying' })] }); await tell('deliver 2 survey drones to ANNA'); assert.match((await tell('deliver 1 survey drone to CARLA')).text, /delivery to ANNA shares the Surge Plate/); assert.equal(planner.p.prints.length, 3); await tell('deliver 1 survey drone to CARLA'); assert.equal(planner.p.prints.length, 4); assert.equal(planner.p.deliveries.length, 1);
+  const { planner, tell, run, on: at } = world({ dev: [device('ftl_relay', 'CARLA-2-L4', { status: 'relaying' })] }); await tell('deliver 2 survey drones to ANNA'); assert.match((await tell('deliver 1 survey drone to CARLA')).text, /delivery to ANNA comes first if only one Surge Plate is free/); assert.equal(planner.p.prints.length, 3); await tell('deliver 1 survey drone to CARLA'); assert.equal(planner.p.prints.length, 4); assert.equal(planner.p.deliveries.length, 1);
   assert.match((await tell('cancel delivery to Carla')).text, /delivery to CARLA is called off/); assert.equal(planner.p.delivery.star, 'ANNA'); assert.equal(planner.p.deliveries.length, 0); assert.match((await tell('cancel delivery to HOME')).text, /No delivery to HOME/); await tell('deliver 1 survey drone to CARLA'); await run(330); assert.equal(at(Z).length, 2); assert.equal(at('CARLA-BELT-1').length, 1); assert.equal(planner.p.delivery, null);
 });
 test('a new message makes the plan read the active requests once, but only with a beacon', async () => {
@@ -257,4 +257,40 @@ test('auto mining drones: a foothold without one gets a spare one, otherwise a n
   const x = world({ dev: l(1) }); await x.tell('auto mining drones on'); await x.run(9); assert.equal(x.planner.p.delivery.star, 'ANNA'); await x.tell('cancel delivery to ANNA'); await x.tell('remove mining drone'); await x.run(30); assert.equal(x.planner.p.delivery, null, 'called off stays off'); await x.tell('auto mining drones on'); await x.run(9); assert.equal(x.planner.p.delivery.star, 'ANNA');
   const z = world({ dev: l(1) }); await z.tell('auto mining drones on'); await z.run(200); assert.equal(miners(z, 'HOME'), 1, 'the last one stays'); assert.equal(miners(z, 'ANNA'), 1); assert.deepEqual(printed(z), ['mining_drone']);
   const y = world({ dev: l(1) }); y.planner.p.minimum = { mining_drone: 0 }; await y.tell('auto mining drones on'); await y.run(30); assert.equal(y.planner.p.delivery, null, 'the user wants none');
+});
+// Several deliveries at once (the user's wish since 2027-01-01)
+const P2 = 'C2C2C2C2', P3 = 'C3C3C3C3', plateAt = (c, place = B, more = {}) => device('surge_plate', place, { device_code: c, features: ['surge', 'cruise', 'attach'], attach_capacity: 1, ...more }), LINKS = ['CARLA', 'BEN'].map(x => device('ftl_relay', x + '-2-L4', { status: 'relaying' }));
+const placed = (u, t, o) => u.w.dev.filter(d => d.device_type === t && star(d.location) === o).length, flying = u => u.w.dev.filter(d => d.travel && /^surge|cargo_vessel/.test(d.device_type) && u.w.dev.some(x => x.attached_to_device_code === d.device_code || x.stowed_in_device_code === d.device_code)).map(d => star(d.travel.destination)).sort();
+const ordered = async (u, ...stars) => { for (const x of stars) await u.tell('deliver 1 survey drone to ' + x); u.planner.p.prints = []; for (const _ of stars) u.w.dev.push(device('survey_drone', B, { created_at: iso(u.w.t + 1000) })); u.w.t += 5000; };
+test('several deliveries fly at the same time, each with a carrier of its own', async () => {
+  const u = world({ dev: [plateAt(P2), plateAt(P3), ...LINKS] }), { planner, run, dev } = u; await ordered(u, 'ANNA', 'CARLA', 'BEN'); let most = []; for (let i = 0; i < 40; i++) { await run(1); if (flying(u).length > most.length) most = flying(u); const c = [planner.p.delivery, ...planner.p.deliveries].filter(Boolean).map(a => a.carrier).filter(Boolean); assert.equal(new Set(c).size, c.length, 'no carrier twice'); }
+  assert.deepEqual(most, ['ANNA', 'BEN', 'CARLA']); await run(60); for (const x of ['ANNA', 'CARLA', 'BEN']) assert.equal(placed(u, 'survey_drone', x), 1, x); assert.equal(planner.p.delivery, null); assert.deepEqual(planner.p.deliveries, []); for (const c of [PLATE, P2, P3]) assert.equal(dev(c).location, B, c + ' is home again'); assert.ok(dev(HAUL).attached_to_device_code); assert.deepEqual(complaints(u), []);
+});
+test('a free plate that stands elsewhere is called, each only by one delivery, and a Cargo Vessel takes one of them', async () => {
+  const u = world({ plate: 0, dev: [plateAt(P2, 'BEN-2'), plateAt(P3, 'CARLA-2'), ...LINKS] }), { planner, run, dev } = u; await ordered(u, 'ANNA', 'CARLA', 'BEN'); await run(3); assert.deepEqual([P2, P3].map(c => dev(c).travel.destination), [B, B]); assert.equal(new Set([planner.p.delivery, ...planner.p.deliveries].map(a => a.carrier)).size, 3, 'one still has none');
+  u.w.dev.push(cargo()); await run(5); assert.deepEqual(flights(u), ['BEN-BELT-1']); await run(150); for (const x of ['ANNA', 'CARLA', 'BEN']) assert.equal(placed(u, 'survey_drone', x), 1, x); assert.equal(planner.p.delivery, null); assert.deepEqual(planner.p.deliveries, []); assert.deepEqual(complaints(u), []);
+});
+test('only one delivery at a time takes a plate from its transporter, the others wait for a free one', async () => {
+  const H2 = 'D2D2D2D2', u = world({ dev: [plateAt(P2), device('transport_hauler', B, { device_code: H2, features: ['cruise', 'transport'], cargo_capacity: 80, cargo_used: 0, attached_to_device_code: P2 }), ...LINKS] }), { planner, run, dev } = u; await ordered(u, 'ANNA', 'CARLA');
+  await run(6); assert.equal(flying(u).length, 1); assert.equal([HAUL, H2].filter(c => dev(c).attached_to_device_code).length, 1, 'one hauler keeps its plate'); assert.match((await planner.snapshot()).deliveries[1].text, /waits for a free Surge Plate, 1 Survey Drone to go/);
+  await run(130); assert.equal(placed(u, 'survey_drone', 'ANNA') + placed(u, 'survey_drone', 'CARLA'), 2); assert.ok(dev(HAUL).attached_to_device_code && dev(H2).attached_to_device_code); assert.deepEqual(complaints(u), []);
+});
+test('with one free plate the asteroid that hits first gets it, then beacons, then drones', async () => {
+  const order = (goal, t, more = {}) => ({ star: goal, goal, home: B, beacon: true, open: { [t]: 1 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: 0, ...more }), u = world({ plate: 0, dev: [device('surge_plate', null, { device_code: PLATE, features: ['surge', 'cruise', 'attach'], attach_capacity: 1, status: 'travelling', travel: { destination: 'ANNA-1', arrives_at: iso(T0 + 9e6) } }), device('survey_drone', null, { attached_to_device_code: PLATE, status: 'travelling' }), plateAt(P2)] }), { planner, run } = u;
+  for (const t of ['ftl_beacon', 'propulsor', 'propulsor', 'survey_drone']) u.w.dev.push(device(t, B)); const p = planner.p; p.delivery = order('ANNA-1', 'survey_drone', { carrier: PLATE }); p.deliveries = [order('BEN-1', 'ftl_beacon'), order('CARLA-OBJ-1', 'propulsor', { what: 'propulsor', until: T0 + 9e7 }), order('BEN-OBJ-1', 'propulsor', { what: 'propulsor', until: T0 + 6e7 })];
+  await run(4); assert.deepEqual(flying(u), ['ANNA', 'BEN']); assert.equal(p.deliveries.find(a => a.carrier).star, 'BEN-OBJ-1'); await run(150); const done = u.w.post.filter(x => x[1] === 'travel' && x[2] !== B).map(x => x[2]); assert.deepEqual(done, ['BEN-OBJ-1', 'CARLA-OBJ-1', 'BEN-1']); assert.deepEqual(complaints(u), []);
+});
+test('what one delivery can’t do does not hold up the others, and steering or calling off one leaves them alone', async () => {
+  const u = world({ dev: [plateAt(P2), plateAt(P3), ...LINKS] }), { planner, tell, run, sp, dev } = u, post = sp.source.post; await ordered(u, 'ANNA', 'CARLA', 'BEN'); sp.source.post = (x, b) => x === '/devices/' + P2 && b.command === 'travel' ? Promise.reject(Object.assign(new Error('Not now'), { status: 400 })) : post(x, b);
+  await run(8); assert.equal(flying(u).length, 2, 'two fly, one is refused'); assert.match(complaints(u).join(), /The delivery to \w+ had a problem .*Not now/); sp.source.post = post; await run(8); assert.equal(flying(u).length, 3);
+  const [a, b] = planner.p.deliveries, c = a.carrier; planner.manual('/devices/' + b.carrier, { command: 'travel', destination: B }); assert.deepEqual(planner.p.deliveries, [a]); assert.ok(planner.p.delivery, 'the others go on'); assert.match((await tell('cancel delivery to ' + a.star)).text, new RegExp('delivery to ' + a.star + ' is called off. What is on the way still arrives')); await run(80); assert.equal(placed(u, 'survey_drone', a.star), 1); assert.equal(planner.p.delivery, null); assert.deepEqual(planner.p.deliveries, []); assert.equal(dev(c).location, B, 'its plate is home again');
+});
+test('a delivery that waits for its next print gives its free plate back', async () => {
+  const u = world({ dev: [plateAt(P2), plateAt(P3), ...LINKS] }), { planner, tell, run, dev } = u; await ordered(u, 'ANNA', 'CARLA', 'BEN'); await run(5); const a = planner.p.deliveries[0], c = a.carrier; assert.ok(c); a.open.survey_drone = 2; await run(70);
+  assert.equal(a.open.survey_drone, 1); assert.equal(dev(c).location, B); assert.ok([planner.p.delivery, ...planner.p.deliveries].filter(Boolean).every(x => !x.carrier || x === planner.p.delivery)); assert.match((await tell('deliveries')).text, /waits until the next drone is printed, 1 Survey Drone to go/);
+});
+test('what is between the stars counts for its delivery: nothing is taken from another one, and nothing is printed twice', () => {
+  const far = { location: null, in_control_range: false, travel: { destination: Z }, attached_to_device_code: P2 }, drone = (c, more = {}) => ({ ...device('maintenance_drone', B), device_code: c, ...more }), order = (x, more = {}) => ({ star: x, goal: x + '-BELT-1', home: B, open: { maintenance_drone: 1 }, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: 0, ...more });
+  const p = { delivery: order('ANNA', { carrier: P2 }), deliveries: [order('BEN')], pinned: {}, repairs: [], prints: [] }, flies = drone('F1', far), here = drone('F2'); assert.deepEqual([...assignedDevices(p, [flies, here])], [['F2', 'BEN']]);
+  const s = { devices: [{ ...here, delivery: 'BEN' }], remote: [flies] }; assert.equal(owed(p, everyDevice(s), 'maintenance_drone'), 0); assert.equal(owed(p, s.devices, 'maintenance_drone'), 1, 'only all devices tell the truth');
 });

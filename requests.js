@@ -4,7 +4,7 @@
 import * as M from './dashboard/model.js';
 import { running } from './hub-move.js';
 import { amount, amounts, free, incoming, missing, canHelp, isTransporter, interstellar, allThere, missingDevices, devicesText } from './transport.js';
-import { orders, owed, carriers, aboard } from './delivery.js';
+import { orders, owed, everyDevice, carriers, aboard } from './delivery.js';
 import { others, atBase, unitOf, ventures } from './pilots.js';
 import { ready } from './next-foothold.js';
 import { hunts } from './bill.js';
@@ -47,7 +47,7 @@ async function orderDevices(planner, s, id, h, things, now) {
   const p = planner.p, home = p.place || s.place, taken = new Set(orders(p).flatMap(a => Object.keys(a.fetch || {}))), a = { star: h.place, goal: h.place, home, beacon: true, help: id, open: {}, fetch: {}, delivered: {}, carrier: null, borrowed: [], since: now };
   for (const { type, n } of things) { a.open[type] = n; if (!OURS.test(type)) for (const d of s.devices.filter(d => d.device_type === type && d.location === home && /^(idle|inactive)$/.test(d.status) && !d.travel && !d.stowed_in_device_code && !d.attached_to_device_code && !d.delivery && !d.busy && !p.pinned[d.device_code] && !taken.has(d.device_code)).slice(0, n)) a.fetch[d.device_code] = type; }
   p.delivery ? (p.deliveries ||= []).push(a) : p.delivery = a;
-  for (const { type } of things) { const lacks = owed(p, s.devices, type) - p.prints.filter(t => t === type).length - s.running.filter(x => x.type === type).length; for (let i = 0; i < lacks; i++) await planner.addPrint(type, M.RES.every(r => ((s.costs[type] || {})[r] || 0) <= (s.stock[r] || 0))); }
+  for (const { type } of things) { const lacks = owed(p, everyDevice(s), type) - p.prints.filter(t => t === type).length - s.running.filter(x => x.type === type).length; for (let i = 0; i < lacks; i++) await planner.addPrint(type, M.RES.every(r => ((s.costs[type] || {})[r] || 0) <= (s.stock[r] || 0))); }
   planner.sp.save(); planner.decision(devicesText(things) + ' will go to ' + h.place, '“' + h.title + '” asks for ' + (things.length > 1 || things[0].n > 1 ? 'them' : 'it') + ', and every request is met', 'auto help');
 }
 
@@ -71,7 +71,7 @@ export async function meetRequests(planner, s, now, gone) {
 }
 // “cancel complete”: one request, or all that are open. What is loaded already still gets delivered.
 export function leaveRequests(p, ids, devices = []) {
-  p.deliveries = (p.deliveries || []).filter(a => !ids.includes(a.help)); const d = p.delivery; if (d && ids.includes(d.help)) { for (const t in d.open) d.open[t] = devices.filter(x => x.device_type === t && aboard(x, d.carrier)).length; d.fetch = {}; if (!d.carrier) p.delivery = null; }
+  const off = orders(p).filter(a => ids.includes(a.help)); for (const d of off) { for (const t in d.open) d.open[t] = devices.filter(x => x.device_type === t && aboard(x, d.carrier)).length; d.fetch = {}; } const over = a => off.includes(a) && !a.carrier; p.deliveries = (p.deliveries || []).filter(a => !over(a)); if (p.delivery && over(p.delivery)) p.delivery = null;
   p.noHelp = [...new Set([...(p.noHelp || []).filter(id => p.helpRequests[id] && !p.helpRequests[id].settled), ...ids])];
   for (const a of p.transports) if (ids.includes(a.help)) a.open = {}; if (ids.includes(p.assist)) { if (p.departure === p.helpRequests[p.assist].place) p.departure = null; p.assist = null; } for (const c of Object.keys(p.helps || {})) if (ids.includes(p.helps[c])) delete p.helps[c];
 }
