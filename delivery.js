@@ -4,6 +4,7 @@ import * as M from './dashboard/model.js';
 import { isTransporter, largeLoad } from './transport.js';
 import { pushes } from './divert.js';
 import { ventures } from './pilots.js';
+import { movesIn } from './replicate.js';
 
 const code = d => d.device_code, name = d => M.typeName(d.device_type) + ' ' + code(d), can = (d, ...f) => f.every(x => (d.features || []).includes(x));
 const piece = (t, n) => n + ' ' + M.typeName(t) + (n === 1 ? '' : 's');
@@ -147,7 +148,8 @@ async function step(planner, s, now, a) {
   if (n.carrier && n.carrier !== a.carrier) { a.carrier = n.carrier; planner.sp.save(); }
   if (n.prints && p.grounded) delete p.grounded[n.carrier];
   if (n.finished) { if (a === p.delivery) p.delivery = null; else p.deliveries = p.deliveries.filter(x => x !== a); logFinished(planner, a); planner.sp.save(); return; }
-  if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act; planner.movedAt[c] = now;
+  if (!n.act || now - (planner.movedAt[n.act[0]] || 0) < 9000) return; const [c, x, text] = n.act;
+  if (x.command === 'travel' && movesIn(p, s, c) && now - (a.copies ??= now) < 90000) return; planner.movedAt[c] = now; // a copy takes two rounds, and an asteroid can wait that long; on 2027-01-01 the vessel left in between, with the empty matrix aboard
   // Nobody has seen yet how such a device travels. If the server refuses, the carrier must not be tied up for good.
   const gaveUp = e => { if (!a.help || planner.sp.outage() || !(e.status >= 400 && e.status < 500) || e.status === 429 || onlyPrints(e) || (a.refused = (a.refused || 0) + 1) < 3) return false; const h = p.helpRequests[a.help]; if (h) h.stuck = e.message; a.open = {}; a.fetch = {}; planner.sp.save(); planner.decision('“' + (h || {}).title + '” at ' + a.star + ' is up to you: ' + toGoText(a.wished) + ' can’t be brought there', 'The server refused three times: ' + e.message); return true; }; if (a.help) a.wished ??= { ...a.open };
   if (n.borrow) { a.borrowed = n.borrow; for (const q of p.transports) if (q.remote && q.codes.some(y => n.borrow.includes(y))) q.open = {}; for (const y of n.borrow) { delete p.freight[y]; planner.movedAt[y] = now; } planner.sp.save(); }

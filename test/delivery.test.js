@@ -44,6 +44,7 @@ function world({ dev = [], conductive = 5000, plate = 1, storage = {} } = {}) {
       if (b.command === 'travel' && d.device_type === 'cargo_vessel' && w.unmanned) throw new Error('This vessel needs a replicant');
       if (b.command === 'travel') { assert.ok(!d.attached_to_device_code, 'hangs on the plate'); assert.ok(d.features.includes('surge') || star(d.location) === star(b.destination), d.device_type + ' has no surge drive'); for (const x of [d, ...attachedNow(d)]) Object.assign(x, { travel: { destination: b.destination, arrives_at: iso(w.t + 240000) }, status: 'travelling', location: null }); }
       if (b.command === 'deactivate') Object.assign(d, { status: 'idle', mining: null });
+      if (b.command === 'replicate') { if (w.noCopy) throw Object.assign(new Error('Not now'), { status: 409 }); const m = w.dev.find(q => q.device_code === b.target); assert.ok(held(w.dev.find(q => q.device_code === m.stowed_in_device_code)), 'not aboard'); m.device_type = 'replicant_matrix'; return { new_replicant_name: 'T-2', new_replicant_code: 'X' }; }
       if (b.command === 'set_directive') Object.assign(d, { status: 'coordinating', ami_directive: { name: b.directive } });
       if (b.command === 'search') Object.assign(d, { status: 'searching', search: { completes_at: iso(w.t + 6e6) } });
       if (b.command === 'start_mining') { if (!(w.sites || {})[d.location]) throw new Error('no active resource sites'); Object.assign(d, { status: 'mining (' + b.resource_type + ')', mining: { resource_type: b.resource_type } }); }
@@ -163,6 +164,13 @@ test('Cargo Vessel: carries drones with another replicant aboard too, but not wh
   const w = world({ dev: [cargo()] }); await w.tell('place an FTL beacon at ANNA-1'); await w.run(90); assert.ok(w.w.dev.some(d => d.device_type === 'ftl_beacon' && d.location === 'ANNA-1')); assert.deepEqual(flights(w), []);
 });
 
+test('Cargo Vessel: a replicant that is about to move in does so before the flight, but a refusal does not hold it up', async () => {
+  const play = async noCopy => {
+    const u = world({ dev: [cargo(), device('survey_drone', B), device('survey_drone', B), device('replicant_matrix', null, { stowed_in_device_code: SHIP, status: 'stowed' })] }); u.w.noCopy = noCopy; await u.tell('deliver 2 survey drones to anna'); for (let i = 0; i < 150 && u.w.dev.filter(d => d.stowed_in_device_code === CARGO).length < 2; i++) await u.run(1);
+    u.w.dev.push(device('empty_replicant_matrix', B)); u.planner.p.clone = { goal: null, want: 'cargo_vessel', since: u.w.t }; await u.run(90); const l = u.w.post.map(x => x[0] + ' ' + x[1]), copy = l.indexOf('replicant_matrix replicate'), flight = l.indexOf('cargo_vessel travel'); assert.ok(copy >= 0 && flight >= 0); return [u, copy < flight];
+  };
+  const [u, first] = await play(false); assert.ok(first, 'first the copy'); assert.equal(u.planner.p.clone, null); assert.deepEqual(u.on(Z), ['survey_drone', 'survey_drone']); const [v] = await play(true); assert.deepEqual(v.on(Z), ['survey_drone', 'survey_drone']);
+});
 test('Cargo Vessel: takes over a running order as soon as it is there, and the transporter goes back on its plate', async () => {
   const u = world(), { planner, tell, run, on: at, dev } = u; await tell('deliver 4 survey drones to anna'); await run(45); assert.equal(dev(HAUL).attached_to_device_code, null, 'the plate is on duty');
   u.w.dev.push(cargo()); await run(200); assert.deepEqual(at(Z), Array(4).fill('survey_drone')); assert.ok(flights(u).includes(Z)); assert.equal(dev(HAUL).attached_to_device_code, PLATE); assert.equal(planner.p.delivery, null); assert.equal(dev(CARGO).location, B); assert.deepEqual(complaints(u), []);
