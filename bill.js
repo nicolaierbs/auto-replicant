@@ -18,13 +18,13 @@ export const hunts = (p, c) => !!p.hunt && p.hunt.who === c;
 export const mayPrint = p => p.hunt.started || p.hunt.over ? [] : [BEACON, CORE, BOT];
 
 // The stars in a direction. The log gives it with two decimals, so it is off by half a degree at most (EXACT). All stops he has named so far were 33 to 56 light years from SOL, so stars in that range (BAND) come first, and then the closest, because few lie in such a narrow cone by chance. On 2027-01-01 a star 7 light years from SOL lay on his way, and he only flew past it.
-export function along({ names, positions }, from, v, turn = TURN) {
+export function along({ names, positions }, from, v, turn = TURN, max = 4) {
   const at = names.indexOf(from), n = Math.hypot(...v), out = []; if (at < 0 || !(n > 0)) return out; const [x, y, z] = positions.subarray(at * 3, at * 3 + 3);
   for (let i = 0; i < names.length; i++) {
     const a = positions[i * 3] - x, b = positions[i * 3 + 1] - y, c = positions[i * 3 + 2] - z, ly = Math.hypot(a, b, c); if (i === at || !(ly > .1) || ly > FAR) continue;
     const off = Math.acos(Math.min(1, (a * v[0] + b * v[1] + c * v[2]) / ly / n)) * 180 / Math.PI; if (off <= turn) out.push({ star: names[i], ly: Math.round(ly * 10) / 10, off: Math.round(off * 100) / 100, late: (off > EXACT ? 2 : 0) + (ly < BAND[0] || ly > BAND[1] ? 1 : 0) });
   }
-  return out.sort((a, b) => a.late - b.late || a.ly - b.ly).slice(0, 4).map(({ star, ly, off }) => ({ star, ly, off }));
+  return out.sort((a, b) => a.late - b.late || a.ly - b.ly).slice(0, max).map(({ star, ly, off }) => ({ star, ly, off }));
 }
 // Does a star fit without any doubt? If none does, the one he flew to may be newer than the catalogue, which is kept for a week and grows whenever any player finds stars. Then a new one is fetched.
 // On 2027-01-01 only one 7 light years from SOL and one further off his direction were known, and the vessel set off for the first.
@@ -171,10 +171,15 @@ export async function findBill(planner, s, now) {
 
 const ORDER = /^(?:please\s+)?(?:find|follow|visit|look\s+for|search\s+for|hunt(?:\s+for|\s+down)?|track(?:\s+down)?|shop\s+at)\s+(?:the\s+)?(?:bill(?:[’']?s)?(?:\s+(?:shop|skunkworks))?|skunkworks)$/i, STATUS = /^(?:where\s+is\s+|the\s+search\s+for\s+)?(?:the\s+)?(?:bill|skunkworks)(?:[’']s\s+shop)?$/i, CANCEL = /^(?:cancel|stop|end)\s+(?:the\s+)?(?:search\s+for|hunt\s+for|looking\s+for|tracking(?:\s+down)?)?\s*(?:bill|skunkworks)$/i, GO = /^go\s+on\s+with\s+the\s+(?:search|hunt)(?:\s+for\s+bill)?$/i;
 const last = (p, clock) => p.bill && p.bill.at ? ' He was last seen at ' + p.bill.at + ', ' + clock(p.bill.t) + '.' + ((p.bill.offers || []).length ? ' His offers there: ' + p.bill.offers.map(tells).join('; ') + '.' : '') : '';
+// For “Bill”: what lies in his direction, also a bit beside it, and how old the catalogue is
+async function around(planner, u, now) {
+  if (!u.trace || !u.trace.v || u.shop) return ''; const sky = await planner.sky().catch(() => null), l = sky ? along(sky, u.spot.star, u.trace.v, 2, 8) : []; if (!l.length) return '';
+  return ' In his direction from ' + u.spot.star + ' lie ' + list(l.map(x => x.star + ' (' + x.ly + ' light years, ' + x.off + '° beside it)')) + ', by a catalogue of ' + sky.names.length + ' stars that is ' + Math.round(Math.max(0, now - sky.t) / HOUR) + ' h old.';
+}
 const taken = (p, s, e) => e === s.E ? mainFoothold(p) || mainOnly(p.scouting) || p.departure || p.assist || p.sol || (onTrail(p) && !p.trail.over) || (p.helps || {})[e.code] : [p.shop, p.sim, p.jobs, p.tour, p.gift, p.quest, p.world, p.study, p.scouting, ...ventures(p)].some(o => (o || {}).who === e.code) || (p.helps || {})[e.code] || (p.departures || {})[e.code];
 export async function billCommand(raw, { sp, planner, s, who, ok, pausedNote, clock }) {
   const p = planner.p, u = p.hunt, t = raw.trim().replace(/[.!?]+$/, ''), say = text => ({ text }); if (![ORDER, STATUS, CANCEL, GO].some(r => r.test(t))) return null; const now = sp.now();
-  if (STATUS.test(t)) { if (!u) return say('Nobody looks for Bill right now. “find Bill” sends a replicant after him.' + last(p, clock)); const n = nextStep(p, s, now); return say('The search for Bill, by ' + u.name + ': ' + n.text + (n.until ? ' ' + (/until$/.test(n.text) ? '' : 'until ') + clock(n.until) : '') + '.' + last(p, clock)); }
+  if (STATUS.test(t)) { if (!u) return say('Nobody looks for Bill right now. “find Bill” sends a replicant after him.' + last(p, clock)); const n = nextStep(p, s, now); return say('The search for Bill, by ' + u.name + ': ' + n.text + (n.until ? ' ' + (/until$/.test(n.text) ? '' : 'until ') + clock(n.until) : '') + '.' + last(p, clock) + await around(planner, u, now)); }
   if (GO.test(t)) { if (!u) return say('Nobody looks for Bill right now.'); u.held = null; u.no = {}; sp.save(); return say('The search for Bill goes on.' + pausedNote); }
   if (CANCEL.test(t)) { if (!u) return say('Nobody looks for Bill right now.'); u.held = null; if (u.started || u.flown) Object.assign(u, { started: u.started || now, done: now, trace: null }); else u.over = true; sp.save(); return say('The search for Bill is called off' + (u.started ? ', ' + u.name + ' comes home.' : '.')); }
   if (u) return say(u.name + ' looks for Bill already. Type “Bill” to see how far it is.');

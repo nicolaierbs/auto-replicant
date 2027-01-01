@@ -103,8 +103,8 @@ test('a star on his way is not his hideout, and he is found although his place s
 });
 
 test('a star newer than the catalogue is found too, also by a search that is already on its way to the wrong one', async () => {
-  const old = ['HOME', 'SOL', 'PASSED', 'OTHER', 'THIRD'], a = world({ stars: old }), asked = []; a.planner.sky = async after => { asked.push(after); return sky(after ? [...old, 'WAYNE'] : old); };
-  await a.tell('find Bill', true); await a.run(() => a.p.hunt.trace); assert.equal(a.p.hunt.trace.stars[0].star, 'WAYNE'); assert.deepEqual(asked.map(Boolean), [false, true], 'the old one first, and only then a new one'); await a.run(() => !a.p.hunt); assert.ok(a.w.known.includes('service_bot'));
+  const old = ['HOME', 'SOL', 'PASSED', 'OTHER', 'THIRD'], a = world({ stars: old }), asked = []; let list = old; a.planner.sky = async after => { asked.push(after); if (after) list = [...old, 'WAYNE']; return sky(list); };
+  await a.tell('find Bill', true); await a.run(() => a.p.hunt.trace); assert.equal(a.p.hunt.trace.stars[0].star, 'WAYNE'); assert.deepEqual(asked.map(Boolean), [false, true], 'the old one first, and only then a new one'); assert.match((await a.tell('Bill')).text, /In his direction from SOL lie WAYNE \([\d.]+ light years, [\d.]+° beside it\).*PASSED.*by a catalogue of 6 stars that is \d+ h old\.$/); await a.run(() => !a.p.hunt); assert.ok(a.w.known.includes('service_bot'));
   const b = world({ stars: old }); await b.tell('find Bill', true); await b.run(() => b.p.hunt.trace); assert.equal(b.p.hunt.trace.stars[0].star, 'PASSED'); delete b.p.hunt.trace.v; b.p.bill = { ...b.p.bill, at: 'PASSED-1', star: 'PASSED', t: 1 }; b.planner.sky = async after => sky(after ? [...old, 'WAYNE'] : old);
   await b.run(() => b.p.hunt.shop); assert.equal(b.p.hunt.shop.star, 'WAYNE'); assert.ok(b.log.some(t => /^Bill is more likely in WAYNE, .* than in PASSED/.test(t))); await b.run(() => !b.p.hunt); assert.ok(b.w.known.includes('service_bot'));
 });
