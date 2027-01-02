@@ -71,6 +71,7 @@ Everything works in the prompt box of the dashboard, and in the terminal with `n
 | `foothold SYSTEM` | Takes an FTL Relay and drones there and sets them up |
 | `run the simulations` | Another replicant flies to the datacentre with Compute Cores and plays the timed scenarios for the leaderboards: four about mining, then Terraforming Training |
 | `contribute 20 compute cores to PLACE` | Prints what is missing, then another replicant flies the devices to a megastructure and hands them over |
+| `NAME: switch to project 1, then NAME contributes` | That replicant flies to the sign-up beacons and changes the megastructure the account works on, finds its site, and the second one brings the first devices. Other players can read the comment it leaves, so it asks first |
 | `look for blueprints for PLACE at STAR and STAR` | Another replicant explores far systems with life and meets requests there, because they teach the blueprints a megastructure still needs |
 | `NAME: terraform PLANET` | Has a colony world measured, prints the terraforming devices, brings them on Surge Carriers and steers them until humans can live there |
 | `NAME: research at STAR` | Another replicant flies to a datacentre, studies every open topic for new blueprints and comes back |

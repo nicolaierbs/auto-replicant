@@ -138,10 +138,17 @@ export async function explore(planner, s, now) {
   } finally { sp.expire(['devices', 'replicant']); sp.save(); }
 }
 // The follow-up: as many of the first device as half the stock pays for, but at most what the printers at the base make in a day
-async function order(planner, s) {
-  const p = planner.p, u = p.quest, e = s.all.find(x => x.code === u.then), place = await planner.sp.get('/locations/' + u.site).catch(() => null), open = needs(place); if (!e || !open) return; const l = u.won.filter(t => open[t]); if (!l.length) return;
+async function order(planner, s) { const u = planner.p.quest; if (await bring(planner, s, { who: u.then, site: u.site, title: u.title, types: u.won, why: 'You ordered it for as soon as a blueprint is there' })) { u.then = null; planner.sp.save(); } }
+// Orders a contribution of the device that is worth most per hour of printing. types: only these. Returns whether there was one to order.
+export async function bring(planner, s, { who, site, title, types, why }) {
+  const e = s.all.find(x => x.code === who), open = needs(await planner.sp.get('/locations/' + site).catch(() => null)), l = Object.keys(open || {}).filter(t => s.costs[t] && (!types || types.includes(t))); if (!e || !l.length) return false;
   const worth = t => sum(s.costs[t]) / (s.duration[t] || 1), type = l.sort((a, b) => worth(b) - worth(a))[0], n = share(s, type, open[type], ((([...s.devices, ...s.remote].find(d => code(d) === e.rep.hosted_device_code) || {}).stow_capacity) || 10) - 1);
-  startGift(planner, s, { e, site: u.site, title: u.title, type, n }); planner.decision(e.rep.name + ' brings ' + things(type, n) + ' to ' + u.title, 'You ordered it for as soon as a blueprint is there'); u.then = null; planner.sp.save();
+  startGift(planner, s, { e, site, title, type, n }); planner.decision(e.rep.name + ' brings ' + things(type, n) + ' to ' + title, why); return true;
+}
+// Another megastructure from now on: an expedition under way looks for what that one needs
+export function aimAt(p, s, { site, title, open, then }) {
+  const u = p.quest; if (!u || u.ending || u.site === site) return false; const want = Object.keys(open).filter(t => !s.costs[t]); if (!want.length) return false;
+  Object.assign(u, { site, title, want, won: [], then: u.then || then || null }); return true;
 }
 export const share = (s, type, open, room) => Math.max(1, Math.min(open, room, Math.floor(Math.min(...Object.entries(s.costs[type]).filter(([, n]) => n > 0).map(([r, n]) => (s.stock[r] || 0) / n)) / 2), Math.floor(86400 * Math.max(1, s.printer.filter(d => d.factory).length) / (s.duration[type] || 1))));
 
